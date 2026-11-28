@@ -127,3 +127,99 @@ def test_refuses_retrospective_insert_even_with_fixture_clock():
                         now="2026-11-17T20:00:00+05:30")
         assert result["status"] == "RETROSPECTIVE_FREEZE_REFUSED"
         assert len(p.shadow.load_ledger(Path(temp) / "prospective-research.sqlite")[0]) == 1
+
+
+def test_opening_roster_keeps_unmapped_equities_and_rejects_future_eligibility():
+    from datetime import timedelta
+
+    day = date(2026, 11, 19)
+    prior = day-timedelta(days=1)
+    equities = [{"symbol": name, "isin": "INE000A01001", "identity_date": day.isoformat(),
+                 "liquidity_as_of": prior.isoformat(), "mean_turnover_20": 110_000_000}
+                for name in ("AAA", "BBB")]
+    instruments = [{"tradingsymbol": "AAA", "instrument_token": 123,
+                    "exchange": "NSE", "segment": "NSE", "instrument_type": "EQ"}]
+    roster = p.opening_roster(equities, instruments, session=day, previous_session=prior)
+    assert roster["AAA"]["instrument_token"] == 123
+    assert roster["BBB"]["instrument_token"] is None
+    equities[0]["liquidity_as_of"] = day.isoformat()
+    with pytest.raises(ValueError, match="point-in-time"):
+        p.opening_roster(equities, instruments, session=day, previous_session=prior)
+
+
+def test_opening_quote_retains_displayed_depth_without_claiming_a_fill():
+    opens = datetime.fromisoformat("2026-11-19T09:15:00+05:30")
+    cutoff = datetime.fromisoformat("2026-11-19T09:20:00+05:30")
+    received = datetime.fromisoformat("2026-11-19T09:15:08+05:30")
+    expected = {"instrument_token": 123}
+    payload = {"instrument_token": 123, "timestamp": "2026-11-19 09:15:03", "depth": {
+        "sell": [{"price": 100., "quantity": 18}, {"price": 0, "quantity": 0}],
+    }}
+    observe = lambda value: p._quote_observation("AAA", expected, value, received, opens, cutoff)
+    row = observe(payload)
+    assert row["entry"] == "UNMEASURED"
+    assert row["status"] == "OBSERVED"
+    assert row["asks"] == [{"price": 100., "quantity": 18}]
+    assert observe(payload | {"timestamp": "2026-11-18 09:15:03"})["status"] == "QUOTE_OUTSIDE_WINDOW"
+    assert observe(payload | {"instrument_token": 567})["status"] == "IDENTITY_MISMATCH"
+    assert observe(None)["status"] == "QUOTE_MISSING"
+    assert observe(payload | {"depth": {}})["status"] == "NO_DISPLAYED_ASK"
+
+
+def test_opening_collection_refuses_holidays_without_any_network_call():
+    class Denied:
+        def get_quote(self, *args, **kwargs):
+            pytest.fail("invalid calendar called Kite")
+
+    with pytest.raises(ValueError, match="verified regular"):
+        p.collect_opening_quotes(Denied(), {"AAA": {"instrument_token": 123}},
+                                 session=date(2026, 11, 22), holidays=HOLIDAYS,
+                                 manifest=json.loads(Path("data/nse_calendar_manifest.json").read_text()))
+
+
+def test_opening_batch_failure_keeps_every_eligible_row(monkeypatch):
+    from requests import Timeout
+
+    class FixedClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return cls.fromisoformat("2026-11-19T09:15:08+05:30")
+
+    class QuoteOnly:
+        def __init__(self):
+            self.calls = 0
+
+        def get_quote(self, names, *, exchange):
+            assert exchange == "NSE"
+            self.calls += 1
+            if self.calls == 1:
+                raise Timeout("fixture")
+            return {"NSE:S100": {"instrument_token": 101, "timestamp": "2026-11-19 09:15:05"}}
+
+    monkeypatch.setattr(p, "datetime", FixedClock)
+    monkeypatch.setattr("time.sleep", lambda _: None)
+    roster = {f"S{i:03d}": {"instrument_token": i+1} for i in range(101)}
+    rows = p.collect_opening_quotes(QuoteOnly(), roster, session=date(2026, 11, 19), holidays=HOLIDAYS,
+                                    manifest=json.loads(Path("data/nse_calendar_manifest.json").read_text()))
+    assert set(rows) == set(roster)
+    assert rows["S000"]["status"] == "QUOTE_BATCH_ERROR"
+    assert rows["S100"]["status"] == "NO_DISPLAYED_ASK"
+    assert all(row["entry"] == "UNMEASURED" for row in rows.values())
+
+
+def test_receipt_io_error_never_looks_like_success_and_is_retryable(monkeypatch):
+    import errno
+
+    def broken(*args, **kwargs):
+        raise OSError(errno.EIO, "simulated storage disconnect")
+
+    with TemporaryDirectory(dir="/tmp") as temp:
+        root = Path(temp)
+        freeze(root)
+        with monkeypatch.context() as patch:
+            patch.setattr(p, "atomic_write_text", broken)
+            with pytest.raises(OSError, match="storage disconnect"):
+                evaluate(root)
+        assert not list(root.glob("outcomes-*.json"))
+        assert evaluate(root)["status"] == "MATURED"
+        assert len(list(root.glob("outcomes-*.json"))) == 1

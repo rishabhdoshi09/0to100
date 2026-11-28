@@ -204,3 +204,142 @@ def mature(root, *, session, horizon, published_through, calendar_manifest, holi
         if not dest.exists():
             atomic_write_text(dest, payload.decode(), durable=True)
     return result
+
+
+def opening_roster(ordinary_equities, instruments, *, session, previous_session):
+    """Join a dated verified eligibility receipt to the current Kite master.
+
+    Upstream official equity classification is required independently of Kite
+    EQ types. Missing Kite identities remain in the eligible denominator.
+    """
+    if not previous_session < session:
+        raise ValueError("Liquidity data must predate the opening session")
+    tickers = {}
+    for instrument in instruments:
+        if (instrument.get("exchange"), instrument.get("segment"), instrument.get("instrument_type")) != (
+                "NSE", "NSE", "EQ"):
+            continue
+        symbol = instrument["tradingsymbol"]
+        token = instrument["instrument_token"]
+        if symbol in tickers or type(token) is not int or token <= 0:
+            raise ValueError("Ambiguous Kite instrument identity")
+        tickers[symbol] = token
+    roster = {}
+    for row in ordinary_equities:
+        symbol = row["symbol"]
+        if (symbol in roster or not re.fullmatch(r"[A-Z0-9&._-]{1,30}", symbol)
+                or not re.fullmatch(r"IN[A-Z0-9]{10}", row["isin"])
+                or row["identity_date"] != session.isoformat()
+                or row["liquidity_as_of"] != previous_session.isoformat()
+                or not math.isfinite(row["mean_turnover_20"])
+                or row["mean_turnover_20"] < 100_000_000):
+            raise ValueError("Invalid or ambiguous point-in-time equity eligibility receipt")
+        roster[symbol] = {"isin": row["isin"], "instrument_token": tickers.get(symbol),
+                          "mean_turnover_20": row["mean_turnover_20"]}
+    if not 0 < len(roster) <= MAX_NAMES:
+        raise ValueError("Opening roster exceeds the operating envelope")
+    tokens = [row["instrument_token"] for row in roster.values() if row["instrument_token"] is not None]
+    if len(tokens) != len(set(tokens)):
+        raise ValueError("Kite token is shared by multiple eligible symbols")
+    return roster
+
+
+def _packet_timestamp(value):
+    try:
+        stamp = datetime.fromisoformat(str(value))
+    except ValueError:
+        return None
+    # Kite full-quote exchange timestamps are expressed in exchange local time.
+    return stamp.replace(tzinfo=shadow.IST) if stamp.utcoffset() is None else stamp.astimezone(shadow.IST)
+
+
+def _quote_observation(symbol, expected, payload, received, opens, cutoff):
+    result = {"symbol": symbol, **expected, "received_at": received.isoformat(),
+              "entry": "UNMEASURED", "status": "QUOTE_MISSING"}
+    if expected["instrument_token"] is None:
+        return {**result, "status": "IDENTITY_UNMAPPED"}
+    if payload is None:
+        return result
+    if not isinstance(payload, dict):
+        return {**result, "status": "INVALID_QUOTE_PACKET"}
+    token = payload.get("instrument_token")
+    if type(token) is not int or token != expected["instrument_token"]:
+        return {**result, "status": "IDENTITY_MISMATCH"}
+    stamp = _packet_timestamp(payload.get("timestamp"))
+    if (stamp is None or not opens <= stamp <= received <= cutoff
+            or received-stamp > timedelta(seconds=30)):
+        return {**result, "status": "QUOTE_OUTSIDE_WINDOW"}
+    asks = []
+    depth = payload.get("depth")
+    levels = depth.get("sell", []) if isinstance(depth, dict) else []
+    if not isinstance(levels, list):
+        return {**result, "status": "INVALID_DEPTH_PACKET"}
+    for item in levels[:5]:
+        if not isinstance(item, dict):
+            continue
+        price, quantity = item.get("price"), item.get("quantity")
+        if (type(price) in {int, float} and math.isfinite(price) and price > 0
+                and type(quantity) is int and quantity > 0):
+            asks.append({"price": price, "quantity": quantity})
+    asks.sort(key=lambda row: row["price"])
+    return {**result, "status": "OBSERVED" if asks else "NO_DISPLAYED_ASK",
+            "as_of": stamp.isoformat(), "asks": asks}
+
+
+def collect_opening_quotes(client, roster, *, session, holidays, manifest):
+    """Read opening depth through Kite's quote endpoint only; no order interface."""
+    from datetime import time
+    from time import sleep
+
+    from kiteconnect.exceptions import KiteException
+    from requests import RequestException
+
+    if (session.year not in calendar.covered_years(holidays, manifest)
+            or session.isoformat() in calendar.documented_special_sessions(manifest)
+            or not calendar.is_session(session, holidays)):
+        raise ValueError("An independently verified regular NSE session is required")
+    if not 0 < len(roster) <= MAX_NAMES:
+        raise ValueError("Opening roster exceeds the operating envelope")
+    tokens = []
+    for symbol, item in roster.items():
+        if not re.fullmatch(r"[A-Z0-9&._-]{1,30}", symbol):
+            raise ValueError("Opening collector only accepts bare NSE symbols")
+        token = item["instrument_token"]
+        if token is not None:
+            if type(token) is not int or token <= 0:
+                raise ValueError("Invalid opening token")
+            tokens.append(token)
+    if len(tokens) != len(set(tokens)):
+        raise ValueError("Ambiguous opening token")
+    opens = datetime.combine(session, time(9, 15), tzinfo=shadow.IST)
+    cutoff = opens + timedelta(minutes=5)
+    if not opens <= datetime.now(shadow.IST) <= cutoff:
+        raise ValueError("Opening quote window is closed")
+    rows = {}
+    symbols = sorted(roster)
+    for offset in range(0, len(symbols), 100):
+        batch = symbols[offset:offset+100]
+        mapped = [s for s in batch if roster[s]["instrument_token"] is not None]
+        now = datetime.now(shadow.IST)
+        error = ""
+        packets = {}
+        if mapped and now <= cutoff:
+            try:
+                packets = client.get_quote(mapped, exchange="NSE")
+            except (KiteException, RequestException, TimeoutError):
+                error = "QUOTE_BATCH_ERROR"
+            if not isinstance(packets, dict):
+                error, packets = "INVALID_QUOTE_BATCH", {}
+        received = datetime.now(shadow.IST)
+        for symbol in batch:
+            row = _quote_observation(symbol, roster[symbol], packets.get(f"NSE:{symbol}"),
+                                     received, opens, cutoff)
+            if symbol in mapped:
+                if now > cutoff:
+                    row["status"] = "QUOTE_WINDOW_ELAPSED"
+                elif error:
+                    row["status"] = error
+            rows[symbol] = row
+        if offset+100 < len(symbols) and received <= cutoff:
+            sleep(1)
+    return rows
