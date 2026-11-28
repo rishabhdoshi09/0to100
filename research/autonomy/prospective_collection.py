@@ -196,6 +196,18 @@ def mature(root, *, session, horizon, published_through, calendar_manifest, holi
               "freeze_sha256": header["payload_sha256"], "archive_sha256": archive_sha256,
               "calendar_sha256": calendar_sha,
               "cost_bps_round_trip": cost_bps, "basket_net": basket, "rows": rows}
+    opening = _scratch(root, f"opening-{session}.json")
+    if opening.exists():
+        if opening.stat().st_size > MAX_BYTES:
+            raise ValueError("Opening receipt exceeds resource limit")
+        raw_opening = opening.read_bytes()
+        recorded = json.loads(raw_opening)
+        if (recorded.get("source") != "OPENING_QUOTE_FIXTURE_ONLY"
+                or recorded.get("freeze_sha256") != header["payload_sha256"]
+                or recorded.get("opening_session") != window[0].isoformat()
+                or set(recorded.get("quotes", {})) != {r["symbol"] for r in cohort}):
+            raise ValueError("Opening receipt does not belong to this freeze")
+        result["opening_receipt_sha256"] = hashlib.sha256(raw_opening).hexdigest()
     dest = _scratch(root, f"outcomes-{first.isoformat()}-{horizon}.json")
     with writer_lock(dest):
         payload = _encoded(result)
@@ -343,3 +355,119 @@ def collect_opening_quotes(client, roster, *, session, holidays, manifest):
         if offset+100 < len(symbols) and received <= cutoff:
             sleep(1)
     return rows
+
+
+def persist_opening_fixture(root, *, session, quotes, holidays, manifest):
+    """Bind a disposable opening receipt to its prior freeze and exact roster."""
+    path = _scratch(root, "prospective-research.sqlite")
+    first = date.fromisoformat(session)
+    headers, preds = shadow.load_ledger(path)
+    header = next((row for row in headers if row["session"] == session), None)
+    if header is None or shadow._admissible(header, preds.get(session, []), holidays):
+        raise ValueError("An admissible prior freeze is required")
+    frozen = json.loads(header["universe"])
+    generation = hashlib.sha256(_encoded(manifest)).hexdigest()
+    if frozen.get("source") != SOURCE or frozen["calendar_sha256"] != generation:
+        raise ValueError("Opening evidence must use the frozen calendar generation")
+    covered = calendar.covered_years(holidays, manifest)
+    specials = calendar.documented_special_sessions(manifest)
+    opening_session = first
+    for _ in range(10):
+        opening_session += timedelta(days=1)
+        if opening_session.year not in covered:
+            raise ValueError("Unverified opening session calendar")
+        if opening_session.isoformat() in specials:
+            raise ValueError("Special session opening remains unmeasured")
+        if calendar.is_session(opening_session, holidays):
+            break
+    else:
+        raise ValueError("Opening session unavailable")
+    cohort = {row["symbol"] for row in frozen["candidate_snapshot"] if row["eligible"]}
+    if set(quotes) != cohort:
+        raise ValueError("Opening quote evidence differs from the eligible denominator")
+    from datetime import time
+
+    opened = datetime.combine(opening_session, time(9, 15), tzinfo=shadow.IST)
+    closes = opened + timedelta(minutes=5)
+    statuses = {"OBSERVED", "NO_DISPLAYED_ASK", "QUOTE_MISSING", "IDENTITY_UNMAPPED",
+                "IDENTITY_MISMATCH", "INVALID_QUOTE_PACKET", "QUOTE_OUTSIDE_WINDOW",
+                "INVALID_DEPTH_PACKET", "QUOTE_WINDOW_ELAPSED", "QUOTE_BATCH_ERROR", "INVALID_QUOTE_BATCH"}
+    for symbol, quote in quotes.items():
+        status = quote["status"]
+        asks = quote.get("asks", [])
+        if (status not in statuses or not isinstance(asks, list) or len(asks) > 5
+                or bool(asks) != (status == "OBSERVED")
+                or any(not isinstance(a, dict) or type(a.get("price")) not in {int, float}
+                       or not math.isfinite(a["price"]) or a["price"] <= 0
+                       or type(a.get("quantity")) is not int or a["quantity"] <= 0 for a in asks)):
+            raise ValueError("Invalid opening evidence status or displayed depth")
+        received = _stamp(quote["received_at"])
+        if (quote["symbol"] != symbol or received < opened
+                or received.astimezone(shadow.IST).date() != opening_session or quote["entry"] != "UNMEASURED"):
+            raise ValueError("Invalid opening evidence identity, clock or entry status")
+        if quote["status"] in {"OBSERVED", "NO_DISPLAYED_ASK"}:
+            stamped = _stamp(quote["as_of"])
+            if not opened <= stamped <= received <= closes or received-stamped > timedelta(seconds=30):
+                raise ValueError("Opening quote was not available inside the expected window")
+    result = {"source": "OPENING_QUOTE_FIXTURE_ONLY", "session": session,
+              "opening_session": opening_session.isoformat(),
+              "freeze_sha256": header["payload_sha256"],
+              "calendar_sha256": generation, "promotion_eligible": False,
+              "quotes": quotes}
+    dest = _scratch(root, f"opening-{session}.json")
+    data = _encoded(result)
+    if len(data) > MAX_BYTES:
+        raise ValueError("Opening receipt exceeds resource limit")
+    with writer_lock(dest):
+        if dest.exists() and dest.read_bytes() != data:
+            raise ValueError("Opening receipt already exists with different evidence")
+        if not dest.exists():
+            atomic_write_text(dest, data.decode(), durable=True)
+    return result
+
+
+def run_fixture_maturation(root, *, session, **validated_inputs):
+    """Run one bounded leased maturity cycle without the production supervisor."""
+    from research.autonomy import job_store as jobs
+
+    session = date.fromisoformat(session).isoformat()
+    headers, _ = shadow.load_ledger(_scratch(root, "prospective-research.sqlite"))
+    if [row["session"] for row in headers] != [session]:
+        raise ValueError("Maturation exercise requires a disposable single-session ledger")
+    path = _scratch(root, "prospective-fixture-jobs.sqlite")
+    lock = _scratch(root, "prospective-fixture-worker")
+    with writer_lock(lock):
+        store = jobs.JobStore(path)
+        try:
+            store.unblock_dependency("fixture-publication")
+            for horizon in HORIZONS:
+                store.enqueue("FIXTURE_MATURATION", idempotency_key=f"{session}:{horizon}")
+            report = {}
+            # A tick considers at most one full set of horizons.
+            for _ in HORIZONS:
+                job = store.lease_due("prospective-fixture", lease_seconds=300)
+                if not job:
+                    break
+                if job.job_type != "FIXTURE_MATURATION":
+                    store.release_unstarted(job.job_id, "prospective-fixture")
+                    raise ValueError("Unexpected job in research-only queue")
+                raw_session, raw_horizon = job.idempotency_key.split(":")
+                try:
+                    result = mature(root, session=raw_session, horizon=int(raw_horizon), **validated_inputs)
+                except OSError as exc:
+                    result = {"status": "IO_RETRY", "errno": exc.errno}
+                except ValueError:
+                    result = {"status": "INVALID_MATURATION_EVIDENCE"}
+                status = result["status"]
+                report[job.idempotency_key] = status
+                if status == "MATURED":
+                    store.complete(job.job_id, jobs.SUCCEEDED,
+                                   output_snapshot_id=hashlib.sha256(_encoded(result)).hexdigest())
+                elif status in {"PENDING", "ARCHIVE_PENDING", "ACTION_LEDGER_PENDING", "IO_RETRY", "CALENDAR_PENDING"}:
+                    store.block(job.job_id, dependency="fixture-publication",
+                                reason=status, dependency_version=validated_inputs["published_through"].isoformat())
+                else:
+                    store.complete(job.job_id, jobs.PERMANENT_FAILED, error_code=status)
+            return report
+        finally:
+            store.close()

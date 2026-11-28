@@ -223,3 +223,75 @@ def test_receipt_io_error_never_looks_like_success_and_is_retryable(monkeypatch)
         assert not list(root.glob("outcomes-*.json"))
         assert evaluate(root)["status"] == "MATURED"
         assert len(list(root.glob("outcomes-*.json"))) == 1
+
+
+def test_opening_receipt_is_bound_to_freeze_and_complete_denominator():
+    manifest = json.loads(Path("data/nse_calendar_manifest.json").read_text())
+    quotes = {name: {"symbol": name, "status": "QUOTE_MISSING", "entry": "UNMEASURED",
+                     "received_at": "2026-11-19T09:15:08+05:30"} for name in ("AAA", "BBB")}
+
+    with TemporaryDirectory(dir="/tmp") as root:
+        freeze(root)
+        def save(rows):
+            return p.persist_opening_fixture(root, session=SESSION, quotes=rows,
+                                             holidays=HOLIDAYS, manifest=manifest)
+        with pytest.raises(ValueError, match="denominator"):
+            save({"AAA": quotes["AAA"]})
+        receipt = save(quotes)
+        assert receipt == save(quotes)
+        assert not receipt["promotion_eligible"]
+        assert "opening_receipt_sha256" in evaluate(root)
+        with pytest.raises(ValueError, match="status or displayed depth"):
+            save(quotes | {"AAA": quotes["AAA"] | {"status": "FILLED"}})
+        with pytest.raises(ValueError, match="different evidence"):
+            save(quotes | {"AAA": quotes["AAA"] | {"status": "IDENTITY_MISMATCH"}})
+
+
+def test_research_only_queue_retries_pending_publication_without_rewriting(monkeypatch):
+    with TemporaryDirectory(dir="/tmp") as root:
+        freeze(root)
+        calls = []
+        ready = False
+
+        def maturity(*args, session, horizon, **kwargs):
+            calls.append(horizon)
+            return {"status": "MATURED" if ready else "ARCHIVE_PENDING"}
+
+        monkeypatch.setattr(p, "mature", maturity)
+        options = {"session": SESSION, "published_through": date(2026, 11, 19)}
+        assert set(p.run_fixture_maturation(root, **options).values()) == {"ARCHIVE_PENDING"}
+        ready = True
+        assert set(p.run_fixture_maturation(root, **options).values()) == {"MATURED"}
+        assert p.run_fixture_maturation(root, **options) == {}
+        assert sorted(calls) == sorted(p.HORIZONS * 2)
+
+
+def test_maturity_receipt_survives_failure_before_queue_acknowledgement(monkeypatch):
+    from research.autonomy import job_store
+
+    with TemporaryDirectory(dir="/tmp") as temp:
+        root = Path(temp)
+        freeze(root)
+        (root / "research-actions.json").write_bytes(b"[]")
+        archives = {SESSION: packet("18-Nov-2026", ("AAA", "BBB")),
+                    "2026-11-19": packet("19-Nov-2026", ("AAA", "BBB"))}
+        options = dict(session=SESSION, published_through=date(2026, 11, 19), holidays=HOLIDAYS,
+                       calendar_manifest=json.loads(Path("data/nse_calendar_manifest.json").read_text()),
+                       archives=archives, verified_hashes={d: sha256(v).hexdigest() for d,v in archives.items()},
+                       actions_sha256=sha256(b"[]").hexdigest(), cost_bps=32)
+        clock = [10.]
+        store_class = job_store.JobStore
+        monkeypatch.setattr(job_store, "JobStore", lambda path: store_class(path, clock=lambda: clock[0]))
+        with monkeypatch.context() as patch:
+            def interrupted(store, *args, **kwargs):
+                raise OSError("fixture lost acknowledgement")
+
+            patch.setattr(store_class, "complete", interrupted)
+            with pytest.raises(OSError, match="lost acknowledgement"):
+                p.run_fixture_maturation(root, **options)
+        receipt = root / f"outcomes-{SESSION}-1.json"
+        before = receipt.read_bytes()
+        clock[0] += 301.
+        outcomes = p.run_fixture_maturation(root, **options)
+        assert outcomes[f"{SESSION}:1"] == "MATURED"
+        assert receipt.read_bytes() == before
