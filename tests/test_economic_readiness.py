@@ -69,3 +69,38 @@ def test_scheduled_audit_bound_to_receipt_generation(monkeypatch):
         assert jobs.run_research_cycle(ctx).status == job_store.SUCCEEDED
         receipt.write_text("new generation")
         assert jobs.run_research_cycle(ctx).status == job_store.PERMANENT_FAILED
+
+
+def test_bounded_receipt_has_no_same_day_or_intraday_authority(monkeypatch):
+    import hashlib
+
+    with TemporaryDirectory(dir="/tmp") as scratch:
+        root = Path(scratch).resolve()
+        monkeypatch.setenv("QT_RUNTIME_ROOT", str(root))
+        monkeypatch.setattr(registry, "_DB_PATH", root / "experiments.sqlite")
+        artifact = root / "filing.pdf"
+        artifact.write_bytes(b"%PDF-test fixture")
+        row = {
+            "symbol": "RELIANCE", "period_end": "2024-12-31", "public_by": "2025-01-17",
+            "basis": "CONSOLIDATED", "source_url": "https://www.ril.com/filing.pdf",
+            "artifact": artifact.name, "artifact_sha256": hashlib.sha256(artifact.read_bytes()).hexdigest(),
+            "availability_class": "VERIFIED_PUBLIC_AVAILABILITY_BOUND",
+            "revenue_crore": 100, "prior_year_revenue_crore": 80,
+            "page": 1, "proof": "Reviewed dated newspaper page",
+        }
+        sessions = ["2025-01-17", "2025-01-20", "2025-01-21"]
+        event = readiness.bounded_daily_entry(row, sessions, set(), root)
+        assert event["earliest_actionable_daily_session"] == "2025-01-20"
+        assert event["disseminated_at"] is None
+        assert not event["reprice_gap_observable"]
+        assert readiness.bounded_daily_entry(row, sessions, {"2025-01-20"}, root)[
+            "earliest_actionable_daily_session"
+        ] is None
+        for patch in ({"public_by": readiness.scope.END}, {"revenue_crore": True},
+                      {"prior_year_revenue_crore": float("nan")}, {"artifact": "../filing.pdf"},
+                      {"availability_class": "UNVERIFIED"}, {"basis": "STANDALONE"}):
+            with pytest.raises(ValueError):
+                readiness.bounded_daily_entry(row | patch, sessions, set(), root)
+        artifact.write_bytes(b"%PDF-changed fixture")
+        with pytest.raises(ValueError, match="hash mismatch"):
+            readiness.bounded_daily_entry(row, sessions, set(), root)

@@ -1,0 +1,58 @@
+[
+  {
+    "symbol": "RELIANCE",
+    "period_end": "2024-09-30",
+    "public_by": "2024-10-15",
+    "source_url": "https://www.ril.com/sites/default/files/2024-10/Q2_UFR_English.pdf",
+    "artifact": "RELIANCE-2024-09-printed.pdf",
+    "artifact_sha256": "b3b5eb0a685071629d0d7a9cd8409426b5cb4b13f0ff324e7a540bc2c109388a",
+    "page": 2,
+    "revenue_crore": 235481,
+    "prior_year_revenue_crore": 234956,
+    "proof": "Financial Express issue masthead and consolidated quarterly revenue from operations after GST deduction.",
+    "basis": "CONSOLIDATED",
+    "availability_class": "VERIFIED_PUBLIC_AVAILABILITY_BOUND"
+  },
+  {
+    "symbol": "RELIANCE",
+    "period_end": "2024-12-31",
+    "public_by": "2025-01-17",
+    "source_url": "https://www.ril.com/sites/default/files/2025-01/Q3_UFR_English.pdf",
+    "artifact": "RELIANCE-2024-12-printed.pdf",
+    "artifact_sha256": "c71ddb435dc2e3744339b85bf6118e2d0e76aa27e702a0eb336b61f665bfbbfa",
+    "page": 1,
+    "revenue_crore": 243865,
+    "prior_year_revenue_crore": 227970,
+    "proof": "Indian Express issue masthead and consolidated quarterly revenue from operations after GST deduction.",
+    "basis": "CONSOLIDATED",
+    "availability_class": "VERIFIED_PUBLIC_AVAILABILITY_BOUND"
+  },
+  {
+    "symbol": "TCS",
+    "period_end": "2024-12-31",
+    "public_by": "2025-01-11",
+    "source_url": "https://archives.nseindia.com/corporate/TCS_CORPCS_11012025143952_SEInt11012025_signed.pdf",
+    "artifact": "TCS-2024-12-printed.pdf",
+    "artifact_sha256": "e1bcaa5269c7f751fa552735f7acc71c091d92289301e6bdede5f49954509ef2",
+    "page": 2,
+    "revenue_crore": 63973,
+    "prior_year_revenue_crore": 60583,
+    "proof": "Exchange cover letter TCS/SE/249/2024-25 on page 1 attests enclosed advertisements had already been published. Consolidated quarterly revenue is printed in the enclosed extract.",
+    "basis": "CONSOLIDATED",
+    "availability_class": "VERIFIED_PUBLIC_AVAILABILITY_BOUND"
+  },
+  {
+    "symbol": "BASF",
+    "period_end": "2024-12-31",
+    "public_by": "2025-02-06",
+    "source_url": "https://www.basf.com/dam/jcr:4900355a-ebd9-42a9-8637-abc95577e808/basf/www/in/documents/en/investor-relations/announcements/2024/Unaudited-Financial-Results-for-the-quarter-ended-31st-December--2024.pdf",
+    "artifact": "BASF-2024-12-printed.pdf",
+    "artifact_sha256": "0638769c4e8a7f99eea70905240af647be1af953e673dd47c80d240539087ae7",
+    "page": 2,
+    "revenue_crore": 3758.67,
+    "prior_year_revenue_crore": 3326.26,
+    "proof": "Business Standard Mumbai issue masthead and signed retrospective cover letter on page 1. Consolidated quarterly revenue converted from INR million to crore.",
+    "basis": "CONSOLIDATED",
+    "availability_class": "VERIFIED_PUBLIC_AVAILABILITY_BOUND"
+  }
+]
