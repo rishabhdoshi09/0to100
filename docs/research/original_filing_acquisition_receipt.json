@@ -1,0 +1,170 @@
+[
+  {
+    "filename": "BASF-2024-09-IR.pdf",
+    "url": "https://www.basf.com/dam/jcr:6c1f5014-87cf-4c57-94e2-e8882b738c82/basf/www/in/documents/en/investor-relations/quarterly-results/year---2024/Unaudited-Financial-Results-for-the-quarter-ended-30th-September--2024.pdf",
+    "symbol": "BASF",
+    "document_date": "2024-11-12",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "Original consolidated quarter; date on document only.",
+    "sha256": "42cc6d3386e4c7ffc93d29806e98805197880ba1667cf8ad239249cbf03051e4",
+    "period_start": "2024-07-01",
+    "period_end": "2024-09-30",
+    "page": 10,
+    "basis": "Consolidated",
+    "identity": {
+      "BSE_scrip": "500042",
+      "ref": "December original exchange cover; same issuer and signed quarter statement"
+    },
+    "currency_unit": "INR_million",
+    "facts": {
+      "revenue": 42477.2,
+      "pbt": 1711.9,
+      "tax_expense": 432.6,
+      "pat": 1279.3,
+      "basic_eps": 29.6,
+      "pbt_before_exceptional": 1711.9,
+      "other_income": 183.6,
+      "finance_costs": 29.5
+    }
+  },
+  {
+    "filename": "BASF-2024-12-NSE.pdf",
+    "url": "https://archives.nseindia.com/corporate/Result_04022025192955.pdf",
+    "symbol": "BASF",
+    "document_date": "2025-02-04",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "Exact same PDF bytes at BSE; no attachment-specific release clock verified.",
+    "sha256": "2a1e1f1698dcc2883633f157fc80d2bc2b85959958f52e7d5795f45e05d7b0f9",
+    "period_start": "2024-10-01",
+    "period_end": "2024-12-31",
+    "page": 9,
+    "basis": "Consolidated",
+    "identity": {
+      "BSE_scrip": "500042",
+      "ref": "Exchange cover page"
+    },
+    "currency_unit": "INR_million",
+    "facts": {
+      "revenue": 37586.7,
+      "pbt": 1377.1,
+      "tax_expense": 341.6,
+      "pat": 1035.5,
+      "basic_eps": 23.9,
+      "pbt_before_exceptional": 1377.1,
+      "other_income": 191.2,
+      "finance_costs": 42.4
+    }
+  },
+  {
+    "filename": "BASF-2024-12-BSE.pdf",
+    "url": "https://www.bseindia.com/xml-data/corpfiling/AttachHis/7a26d72f-5400-4a7e-9c21-6cb573769e25.pdf",
+    "symbol": "BASF",
+    "document_date": "2025-02-04",
+    "kind": "MIRROR",
+    "notes": "Byte-identical official exchange distribution; no extra quarter.",
+    "sha256": "2a1e1f1698dcc2883633f157fc80d2bc2b85959958f52e7d5795f45e05d7b0f9"
+  },
+  {
+    "filename": "SANOFI-2024-12-NSE.pdf",
+    "url": "https://archives.nseindia.com/corporate/COSECSANOFI_28022025165924_BSENSEIntegratedFiling.pdf",
+    "symbol": "SANOFI",
+    "document_date": "2025-02-28",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "Consolidated continuing operations include an exceptional item; historical discontinued operations and demerger make comparisons nontrivial.",
+    "sha256": "1d57f5c2d45f3828f0c6f049778a422f9657d66b1447cfe1ba2cc30801080e40",
+    "period_start": "2024-10-01",
+    "period_end": "2024-12-31",
+    "page": 15,
+    "basis": "Consolidated",
+    "identity": {
+      "BSE_scrip": "500674",
+      "CIN": "L24239MH1956PLC009794",
+      "ref": "Exchange cover and consolidated statement"
+    },
+    "currency_unit": "INR_million",
+    "facts": {
+      "revenue": 5149,
+      "pbt": 1222,
+      "tax_expense": 309,
+      "pat": 913,
+      "basic_eps": 39.64,
+      "pbt_before_exceptional": 1142,
+      "other_income": 59,
+      "finance_costs": 4
+    }
+  },
+  {
+    "filename": "SANOFI-2025-03-clarification.pdf",
+    "url": "https://archives.nseindia.com/corporate/COSECSANOFI_19032025170844_Clarification_to_NSE_-_Q4_Financials.pdf",
+    "symbol": "SANOFI",
+    "document_date": "2025-03-19",
+    "kind": "CLARIFICATION",
+    "notes": "Issuer reports standalone XBRL EPS 40 vs signed PDF 39.64. Retain as later clarification; never retroactively replace an original as-of value.",
+    "sha256": "cfd2032c946ff8556267d5d007d9b75d6f66ba202c49390d10a70bd526f6c914"
+  },
+  {
+    "filename": "ZYDUSWELL-2024-12-NSE.pdf",
+    "url": "https://archives.nseindia.com/corporate/SEintimationOutcomeofBM_04022025122632.pdf",
+    "symbol": "ZYDUSWELL",
+    "document_date": "2025-02-04",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "Consolidated quarter; acquired subsidiary with provisional purchase-price allocation.",
+    "sha256": "efb389418fd4b7b5fb144a8fb575953fa631ed668ed9937a3e6ca6774bda12fb",
+    "period_start": "2024-10-01",
+    "period_end": "2024-12-31",
+    "page": 7,
+    "basis": "Consolidated",
+    "identity": {
+      "NSE_symbol": "ZYDUSWELL",
+      "ref": "Exchange cover"
+    },
+    "currency_unit": "INR_million",
+    "facts": {
+      "revenue": 4619,
+      "pbt": 101,
+      "tax_expense": 37,
+      "pat": 64,
+      "basic_eps": 1.01,
+      "pbt_before_exceptional": 101,
+      "other_income": 38,
+      "finance_costs": 33
+    }
+  },
+  {
+    "filename": "ZYDUSWELL-2025-06-NSE.pdf",
+    "url": "https://archives.nseindia.com/corporate/ZYDUSWELL_30072025125214_SEintimationOutcomeofBM.pdf",
+    "symbol": "ZYDUSWELL",
+    "document_date": "2025-07-30",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "First quarter, issuer notes seasonal concentration. Do not compare sequentially as a surprise.",
+    "sha256": "8193abdf58a18c9228cc17d90344fbed96527d48479afb645a0636149509d7f0",
+    "period_start": "2025-04-01",
+    "period_end": "2025-06-30",
+    "page": 7,
+    "basis": "Consolidated",
+    "identity": {
+      "NSE_symbol": "ZYDUSWELL",
+      "ref": "Exchange cover"
+    },
+    "currency_unit": "INR_million",
+    "facts": {
+      "revenue": 8609,
+      "pbt": 1453,
+      "tax_expense": 174,
+      "pat": 1279,
+      "basic_eps": 20.1,
+      "pbt_before_exceptional": 1453,
+      "other_income": 30,
+      "finance_costs": 25
+    }
+  },
+  {
+    "filename": "SANOFI-2024-06-demerger.pdf",
+    "url": "https://archives.nseindia.com/corporate/SANOFI_19062024101049_Disclosure_allotment_of_shares_1862024.pdf",
+    "symbol": "SANOFI",
+    "document_date": "2024-06-18",
+    "kind": "DEMERGER",
+    "notes": "Record date June 13, 2024; one resulting-company share per eligible share. Entitlement verified; executable payout remains unknown.",
+    "sha256": "d946f499226f90fe25391fa21576f46973c5af6e57e601d07af98a314cab8b20"
+  }
+]
