@@ -338,7 +338,7 @@ def collect_opening_quotes(client, roster, *, session, holidays, manifest):
         if mapped and now <= cutoff:
             try:
                 packets = client.get_quote(mapped, exchange="NSE")
-            except (KiteException, RequestException, TimeoutError):
+            except (KiteException, RequestException, TimeoutError, QuotePreflightError):
                 error = "QUOTE_BATCH_ERROR"
             if not isinstance(packets, dict):
                 error, packets = "INVALID_QUOTE_BATCH", {}
@@ -471,3 +471,41 @@ def run_fixture_maturation(root, *, session, **validated_inputs):
             return report
         finally:
             store.close()
+
+
+class QuotePreflightError(ValueError):
+    """Sanitized failure from the restricted quote transport."""
+
+
+class QuoteOnlyKite:
+    """Isolated preflight transport with a fixed GET allowlist and no SDK mutations."""
+
+    def __init__(self, api_key, access_token):
+        if any(not isinstance(value, str) or not re.fullmatch(r"[A-Za-z0-9_-]{1,256}", value)
+               for value in (api_key, access_token)):
+            raise ValueError("Isolated Kite credentials are required in valid token format")
+        self._authorization = f"token {api_key}:{access_token}"
+
+    def get_quote(self, symbols, *, exchange="NSE"):
+        import requests
+
+        if (exchange != "NSE" or not 1 <= len(symbols) <= 100 or len(set(symbols)) != len(symbols)
+                or any(not re.fullmatch(r"[A-Z0-9&._-]{1,30}", symbol) for symbol in symbols)):
+            raise ValueError("Quote preflight requires up to 100 distinct bare NSE symbols")
+        try:
+            with requests.Session() as client:
+                client.trust_env = False
+                with client.get(
+                    "https://api.kite.trade/quote",
+                    params=[("i", "NSE:" + symbol) for symbol in symbols],
+                    headers={"X-Kite-Version": "3", "Authorization": self._authorization},
+                    timeout=(5, 8), allow_redirects=False,
+                ) as response:
+                    if response.status_code != 200:
+                        raise QuotePreflightError(f"Kite quote preflight failed with HTTP {response.status_code}")
+                    body = response.json()
+        except requests.RequestException:
+            raise QuotePreflightError("Kite quote transport failed") from None
+        if not isinstance(body, dict) or body.get("status") != "success" or not isinstance(body.get("data"), dict):
+            raise QuotePreflightError("Invalid Kite quote response")
+        return body["data"]

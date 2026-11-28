@@ -295,3 +295,38 @@ def test_maturity_receipt_survives_failure_before_queue_acknowledgement(monkeypa
         outcomes = p.run_fixture_maturation(root, **options)
         assert outcomes[f"{SESSION}:1"] == "MATURED"
         assert receipt.read_bytes() == before
+
+
+def test_quote_only_transport_uses_one_fixed_endpoint_and_never_follows_redirects(monkeypatch):
+    import requests
+
+    calls = []
+
+    class Transport:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            calls.append((url, kwargs, self.trust_env))
+            return self
+
+        status_code = 307
+
+    with pytest.raises(ValueError, match="valid token format"):
+        p.QuoteOnlyKite("x", "forged\r\nHeader: unrelated")
+    client = p.QuoteOnlyKite("dummy", "dummy")
+    monkeypatch.setattr(requests, "Session", Transport)
+    assert not hasattr(client, "place_order")
+    with pytest.raises(ValueError, match="bare NSE"):
+        client.get_quote(["BSE:AAA"])
+    assert calls == []
+    with pytest.raises(ValueError, match="HTTP 307"):
+        client.get_quote(["AAA"])
+    [(url, options, trusted_proxy)] = calls
+    assert url == "https://api.kite.trade/quote"
+    assert options["params"] == [("i", "NSE:AAA")]
+    assert options["allow_redirects"] is False
+    assert trusted_proxy is False
