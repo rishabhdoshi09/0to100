@@ -13,18 +13,18 @@ SESSION = "2026-11-18"
 ASOF = "2026-11-18T15:30:00+05:30"
 
 
-def freeze(root, *, now="2026-11-18T20:00:00+05:30", stamp=ASOF):
+def freeze(root, *, now="2026-11-18T20:00:00+05:30", stamp=ASOF, session=SESSION, **kwargs):
     records = [{"symbol": "AAA", "score": 1}]
-    scan = {"records": records, "as_of_session": SESSION, "provenance": {
-        "scan_id": "probe", "scan_completed_at": "2026-11-18T18:00:00+05:30", "data_current": True,
+    scan = {"records": records, "as_of_session": session, "provenance": {
+        "scan_id": f"probe-{session}", "scan_completed_at": f"{session}T18:00:00+05:30", "data_current": True,
     }}
     candidates = [
         {"symbol": name, "source": "KITE", "as_of": stamp, "decision": decision,
          "eligible": True, "baseline": {"1": 0.}, "experimental": {}}
         for name, decision in (("AAA", "SELECTED"), ("BBB", "REJECTED"))
     ]
-    return p.freeze(root, scan=scan, candidates=candidates, market={"source": "KITE", "as_of": ASOF},
-                    ohlcv=lambda _: None, holidays=HOLIDAYS, now=datetime.fromisoformat(now), spec_sha256="a"*64)
+    return p.freeze(root, scan=scan, candidates=candidates, market={"source": "KITE", "as_of": stamp},
+                    ohlcv=lambda _: None, holidays=HOLIDAYS, now=datetime.fromisoformat(now), spec_sha256="a"*64, **kwargs)
 
 
 def packet(day, names):
@@ -110,3 +110,20 @@ def test_all_horizons_against_exact_calendar():
             assert result["window"] == [d.isoformat() for d in days[1:horizon+1]]
             assert result["source"] == "FIXTURE_COUNTERFACTUAL"
             assert "squared_errors" in result["rows"][0]
+
+
+def test_rechecks_deadline_at_transaction_boundary():
+    with TemporaryDirectory(dir="/tmp") as temp:
+        result = freeze(temp, commit_clock=lambda: datetime.fromisoformat("2026-11-19T08:50:00+05:30"))
+        assert result["status"] == "ENTRY_DEADLINE_PASSED_AT_WRITE"
+        assert not p.shadow.load_ledger(Path(temp) / "prospective-research.sqlite")[0]
+        assert freeze(temp)["status"] is True
+
+
+def test_refuses_retrospective_insert_even_with_fixture_clock():
+    with TemporaryDirectory(dir="/tmp") as temp:
+        assert freeze(temp)["status"] is True
+        result = freeze(temp, session="2026-11-17", stamp="2026-11-17T15:30:00+05:30",
+                        now="2026-11-17T20:00:00+05:30")
+        assert result["status"] == "RETROSPECTIVE_FREEZE_REFUSED"
+        assert len(p.shadow.load_ledger(Path(temp) / "prospective-research.sqlite")[0]) == 1

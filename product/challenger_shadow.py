@@ -345,7 +345,7 @@ def build_predictions(session: str, records: Iterable[Mapping[str, Any]],
     return rows, excluded, len(records)
 
 
-def _write(path: Path, header: dict[str, Any], rows: list[dict[str, Any]]):
+def _write(path: Path, header: dict[str, Any], rows: list[dict[str, Any]], *, admission=None):
     """One transaction: marker + predictions, or nothing.
 
     True when written; "already_recorded" when the session exists (same-session
@@ -366,6 +366,12 @@ def _write(path: Path, header: dict[str, Any], rows: list[dict[str, Any]]):
                     "SELECT 1 FROM sessions WHERE scan_id=? AND status='FROZEN'", (scan_id,)).fetchone():
                 conn.execute("ROLLBACK")
                 return "SCAN_ID_ALREADY_FROZEN_FOR_ANOTHER_SESSION"
+            if admission is not None:
+                latest = conn.execute("SELECT max(session) FROM sessions").fetchone()[0]
+                rejection = admission(header, latest)
+                if rejection:
+                    conn.execute("ROLLBACK")
+                    return rejection
             conn.execute(
                 "INSERT INTO sessions(session,status,reason,hypothesis,schema_version,frozen_at,entry_deadline,"
                 "scan_id,scan_completed_at,model_version,candidates,frozen,exclusions,universe,payload_sha256) "

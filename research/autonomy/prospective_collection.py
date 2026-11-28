@@ -45,7 +45,7 @@ def _stamp(value):
     return parsed
 
 
-def freeze(root, *, scan, candidates, market, ohlcv, holidays, now, spec_sha256, cost_bps=32):
+def freeze(root, *, scan, candidates, market, ohlcv, holidays, now, spec_sha256, cost_bps=32, commit_clock=None):
     """Exercise the complete roster freeze with the existing shadow transaction.
 
     The upstream adapter must independently audit that roster for completeness.
@@ -60,6 +60,7 @@ def freeze(root, *, scan, candidates, market, ohlcv, holidays, now, spec_sha256,
         return gate
     if type(cost_bps) is not int or not 0 <= cost_bps <= 1000:
         raise ValueError("Invalid frozen costs")
+    manifest_hash = hashlib.sha256(_encoded(calendar.load_manifest())).hexdigest()
     day = gate["session"]
     known = _stamp(gate["scan_completed_at"])
     ids = [row["symbol"] for row in candidates]
@@ -84,7 +85,8 @@ def freeze(root, *, scan, candidates, market, ohlcv, holidays, now, spec_sha256,
                            for v in estimates.values())):
                 raise ValueError("Horizon forecasts must be finite or absent")
     frozen = {"source": SOURCE, "spec_sha256": spec_sha256, "candidate_snapshot": candidates,
-              "market_snapshot": market, "horizons": HORIZONS, "cost_bps": cost_bps, "promotion_eligible": False}
+              "market_snapshot": market, "horizons": HORIZONS, "cost_bps": cost_bps,
+              "calendar_sha256": manifest_hash, "promotion_eligible": False}
     if len(_encoded(frozen)) > MAX_BYTES:
         raise ValueError("Prospective snapshot exceeds resource limit")
     rows, exclusions, _ = shadow.build_predictions(day, scan["records"], ohlcv)
@@ -95,7 +97,17 @@ def freeze(root, *, scan, candidates, market, ohlcv, holidays, now, spec_sha256,
               "model_version": model, "candidates": len(ids), "exclusions": exclusions,
               "universe": frozen}
     header["payload_sha256"] = shadow._payload_sha(day, model, gate["scan_id"], rows, frozen)
-    return {"status": shadow._write(path, header, rows), "session": day,
+    def admit(pending, latest):
+        written_at = commit_clock() if commit_clock is not None else now
+        if (written_at.utcoffset() is None or written_at < now
+                or written_at >= _stamp(gate["entry_deadline"]) - shadow.FREEZE_MARGIN):
+            return "ENTRY_DEADLINE_PASSED_AT_WRITE"
+        if latest is not None and day < latest:
+            return "RETROSPECTIVE_FREEZE_REFUSED"
+        pending["frozen_at"] = written_at.isoformat()
+        return ""
+
+    return {"status": shadow._write(path, header, rows, admission=admit), "session": day,
             "candidates": len(ids), "ranked": len(rows), "promotion_eligible": False}
 
 
@@ -130,6 +142,9 @@ def mature(root, *, session, horizon, published_through, calendar_manifest, holi
     frozen = json.loads(header["universe"])
     if frozen.get("source") != SOURCE:
         raise ValueError("Expected an isolated research freeze")
+    calendar_sha = hashlib.sha256(_encoded(calendar_manifest)).hexdigest()
+    if calendar_sha != frozen["calendar_sha256"]:
+        return {"status": "CALENDAR_GENERATION_MISMATCH"}
     if cost_bps != frozen["cost_bps"]:
         raise ValueError("Maturation costs differ from the frozen costs")
     cohort = [r for r in frozen["candidate_snapshot"] if r["eligible"]]
@@ -179,7 +194,7 @@ def mature(root, *, session, horizon, published_through, calendar_manifest, holi
     result = {"status": "MATURED", "source": "FIXTURE_COUNTERFACTUAL", "promotion_eligible": False,
               "session": session, "horizon": horizon, "window": [d.isoformat() for d in window],
               "freeze_sha256": header["payload_sha256"], "archive_sha256": archive_sha256,
-              "calendar_sha256": hashlib.sha256(_encoded(calendar_manifest)).hexdigest(),
+              "calendar_sha256": calendar_sha,
               "cost_bps_round_trip": cost_bps, "basket_net": basket, "rows": rows}
     dest = _scratch(root, f"outcomes-{first.isoformat()}-{horizon}.json")
     with writer_lock(dest):
