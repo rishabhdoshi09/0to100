@@ -1,0 +1,18 @@
+{
+  "id": "PIVOT-01",
+  "status": "FROZEN_EXPLORATORY",
+  "spent_on_execution": 1,
+  "maximum_new_looks": 2,
+  "archive_manifest_sha256": "bbfee314df30a3eda77d849b9f4858d4f0434a080e31f40060ff4c7edbb80a2b",
+  "gate_sha256": "d852d3eb5b9061372dee755fb8a19906cbbb61e8e754718072e9914737712786",
+  "script_sha256": "69a9db030790610538e439ce51a4044ddca1089f847d6ea36cf8576f8fb458e2",
+  "protocol_sha256": "8c4a9dbab7ab8c4c64f945c073fdc8bee36079e24d34420a4992e4b4a7bf9350",
+  "programme_sha256": "3cc28e1d2270c794f9135b1062944b6c0ee455eb09d8b830d5ec41cebdcb826e",
+  "disjoint_forecast_windows": 25,
+  "complete_monthly_paths": 28,
+  "roster_sha256": "65c8bc6c7ee913bc3b895167464adeb5f879d02423e61c5f111e112fb8ddb432",
+  "action_shas": [
+    "4b9130ca98e5feb9a90b7dfcb3403af5b97fb59f52ecd6293a9912a304c492c2",
+    "93f25c6c66a0f3bb25d984c82d2ad95cddbd25ba0a3dda4df4c616f9f40505c1"
+  ]
+}

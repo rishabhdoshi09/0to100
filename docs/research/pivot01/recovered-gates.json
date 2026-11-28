@@ -1,0 +1,304 @@
+{
+  "manifest": "bbfee314df30a3eda77d849b9f4858d4f0434a080e31f40060ff4c7edbb80a2b",
+  "admitted": 355066,
+  "sessions": 1035,
+  "rows": {
+    "2023-01-31": {
+      "eligible": 281,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 280,
+      "full_month": 280,
+      "ordinal": 352
+    },
+    "2023-02-28": {
+      "eligible": 275,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 274,
+      "full_month": 273,
+      "ordinal": 372
+    },
+    "2023-03-31": {
+      "eligible": 284,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 284,
+      "full_month": 284,
+      "ordinal": 393
+    },
+    "2023-04-28": {
+      "eligible": 284,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 284,
+      "full_month": 283,
+      "ordinal": 410
+    },
+    "2023-05-31": {
+      "eligible": 298,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 295,
+      "full_month": 295,
+      "ordinal": 432
+    },
+    "2023-06-30": {
+      "eligible": 313,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 312,
+      "full_month": 312,
+      "ordinal": 453
+    },
+    "2023-07-31": {
+      "eligible": 318,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 318,
+      "full_month": 318,
+      "ordinal": 474
+    },
+    "2023-08-31": {
+      "eligible": 323,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 319,
+      "full_month": 319,
+      "ordinal": 496
+    },
+    "2023-09-29": {
+      "eligible": 328,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 326,
+      "full_month": 326,
+      "ordinal": 516
+    },
+    "2023-10-31": {
+      "eligible": 327,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 326,
+      "full_month": 326,
+      "ordinal": 536
+    },
+    "2023-11-30": {
+      "eligible": 319,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 318,
+      "full_month": 318,
+      "ordinal": 557
+    },
+    "2023-12-29": {
+      "eligible": 337,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 336,
+      "full_month": 331,
+      "ordinal": 577
+    },
+    "2024-01-31": {
+      "eligible": 328,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 328,
+      "full_month": 327,
+      "ordinal": 599
+    },
+    "2024-02-29": {
+      "eligible": 334,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 332,
+      "full_month": 332,
+      "ordinal": 620
+    },
+    "2024-03-28": {
+      "eligible": 324,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 323,
+      "full_month": 323,
+      "ordinal": 639
+    },
+    "2024-04-30": {
+      "eligible": 328,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 327,
+      "full_month": 327,
+      "ordinal": 659
+    },
+    "2024-05-31": {
+      "eligible": 326,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 322,
+      "full_month": 322,
+      "ordinal": 681
+    },
+    "2024-06-28": {
+      "eligible": 333,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 333,
+      "full_month": 333,
+      "ordinal": 700
+    },
+    "2024-07-31": {
+      "eligible": 344,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 343,
+      "full_month": 343,
+      "ordinal": 722
+    },
+    "2024-08-30": {
+      "eligible": 341,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 338,
+      "full_month": 338,
+      "ordinal": 743
+    },
+    "2024-09-30": {
+      "eligible": 338,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 328,
+      "full_month": 0,
+      "ordinal": 764
+    },
+    "2024-10-31": {
+      "eligible": 332,
+      "trailing20": true,
+      "trail60": true,
+      "separated": false,
+      "full20": 0,
+      "full_month": 0,
+      "ordinal": 786
+    },
+    "2024-11-29": {
+      "eligible": 326,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 322,
+      "full_month": 322,
+      "ordinal": 805
+    },
+    "2024-12-31": {
+      "eligible": 329,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 328,
+      "full_month": 0,
+      "ordinal": 826
+    },
+    "2025-01-31": {
+      "eligible": 328,
+      "trailing20": true,
+      "trail60": true,
+      "separated": false,
+      "full20": 0,
+      "full_month": 0,
+      "ordinal": 849
+    },
+    "2025-02-28": {
+      "eligible": 326,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 326,
+      "full_month": 326,
+      "ordinal": 869
+    },
+    "2025-03-28": {
+      "eligible": 335,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 332,
+      "full_month": 332,
+      "ordinal": 888
+    },
+    "2025-04-30": {
+      "eligible": 330,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 327,
+      "full_month": 327,
+      "ordinal": 907
+    },
+    "2025-05-30": {
+      "eligible": 331,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 327,
+      "full_month": 327,
+      "ordinal": 928
+    },
+    "2025-06-30": {
+      "eligible": 332,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 329,
+      "full_month": 329,
+      "ordinal": 949
+    },
+    "2025-07-31": {
+      "eligible": 327,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 324,
+      "full_month": 324,
+      "ordinal": 972
+    },
+    "2025-08-29": {
+      "eligible": 320,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 317,
+      "full_month": 317,
+      "ordinal": 991
+    },
+    "2025-09-30": {
+      "eligible": 326,
+      "trailing20": true,
+      "trail60": true,
+      "separated": true,
+      "full20": 320,
+      "full_month": 0,
+      "ordinal": 1013
+    }
+  }
+}

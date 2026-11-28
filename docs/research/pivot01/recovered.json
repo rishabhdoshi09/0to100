@@ -1,0 +1,26 @@
+{
+  "2023-11-12": {
+    "source_url": "https://archives.nseindia.com/content/historical/EQUITIES/2023/NOV/cm12NOV2023bhav.csv.zip",
+    "zip_sha256": "5c19dae327d0290f55dab56e09d481f654950b5804407b075000b98335141dc3",
+    "normalized_sha256": "1af921ce962943f85b9711df32a6ee0a9df3483ce21bd317d55b233c39e03418",
+    "eq_rows": 1805
+  },
+  "2024-01-20": {
+    "source_url": "https://archives.nseindia.com/content/historical/EQUITIES/2024/JAN/cm20JAN2024bhav.csv.zip",
+    "zip_sha256": "2c41ce167656f708e32e1106b98e0dbb68588cf26209b4a7486d747902a52c27",
+    "normalized_sha256": "eea8c69147ddc8e2cf97d4cd6f36737b136f07c7aa85e94db72984b9b1d3458e",
+    "eq_rows": 1792
+  },
+  "2024-03-02": {
+    "source_url": "https://archives.nseindia.com/content/historical/EQUITIES/2024/MAR/cm02MAR2024bhav.csv.zip",
+    "zip_sha256": "0340aceec78a027f2760b412f068858f9d176d824dc00e8f38ad0f675f993765",
+    "normalized_sha256": "629559966f111421f8dbaefc3d05db468bd96e595285165f13b5584ee750d2cb",
+    "eq_rows": 1783
+  },
+  "2024-05-18": {
+    "source_url": "https://archives.nseindia.com/content/historical/EQUITIES/2024/MAY/cm18MAY2024bhav.csv.zip",
+    "zip_sha256": "58938ca228f7f9e27b587e908fdf3a63d7adf7a69e3ed8e300e74ef113f05db4",
+    "normalized_sha256": "33ed75d775808bea9594f9c0eda9b3fe273f293d0cc35e1c208acd38e1344861",
+    "eq_rows": 1892
+  }
+}

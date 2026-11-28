@@ -1,0 +1,43 @@
+from datetime import date
+from pathlib import Path
+import csv
+import hashlib
+import io
+import json
+import re
+from zipfile import ZipFile
+from data.bhavcopy_integrity import validate_archive_bytes
+
+root = Path("/private/tmp/qt-pivot")
+recovered = root / "recovered"
+recovered.mkdir(exist_ok=True)
+manifest = {}
+mapping = {"DATE1":"TIMESTAMP","SYMBOL":"SYMBOL","SERIES":"SERIES",
+           "OPEN_PRICE":"OPEN","HIGH_PRICE":"HIGH","LOW_PRICE":"LOW",
+           "CLOSE_PRICE":"CLOSE","PREV_CLOSE":"PREVCLOSE","TTL_TRD_QNTY":"TOTTRDQTY","ISIN":"ISIN"}
+for path in sorted(root.glob("nse-*.zip")):
+    day = date.fromisoformat(path.stem[4:])
+    name = f"cm{day.strftime('%d%b%Y').upper()}bhav.csv"
+    with ZipFile(path) as z:
+        assert z.namelist() == [name] and z.getinfo(name).file_size < 3*1024**2
+        source = z.read(name)
+    content = io.StringIO(newline="")
+    rows = csv.DictReader(io.StringIO(source.decode("latin-1")), strict=True)
+    assert set(mapping.values()).issubset(rows.fieldnames)
+    writer = csv.DictWriter(content, fieldnames=mapping)
+    writer.writeheader()
+    equities = []
+    for row in rows:
+        assert row["TIMESTAMP"] == day.strftime("%d-%b-%Y").upper()
+        if row["SERIES"] == "EQ":
+            assert re.fullmatch(r"IN[A-Z0-9]{10}", row["ISIN"])
+            equities.append(row["SYMBOL"])
+        writer.writerow({k:row[v] for k,v in mapping.items()})
+    assert len(set(equities)) == len(equities) and len(equities) > 500
+    normalized = content.getvalue().encode("latin-1")
+    assert validate_archive_bytes(normalized, day) == (True, "OK")
+    (recovered / day.strftime("%d%m%Y.csv")).write_bytes(normalized)
+    manifest[day.isoformat()] = {"source_url":f"https://archives.nseindia.com/content/historical/EQUITIES/{day.year}/{day.strftime('%b').upper()}/{name}.zip",
+        "zip_sha256":hashlib.sha256(path.read_bytes()).hexdigest(),
+        "normalized_sha256":hashlib.sha256(normalized).hexdigest(),"eq_rows":len(equities)}
+print(json.dumps(manifest,indent=2))
