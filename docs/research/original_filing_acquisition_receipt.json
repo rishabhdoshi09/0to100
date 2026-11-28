@@ -166,5 +166,33 @@
     "kind": "DEMERGER",
     "notes": "Record date June 13, 2024; one resulting-company share per eligible share. Entitlement verified; executable payout remains unknown.",
     "sha256": "d946f499226f90fe25391fa21576f46973c5af6e57e601d07af98a314cab8b20"
+  },
+  {
+    "filename": "TCS-2024-12-NSE.pdf",
+    "url": "https://archives.nseindia.com/corporate/TCS_CORPCS_09012025161251_SE_Letter-_financialssigned.pdf",
+    "symbol": "TCS",
+    "document_date": "2025-01-09",
+    "kind": "QUARTERLY_RESULT",
+    "notes": "Audited consolidated quarter; PAT is the group total; EPS reflects attributable earnings. Prior-year legal settlement was exceptional.",
+    "sha256": "6b2b2299ddf577b6759ea16de4d0fd259b786c2c5bf96c6987769f1fe0d8f3cf",
+    "period_start": "2024-10-01",
+    "period_end": "2024-12-31",
+    "page": 7,
+    "basis": "Consolidated",
+    "identity": {
+      "CIN": "L22210MH1995PLC084781",
+      "ref": "Signed consolidated statement, exchange cover"
+    },
+    "currency_unit": "INR_crore",
+    "facts": {
+      "revenue": 63973,
+      "pbt": 16666,
+      "tax_expense": 4222,
+      "pat": 12444,
+      "basic_eps": 34.21,
+      "pbt_before_exceptional": 16666,
+      "other_income": 1243,
+      "finance_costs": 234
+    }
   }
 ]

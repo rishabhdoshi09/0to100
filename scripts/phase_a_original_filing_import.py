@@ -18,6 +18,7 @@ VERSION = "original_pdf_transcription.v1"
 MAX_FILES, FILE_LIMIT, TOTAL_LIMIT = 16, 8 * 1024**2, 64 * 1024**2
 HOSTS = {"archives.nseindia.com", "nsearchives.nseindia.com", "www.bseindia.com",
          "www.basf.com", "www.infosys.com", "www.niftyindices.com"}
+TO_CRORE = {"INR_million": 0.1, "INR_crore": 1.0}
 FIELDS = {"revenue", "pat", "pbt", "tax_expense", "pbt_before_exceptional", "basic_eps",
           "other_income", "finance_costs", "bs_total_debt", "cash_flow_operating"}
 
@@ -26,13 +27,14 @@ def _facts(item):
     facts = item["facts"]
     required = {"revenue", "pat", "pbt", "tax_expense", "basic_eps"}
     start, end = (date.fromisoformat(item[k]) for k in ("period_start", "period_end"))
+    scale = TO_CRORE.get(item["currency_unit"])
     if (item["basis"] not in {"Consolidated", "Standalone"} or not 80 <= (end-start).days <= 100
-            or type(item["page"]) is not int or item["page"] < 1 or item["currency_unit"] != "INR_million"
+            or type(item["page"]) is not int or item["page"] < 1 or scale is None
             or not required <= facts.keys() <= FIELDS or any(type(v) not in {int, float} or not math.isfinite(v)
                                                            for v in facts.values())
             or facts["revenue"] <= 0 or abs(facts["pbt"]-facts["tax_expense"]-facts["pat"]) > 0.21):
         raise ValueError("Unverified quarter, units, or profit reconciliation")
-    return {k: v if k == "basic_eps" else round(v/10, 6) for k, v in facts.items()}
+    return {k: v if k == "basic_eps" else round(v * scale, 6) for k, v in facts.items()}
 
 
 def _extraction(item, facts):

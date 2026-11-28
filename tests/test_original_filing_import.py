@@ -32,15 +32,18 @@ def filing(monkeypatch):
         yield root, manifest, row
 
 
-def test_stores_values_but_never_grants_asof_visibility(filing):
+@pytest.mark.parametrize(("unit", "expected"), [("INR_million", 12.3), ("INR_crore", 123)])
+def test_stores_values_but_never_grants_asof_visibility(filing, unit, expected):
     root, manifest, row = filing
+    row["currency_unit"] = unit
+    manifest.write_text(json.dumps([row]))
     first = ingest(manifest)
     second = ingest(manifest)
     assert first["files"][0]["evidence_id"] == second["files"][0]["evidence_id"]
     db = root / "logs/product/pit_warehouse.db"
     records = pit_warehouse.get_evidence_raw("TEST", path=db)
     assert len(records) == 1
-    assert records[0]["extracted"]["facts"]["revenue"] == 12.3
+    assert records[0]["extracted"]["facts"]["revenue"] == expected
     assert records[0]["extracted"]["facts"]["basic_eps"] == 2.50
     assert records[0]["available_from"] == ""
     assert pit_warehouse.get_evidence("TEST", as_of="2025-10-31", path=db) == []
