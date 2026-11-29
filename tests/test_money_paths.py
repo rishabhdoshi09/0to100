@@ -6159,3 +6159,14 @@ def test_bonus_debenture_or_preference_ratio_never_adjusts_prices():
     assert parse_share_count_action("Bonus Preference Shares 21:1") is None
     assert parse_share_count_action("Scheme Of Arrangement - Bonus Debentures 1:1") is None
     assert parse_share_count_action("Bonus- 1:2") == ("bonus", 1.5)
+
+
+def test_paper_round_trip_includes_the_fixed_dp_charge():
+    """A ₹10,000 delivery round trip costs ~37.6 bp, not ~22 bp: the ₹15.34 depository
+    charge per sell is fixed and must never be left out of paper P&L."""
+    from research.auto_research import costs as C
+
+    assert C.india_cash_costs(100, 100, 100) == pytest.approx(37.59, abs=0.01)
+    assert C.sell_side_cost(10_000) - C.sell_side_cost(10_000, dp_per_sell=0) == pytest.approx(15.34)
+    assert C.buy_side_cost(10_000) + C.sell_side_cost(10_000) == pytest.approx(C.india_cash_costs(100, 100, 100), abs=0.01)
+    assert C.india_cash_costs(100, 100, 0) == 0.0

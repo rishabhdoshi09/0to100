@@ -636,3 +636,104 @@ def evaluate(returns, n_trials: int = 1, sharpe_estimates=None,
                  f"Positive ({mean:+.2f}R over {n} trades) but only "
                  f"{prob*100:.0f}% confident (need {promote_p*100:.0f}%), and the "
                  f"sample was big enough to show a real edge. Likely noise.")
+
+
+# ══════════════════════════════════════════════════════════════════════════════
+# Dependence-aware mean test, Holm step-down, and backtest-overfitting (cycle 4)
+# Methodology: Newey & West (1987); Holm (1979); Bailey, Borwein, López de
+# Prado & Zhu (2017) "The Probability of Backtest Overfitting" (CSCV).  Studied
+# alongside ML4T 3e @bbaad90e 07_defining_the_learning_task/07_multiple_testing.py
+# and skfolio's CombinatorialPurgedCV; implemented here, no code copied.
+# ══════════════════════════════════════════════════════════════════════════════
+
+def newey_west_mean(x, lag: int | None = None) -> dict:
+    """Mean of a serially dependent series with a Newey-West (Bartlett) standard error.
+
+    Overlapping h-period labels make consecutive daily statistics share h-1
+    sessions, so the lag must be at least h-1 (callers pass it).  The default is
+    the Newey-West plug-in floor(4 (T/100)^(2/9)).
+    """
+    a = np.asarray(x, dtype=float)
+    a = a[np.isfinite(a)]
+    T = int(a.size)
+    if T < 3:
+        return {"n": T, "mean": float(a.mean()) if T else None, "se": None, "t": None, "lag": lag}
+    L = int(math.floor(4 * (T / 100.0) ** (2.0 / 9.0))) if lag is None else int(max(0, lag))
+    L = min(L, T - 1)
+    mu = float(a.mean())
+    e = a - mu
+    s = float(e @ e) / T
+    for j in range(1, L + 1):
+        s += 2.0 * (1.0 - j / (L + 1.0)) * float(e[j:] @ e[:-j]) / T
+    se = math.sqrt(max(s, 0.0) / T)
+    return {"n": T, "mean": mu, "se": se, "t": (mu / se) if se > 0 else None, "lag": L}
+
+
+def holm_bonferroni(pvalues, alpha: float = _ALPHA) -> dict:
+    """Holm's step-down family-wise control: which hypotheses survive at level alpha."""
+    p = np.asarray(pvalues, dtype=float)
+    m = int(p.size)
+    order = np.argsort(p, kind="mergesort")
+    adjusted = np.empty(m)
+    running = 0.0
+    for k, i in enumerate(order):
+        running = max(running, min(1.0, (m - k) * p[i]))
+        adjusted[i] = running
+    reject = adjusted <= alpha
+    return {"alpha": alpha, "adjusted": adjusted.tolist(), "reject": reject.tolist(), "n_rejected": int(reject.sum())}
+
+
+def probability_of_backtest_overfitting(performance, n_blocks: int = 16, *, metric: str = "mean",
+                                        max_combinations: int = 5000, seed: int = 0) -> dict:
+    """PBO by combinatorially symmetric cross-validation (CSCV).
+
+    ``performance``: T x N matrix of per-period returns of N candidate
+    configurations evaluated on the same T periods (rows in time order).
+    The T rows are cut into ``n_blocks`` contiguous blocks; every split of the
+    blocks into two halves is one trial: pick the best configuration on one
+    half, find its relative rank on the other.  PBO is the share of trials in
+    which the in-sample winner ranks at or below the out-of-sample median.
+    About 0.5 means the selection carried no information; near 0 means the
+    winner tends to stay good.  It measures the selection process, not edge.
+    """
+    from itertools import combinations
+
+    P = np.asarray(performance, dtype=float)
+    if P.ndim != 2 or P.shape[1] < 2:
+        raise ValueError("performance must be T x N with N >= 2 configurations")
+    if n_blocks % 2 or n_blocks < 4:
+        raise ValueError("n_blocks must be an even number >= 4")
+    T, N = P.shape
+    if T < n_blocks * 2:
+        raise ValueError("need at least two periods per block")
+    blocks = np.array_split(np.arange(T), n_blocks)
+
+    def score(rows):
+        X = P[rows]
+        if metric == "mean":
+            return np.nanmean(X, axis=0)
+        if metric == "sharpe":
+            sd = np.nanstd(X, axis=0, ddof=1)
+            return np.where(sd > 0, np.nanmean(X, axis=0) / np.where(sd > 0, sd, 1.0), -np.inf)
+        raise ValueError("metric must be 'mean' or 'sharpe'")
+
+    combos = list(combinations(range(n_blocks), n_blocks // 2))
+    if len(combos) > max_combinations:
+        rng = np.random.default_rng(seed)
+        combos = [combos[i] for i in rng.choice(len(combos), size=max_combinations, replace=False)]
+    logits, oos_best, oos_rank = [], [], []
+    for c in combos:
+        ins = np.concatenate([blocks[i] for i in c])
+        out = np.concatenate([blocks[i] for i in range(n_blocks) if i not in c])
+        s_in, s_out = score(ins), score(out)
+        best = int(np.nanargmax(s_in))
+        rank = float((s_out < s_out[best]).sum() + 0.5 * ((s_out == s_out[best]).sum() - 1) + 1)   # 1..N
+        w = rank / (N + 1.0)
+        logits.append(math.log(w / (1.0 - w)))
+        oos_best.append(float(s_out[best]))
+        oos_rank.append(rank)
+    logits = np.asarray(logits)
+    return {"pbo": float((logits <= 0).mean()), "trials": len(combos), "n_configurations": N,
+            "median_oos_relative_rank": float(np.median(np.asarray(oos_rank) / N)),
+            "prob_oos_loss_of_selected": float((np.asarray(oos_best) < 0).mean()),
+            "mean_logit": float(logits.mean())}
