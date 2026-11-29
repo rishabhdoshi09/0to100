@@ -234,3 +234,15 @@ def test_non_equity_bonus_ratios_are_never_share_count_factors():
         assert CAR.parse_share_count_action(subject) is None, subject
     assert CAR.parse_share_count_action("Bonus- 1:2") == ("bonus", 1.5)
     assert CAR.parse_share_count_action("Bonus Issue 1 : 1") == ("bonus", 2.0)
+
+
+@pytest.mark.parametrize(("subject", "factor"), [
+    ("Bonus 1:2 on Equity Shares (Preference Shares Excluded)", 1.5),
+    ("Sub-Division of Equity Shares From Rs 10 To Rs 2 (Face Value of Preference Shares Unchanged)", 5.0),
+])
+def test_equity_action_survives_preference_share_qualification(subject, factor):
+    # QT-07: the non-equity guard must not drop an ordinary action that names another class
+    rows = CAR._rows_from_nse_payload([{"symbol": "AAA", "series": "EQ", "exDate": "03-May-2023",
+                                        "subject": subject}], source="nse_api")
+    assert [row["factor"] for row in rows] == [factor]
+    assert CAR.parse_share_count_action("Bonus 1:1 In Debentures") is None

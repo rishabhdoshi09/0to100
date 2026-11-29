@@ -198,8 +198,15 @@ def verify_adjacency(panel: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------- actions ---
 _DIV_AMOUNT = re.compile(r"dividend[^/]*?r[se]\.?\s*-?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 _DIV_WORD = re.compile(r"\bdividend\b", re.I)
-_UNRESOLVED = re.compile(r"demerg|right|capital reduction|arrangement|amalgam|merger|return of capital"
-                         r"|debenture|preference|\bdvr\b", re.I)
+_UNRESOLVED = re.compile(r"demerg|right|capital reduction|reduction of capital|arrangement|arangement|amalgam"
+                         r"|merger|return of capital", re.I)
+# A bonus OF a non-equity instrument (debentures, preference/DVR shares, NCDs)
+# transfers value without changing the ordinary share count.  Bound to the
+# instrument the bonus names, so "Bonus 1:2 on Equity Shares (Preference Shares
+# Excluded)" stays an ordinary bonus (QT-07).
+_NON_EQUITY_BONUS = re.compile(
+    r"bonus\W*(?:\w+\W+){0,4}?(?:debentures?|deb\b|deb\d|preference|pref\b|dvr|ncrps|ncd\b)"
+    r"|(?:debentures?|preference\s+shares?|\bdvrs?\b)\s*(?:in\s+the\s+ratio\s+of\s*)?\d+\s*:\s*\d+", re.I)
 
 # Older NSE subjects (2010-2017) abbreviate: "Fv Splt Frm Rs 10 To Re 1",
 # "Face Value Split Rs.10/- To Re.1/-" (no "from"), "Bon 1:1", "Bonus - 1:2",
@@ -209,44 +216,65 @@ _UNRESOLVED = re.compile(r"demerg|right|capital reduction|arrangement|amalgam|me
 _LEGACY_WORDS = ((re.compile(r"\bfv\b", re.I), "face value"), (re.compile(r"\bsplt\b", re.I), "split"),
                  (re.compile(r"\bfrm\b", re.I), "from"), (re.compile(r"\bbon\b", re.I), "bonus"),
                  (re.compile(r"\bface value spl\b", re.I), "face value split"))
-_NON_EQUITY_BONUS = re.compile(r"debenture|\bdeb\b|deb\d|preference|\bpref\b|\bdvr\b|ncrps|\bncd\b", re.I)
 _LEGACY_BONUS = re.compile(r"\bbonus\b(?:\s+(?:issue|shares?))?(?:\s+in\s+the\s+ratio\s+of)?\s*-?\s*"
                            r"(\d+)\s*:\s*(\d+)\b", re.I)
 _LEGACY_FACE = re.compile(r"r[se]\.?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:/-)?\s*(?:per\s+share)?\s*to\s*"
                           r"r[se]\.?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+_SPLIT_WORD = re.compile(r"split|sub-?\s?division|consolidat", re.I)
+_CLAUSE = re.compile(r"/(?!-)|;|\+|&|\band\b", re.I)      # "Rs.10/-" is rupee notation, not a clause break
+
+
+def _split_clause_face(norm: str):
+    """Face-value operands read only inside the clause that names the split (QT-06)."""
+    for clause in _CLAUSE.split(norm):
+        if _SPLIT_WORD.search(clause):
+            m = _LEGACY_FACE.search(clause)
+            if m:
+                return m
+    return None
 
 
 def parse_share_count_subject(subject: str):
     """(kind, factor) for an unambiguous ordinary-share count event, else None.
 
-    The canonical product parser decides first, so every subject it already
-    reads keeps its exact result.  Only subjects it returns None for are read
-    with the legacy spellings above.  Bonus debentures, preference or DVR
-    bonuses are never share-count factors.  A subject that carries both a
-    bonus ratio and a face-value change returns ``("compound", None)``: it is
-    withheld rather than half-applied.
+    Order matters (QT-04): the whole subject is classified FIRST.  Rights,
+    restructurings (schemes, mergers, any capital reduction) and bonuses of
+    non-equity instruments are never factors.  A subject carrying both a bonus
+    ratio and a split face-value change gets their product (``"bonus+split"``)
+    when each is stated exactly once, else ``("compound", None)`` and is
+    withheld: never half-applied.  Only a single ordinary-share event then
+    reaches the canonical product parser, whose result is kept exactly; the
+    legacy spellings are read only where it returns None.
     """
     from data.corporate_actions import parse_action_subject
 
     text = re.sub(r"\s+", " ", str(subject or "")).strip()
     if not text:
         return None
-    parsed = parse_action_subject(text)
-    if parsed is not None:
-        return parsed
     low = text.lower()
-    # Restructurings (capital reduction + consolidation, schemes, mergers)
-    # change value as well as count: they stay value-unknown, never a factor.
-    if "right" in low or _NON_EQUITY_BONUS.search(text) or _UNRESOLVED.search(text):
+    if "right" in low or _UNRESOLVED.search(text) or _NON_EQUITY_BONUS.search(text):
         return None
     norm = text
     for pattern, repl in _LEGACY_WORDS:
         norm = pattern.sub(repl, norm)
-    nlow = norm.lower()
-    bonus = _LEGACY_BONUS.search(norm) if "bonus" in nlow else None
-    face = _LEGACY_FACE.search(norm) if re.search(r"split|sub-?\s?division|consolidat", nlow) else None
+    bonuses = _LEGACY_BONUS.findall(norm) if "bonus" in norm.lower() else []
+    bonus = _LEGACY_BONUS.search(norm) if bonuses else None
+    face = _split_clause_face(norm)
     if bonus and face:
-        return "compound", None
+        # A bonus AND a face-value change on one ex-date multiply the share count
+        # by both (checked against 30 official 2010-2018 cases: the composite
+        # matches the observed price ratio, while the canonical parser applied
+        # only the bonus).  Anything not stated exactly once stays withheld.
+        faces = [m for clause in _CLAUSE.split(norm) if _SPLIT_WORD.search(clause)
+                 for m in _LEGACY_FACE.findall(clause)]
+        issued, held = int(bonus.group(1)), int(bonus.group(2))
+        old_fv, new_fv = float(face.group(1)), float(face.group(2))
+        if len(bonuses) != 1 or len(faces) != 1 or min(issued, held, old_fv, new_fv) <= 0 or old_fv == new_fv:
+            return "compound", None
+        return "bonus+split", (1.0 + issued / held) * (old_fv / new_fv)
+    parsed = parse_action_subject(text)
+    if parsed is not None:
+        return parsed
     if bonus:
         issued, held = int(bonus.group(1)), int(bonus.group(2))
         if issued <= 0 or held <= 0:
@@ -258,6 +286,33 @@ def parse_share_count_subject(subject: str):
             return None
         return ("consolidation" if new_fv > old_fv else "split"), old_fv / new_fv
     return None
+
+
+def _collapse_events(rows: list[dict], terms: str, unresolved: list[dict]) -> list[dict]:
+    """One event per security, ex-date and kind (QT-05).
+
+    The same action reworded across overlapping payloads ("Bonus 1:2" and
+    "Bonus Issue 1 : 2"; "Dividend - Rs 6" and "Interim Dividend - Rs 6") must
+    count once, never compound.  Identical terms collapse; the same kind with
+    DIFFERENT terms on one ex-date is a conflict and is withheld as unresolved.
+    Distinct kinds on one ex-date (a split and a bonus together) stay separate.
+    Different dividend amounts on one ex-date (interim + final) stay separate.
+    """
+    out, groups = [], {}
+    for r in rows:
+        groups.setdefault((r["symbol"], r["isin"], r["ex_date"], r.get("kind", "dividend")), []).append(r)
+    for key, items in groups.items():
+        values = {round(float(it[terms]), 9) for it in items}
+        if terms == "factor" and len(values) > 1:
+            for it in items:
+                unresolved.append({"symbol": it["symbol"], "ex_date": it["ex_date"], "kind": "conflicting_terms",
+                                   "isin": it["isin"], "subject": it["subject"]})
+            continue
+        kept = {}
+        for it in items:
+            kept.setdefault(round(float(it[terms]), 9), it)
+        out.extend(kept.values())
+    return out
 
 
 def parse_corporate_actions(raw_rows: list[dict]) -> dict[str, pd.DataFrame]:
@@ -300,9 +355,13 @@ def parse_corporate_actions(raw_rows: list[dict]) -> dict[str, pd.DataFrame]:
             else:
                 unresolved.append({"symbol": symbol, "ex_date": ex, "kind": "dividend_amount_unknown",
                                    "isin": isin, "subject": subject})
-        elif parsed is None and _UNRESOLVED.search(subject) and "bonus ncrps" not in subject.lower():
+        if parsed is None and (_UNRESOLVED.search(subject) or _NON_EQUITY_BONUS.search(subject)):
+            # value transfers (bonus debentures/NCRPS/preference, schemes, rights) are withheld,
+            # never "OK", even when the same subject also announces a dividend
             unresolved.append({"symbol": symbol, "ex_date": ex, "kind": "value_unknown",
                                "isin": isin, "subject": subject})
+    factors = _collapse_events(factors, "factor", unresolved)
+    dividends = _collapse_events(dividends, "amount", unresolved)
     cols = {"factors": ["symbol", "ex_date", "factor", "kind", "isin", "subject"],
             "dividends": ["symbol", "ex_date", "amount", "isin", "subject"],
             "unresolved": ["symbol", "ex_date", "kind", "isin", "subject"]}
@@ -522,13 +581,13 @@ def panel_digest(sessions: list[ArchiveSession], action_payload_digests: list[st
 
 
 def builder_digest() -> str:
-    """SHA-256 of the source that turns inputs into a panel (this module and the
-    shared share-count parser)."""
+    """SHA-256 of the source that turns inputs into a panel: this module, the CLI
+    that selects inputs and merges identity (QT-08), and the shared parser."""
     from pathlib import Path as _P
     import data.corporate_actions as _ca
 
     h = hashlib.sha256()
-    for path in (_P(__file__), _P(_ca.__file__)):
+    for path in (_P(__file__), _P(__file__).with_name("__main__.py"), _P(_ca.__file__)):
         h.update(path.name.encode() + b"\n" + path.read_bytes())
     return h.hexdigest()
 

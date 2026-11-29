@@ -99,13 +99,14 @@ def main(argv=None) -> int:
     gc.collect()
     rets = fp.daily_returns(panel, actions, adjacency)
 
-    bars.to_parquet(out / "bars.parquet", index=False)
-    rets.to_parquet(out / "returns.parquet", index=False)
+    written = [out / "bars.parquet", out / "returns.parquet"]
+    bars.to_parquet(written[0], index=False)
+    rets.to_parquet(written[1], index=False)
     for name, frame in actions.items():
-        frame.to_parquet(out / f"actions_{name}.parquet", index=False)
+        written.append(out / f"actions_{name}.parquet")
+        frame.to_parquet(written[-1], index=False)
 
     nonadj = adjacency[~adjacency["adjacent"]]
-    written = sorted(out.glob("*.parquet"))
     # Bounded memory: the report needs only scalars from ``bars``; free it
     # before the by-year merge (the 2014-2019 build hit the host's swap floor here).
     ordinary_rows = int(bars["ordinary"].sum())

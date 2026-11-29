@@ -47,7 +47,12 @@ _WINDOW_MONTHS = 6
 _MAX_ERROR = 220
 
 _BONUS_RE = re.compile(r"\bbonus(?:\s+issue)?[^0-9]{0,30}(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)", re.I)
-_NON_EQUITY_BONUS_RE = re.compile(r"debenture|\bdeb\b|deb\d|preference|\bpref\b|\bdvr\b|ncrps|\bncd\b", re.I)
+# A bonus OF a non-equity instrument, bound to the instrument the bonus names, so an
+# ordinary bonus that merely mentions another share class ("Bonus 1:2 on Equity
+# Shares (Preference Shares Excluded)") is kept.
+_NON_EQUITY_BONUS_RE = re.compile(
+    r"bonus\W*(?:\w+\W+){0,4}?(?:debentures?|deb\b|deb\d|preference|pref\b|dvr|ncrps|ncd\b)"
+    r"|(?:debentures?|preference\s+shares?|\bdvrs?\b)\s*(?:in\s+the\s+ratio\s+of\s*)?\d+\s*:\s*\d+", re.I)
 _FACE_FROM_TO_RE = re.compile(
     r"from\s+(?:rs\.?|re\.?|inr)?\s*([\d.]+)(?:\s*/-)?(?:\s*per\s*share)?"
     r".{0,90}?to\s+(?:rs\.?|re\.?|inr)?\s*([\d.]+)",

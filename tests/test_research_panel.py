@@ -287,7 +287,16 @@ def test_supplement_admits_only_double_chain_corroborated_rows(tmp_path):
     ("Bonus Issue 1 : 1", ("bonus", 2.0)),                                    # GRUH 2014
     ("Bonus Shares In The Ratio Of 1:1", ("bonus", 2.0)),
     ("Annual General Meeting / Dividend - Rs 3/- Per Share / Bonus - 1:2", ("bonus", 1.5)),  # MOTHERSON 2015
-    ("Bon 1:1/Fv Spl Rs.5tors.2", ("compound", None)),                        # never half-applied
+    ("Bon 1:1/Fv Spl Rs.5tors.2", ("bonus+split", 5.0)),                     # both legs, never half
+    ("Bonus 1:1/Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share",
+     ("bonus+split", 10.0)),                                                  # BAJFINANCE 2016
+    ("Bonus 1:2 / Fv Splt Frm Rs 10 To Rs 5", ("bonus+split", 3.0)),         # QT-04: canonical bonus alone was 1.5
+    ("Face Value Split From Rs 10 To Rs 5 / Bonus - 1:2", ("bonus+split", 3.0)),
+    ("Bonus 1:1 / Bonus 1:2 / Face Value Split From Rs 10 To Rs 5", ("compound", None)),
+    ("Bonus 1:1 In Debentures", None),
+    ("Reduction Of Capital Rs 10 To Rs 3 / Fv Splt Frm Rs 3 To Re 1", None),  # QT-06
+    ("Bonus 1:2 on Equity Shares (Preference Shares Excluded)", ("bonus", 1.5)),  # QT-07 analogue
+    ("Face Value Split Rs.10/- To Re.1/- Per Share / Dividend Rs 2", ("split", 10.0)),
     ("Scheme Of Arrangement - Bonus Debentures 1:1", None),
     ("Sch Of Agmt- Bonus Deb1:1", None),
     ("Bonus Preference Shares 21:1", None),                                   # ZEEL 2014
@@ -308,7 +317,7 @@ def test_legacy_share_count_spellings(subject, expected):
 def test_compound_and_non_equity_bonus_are_withheld_not_applied():
     acts = fp.parse_corporate_actions([
         {"symbol": "STLTECH", "series": "EQ", "exDate": "09-Mar-2010", "isin": "INE089C01011",
-         "subject": "Bon 1:1/Fv Spl Rs.5tors.2"},
+         "subject": "Bon 1:1 / Bonus 1:2 / Fv Spl Rs.5tors.2"},
         {"symbol": "ZEEL", "series": "EQ", "exDate": "03-Mar-2014", "isin": "INE256A01028",
          "subject": "Bonus Preference Shares 21:1"},
         {"symbol": "SBIN", "series": "EQ", "exDate": "20-Nov-2014", "isin": "INE062A01020",
@@ -327,3 +336,68 @@ def test_builder_digest_changes_with_the_parser_source(monkeypatch, tmp_path):
     fake.write_text("# different parser\n")
     monkeypatch.setattr(ca, "__file__", str(fake))
     assert fp.builder_digest() != first
+
+
+def _ca_row(symbol, ex, subject, isin="INE000A01011"):
+    return {"symbol": symbol, "series": "EQ", "exDate": ex, "isin": isin, "subject": subject}
+
+
+def test_reworded_duplicates_count_once_and_conflicts_are_withheld():
+    # QT-05: the same bonus reworded across overlapping payloads must not compound to 2.25
+    acts = fp.parse_corporate_actions([_ca_row("AAA", "03-May-2023", "Bonus 1:2"),
+                                       _ca_row("AAA", "03-May-2023", "Bonus Issue 1 : 2"),
+                                       _ca_row("BBB", "03-May-2023", "Dividend - Rs 6 Per Share"),
+                                       _ca_row("BBB", "03-May-2023", "Interim Dividend - Rs 6 Per Share"),
+                                       _ca_row("BBB", "03-May-2023", "Final Dividend - Rs 4 Per Share"),
+                                       _ca_row("CCC", "03-May-2023", "Bonus 1:2"),
+                                       _ca_row("CCC", "03-May-2023", "Bonus 1:1"),
+                                       _ca_row("DDD", "03-May-2023", "Bonus 2:1"),
+                                       _ca_row("DDD", "03-May-2023",
+                                               "Face Value Split (Sub-Division) - From Rs 2/- Per Share To Re 1/- Per Share")])
+    f = acts["factors"]
+    assert f[f.symbol == "AAA"]["factor"].tolist() == [1.5]
+    assert sorted(f[f.symbol == "DDD"]["factor"]) == [2.0, 3.0]          # distinct kinds stay separate
+    assert "CCC" not in set(f.symbol)
+    u = acts["unresolved"]
+    assert set(u[u.symbol == "CCC"]["kind"]) == {"conflicting_terms"}
+    assert sorted(acts["dividends"][acts["dividends"].symbol == "BBB"]["amount"]) == [4.0, 6.0]
+
+
+def test_value_transfer_announced_with_a_dividend_is_still_withheld():
+    acts = fp.parse_corporate_actions([_ca_row("COROMANDEL", "13-Jul-2012",
+        "Annual General Meeting/Dividend Rs.3/- Per Share/Scheme Of Arrangement - Bonus Debentures 1:1 "
+        "(Purpose Revised)")])
+    assert acts["factors"].empty and acts["dividends"]["amount"].tolist() == [3.0]
+    assert acts["unresolved"]["kind"].tolist() == ["value_unknown"]
+
+
+def test_builder_digest_binds_the_cli_source(monkeypatch):
+    from pathlib import Path
+    from research.panel import __main__ as cli
+
+    before = fp.builder_digest()
+    original = Path.read_bytes
+    cli_path = Path(cli.__file__).resolve()
+    monkeypatch.setattr(Path, "read_bytes",
+                        lambda p: original(p) + (b"\n# changed\n" if p.resolve() == cli_path else b""))
+    assert fp.builder_digest() != before
+
+
+def test_cli_manifest_lists_exactly_the_files_it_wrote(tmp_path):
+    """QT-08: a stale parquet from an earlier run must not enter content_sha256."""
+    import json
+    from research.panel import __main__ as cli
+
+    arch, acts, ident, out = (tmp_path / n for n in ("arch", "acts", "ident", "out"))
+    for p in (arch, acts, ident, out):
+        p.mkdir()
+    _chain(arch, [date(2023, 5, 2), date(2023, 5, 3)], {})
+    _cm_zip(ident / "cm_2023-05-02.zip", date(2023, 5, 2), [("F0", 100, 100, 100)])
+    (acts / "ca_x.json").write_text("[]")
+    (out / "stale.parquet").write_bytes(b"from an earlier run")
+    assert cli.main(["--archives", str(arch), "--actions", str(acts), "--identity", str(ident),
+                     "--out", str(out), "--start", "2023-01-01", "--end", "2023-12-31"]) == 0
+    report = json.loads((out / "integrity.json").read_text())
+    assert set(report["content_sha256"]) == {"bars.parquet", "returns.parquet", "actions_factors.parquet",
+                                             "actions_dividends.parquet", "actions_unresolved.parquet"}
+    assert len(report["builder_sha256"]) == 64
