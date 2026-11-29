@@ -18,6 +18,11 @@ def test_isolated_runner_freezes_captures_matures_and_resumes():
         for receipt in result["matured"].values():
             assert receipt["resolved"] == 3
             assert {x["decision"] for x in receipt["learning_inputs"]} == {"SELECTED","REJECTED","UNMEASURED"}
+        inputs = [row for receipt in result["matured"].values() for row in receipt["learning_inputs"]]
+        assert len({row["observation_id"] for row in inputs}) == 15
+        assert all(row["authority"] == "FIXTURE_DIAGNOSTICS_ONLY" and row["observed_entry"] == "UNMEASURED"
+                   and row["model_version"] and row["matured_session"] > result["session"] for row in inputs)
+        assert result["learning_assessment"]["candidate_model"] is None
         assert runner.run(root) == result
         outcome = root / f"outcomes-{runner.SESSION}-1.json"
         outcome.write_bytes(outcome.read_bytes() + b" ")

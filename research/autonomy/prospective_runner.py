@@ -68,19 +68,25 @@ def _report(root):
             raise ValueError("Matured fixture is not bound to this run")
         if not opening_bytes or row.get("opening_receipt_sha256") != _hash(opening_bytes):
             raise ValueError("Matured fixture is missing its opening receipt")
-        if {r["symbol"] for r in row["rows"]} != set(SYMBOLS):
+        if len(row["rows"]) != len(SYMBOLS) or {r["symbol"] for r in row["rows"]} != set(SYMBOLS):
             raise ValueError("Matured fixture lost an eligible candidate")
         evidence[str(h)] = {
             "sha256": _hash(raw),
             "resolved": sum(r["net"] is not None for r in row["rows"]),
             "learning_inputs": [
-                {"symbol": r["symbol"], "decision": r["decision"], "net": r["net"],
+                {"observation_id": _hash(f"{expected}:{r['symbol']}".encode()),
+                 "model_version": header["model_version"], "source": row["source"],
+                 "matured_session": row["window"][-1], "authority": "FIXTURE_DIAGNOSTICS_ONLY",
+                 "observed_entry": r["live_entry_availability"],
+                 "symbol": r["symbol"], "decision": r["decision"], "net": r["net"],
                  "basket_relative_net": r["basket_relative_net"], "squared_errors": r.get("squared_errors", {})}
                 for r in row["rows"] if r["net"] is not None
             ],
         }
     return {"source": "LIFECYCLE_FIXTURE_ONLY", "status": "COMPLETE" if len(evidence) == 5 else "PENDING",
             "session": session, "matured": evidence, "promotion_eligible": False, "affects_selection": False,
+            "learning_assessment": {"candidate_model": None, "execution_evidence": "UNMEASURED",
+                                    "research_dependency": "VERIFIED_ENTRY_OUTCOMES"},
             "opening_states": {name: row["status"] for name,row in opening_content.get("quotes", {}).items()}}
 
 
