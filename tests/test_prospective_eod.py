@@ -323,6 +323,11 @@ def test_torn_chain_tail_is_repaired_before_recovery(tmp_path):
     assert c.verify(tmp_path)["ok"] and len(store.chain()) == 2
 
 
+def _log(root, key, day):
+    """The optional-log receipt (receipts/if or receipts/pit) of one session."""
+    return json.loads((root / "receipts" / key / f"{day}.json").read_text())
+
+
 def _if_rows(n):
     return [{"seq_Id": str(i), "symbol": f"S{i % N:03d}", "qe_Date": "30-SEP-2026", "type": c.IF_TYPE,
              "broadcast_Date": "02-Nov-2026 18:05:00", "consolidated": "Consolidated"} for i in range(n)]
@@ -335,7 +340,7 @@ def test_integrated_filing_results_are_paged_completely_and_accounted(tmp_path):
     _init(root, hist, SESSIONS[0], clock)
     clock.t = evening(SESSIONS[0])
     c.tick(root, source=FakeSource(clock, integrated=_if_rows(230)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    rec = _log(root, "if", SESSIONS[0])
     assert rec["complete"] and rec["unique_filings"] == 230 and rec["expected"] == 230
     assert [pg["rows"] for pg in rec["pages"] if not pg.get("recheck")] == [100, 100, 30]
     assert rec["pages"][-1]["recheck"] and not rec["problems"]          # page 1 re-read: listing stable
@@ -355,7 +360,7 @@ def test_a_failed_integrated_page_is_recorded_as_incomplete(tmp_path):
     rep = c.tick(root, source=FakeSource(clock, integrated=_if_rows(230), fail_if_page=2), now=clock.t,
                  ephemeral_test=True, min_free_bytes=0)
     assert rep["frozen"]                                    # results-log gaps never block the freeze
-    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    rec = _log(root, "if", SESSIONS[0])
     failed = [pg for pg in rec["pages"] if pg["page"] == 2]
     assert not rec["complete"] and failed == [{**failed[0], "http": 503, "error": "UNREADABLE_PAGE"}]
     assert rec["unique_filings"] == 100
@@ -423,10 +428,10 @@ def test_malformed_rows_and_retries_never_crash_or_block_the_freeze(tmp_path):
 
     clock.t = evening(SESSIONS[0])
     rep = c.tick(root, source=Boom(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    assert rep["frozen"] and "error" in json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    assert rep["frozen"] and "error" in _log(root, "if", SESSIONS[0])
 
 
-def test_results_log_is_deferred_near_the_freeze_deadline(tmp_path):
+def test_optional_logs_run_after_the_freeze_and_never_near_an_open_deadline(tmp_path):
     hist = _history_dir(tmp_path)
     root = tmp_path / "root"
     clock = Clock(None)
@@ -434,9 +439,17 @@ def test_results_log_is_deferred_near_the_freeze_deadline(tmp_path):
     clock.t = datetime(2026, 11, 3, 8, 30, tzinfo=IST)               # 30 min before Nov 2's deadline
     rep = c.tick(root, source=FakeSource(clock, integrated=_if_rows(5)), now=clock.t, ephemeral_test=True,
                  min_free_bytes=0)
-    assert rep["frozen"]
-    assert json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"] == {
-        "deferred": "NEAR_FREEZE_DEADLINE"}
+    assert rep["frozen"]                                            # freeze first ...
+    assert _log(root, "if", SESSIONS[0])["complete"]                 # ... then the log, with no open deadline left
+    src = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())
+    assert "if" not in src and "pit" not in src                      # optional logs are never bound into the freeze
+    # an OPEN deadline within 30 minutes (Nov 3 acquired but still pending identity) skips the optional phase
+    clock.t = datetime(2026, 11, 4, 8, 35, tzinfo=IST)
+    rep = c.tick(root, source=FakeSource(clock, integrated=_if_rows(5), no_identity={SESSIONS[1]}), now=clock.t,
+                 ephemeral_test=True, min_free_bytes=0)
+    assert not rep["frozen"] and f"{SESSIONS[1]}:IDENTITY" in rep["pending"]
+    assert {"skipped": "NEAR_AN_OPEN_FREEZE_DEADLINE_OR_NO_BUDGET"} in rep["optional"]
+    assert not (root / "receipts/if" / f"{SESSIONS[1]}.json").exists()
 
 
 def test_verify_detects_rewritten_raw_evidence_and_receipts(tmp_path):
@@ -491,7 +504,7 @@ def test_partial_pages_stay_bound_and_identity_is_bound_to_the_freeze(tmp_path):
 
     clock.t = evening(SESSIONS[0])
     c.tick(root, source=HalfBoom(clock, integrated=_if_rows(150)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    rec = _log(root, "if", SESSIONS[0])
     assert "error" in rec and rec["pages"][0]["file"] and not rec["complete"]                  # QT-RC-03
     assert c.verify(root)["ok"]
     page = root / "raw/if" / rec["pages"][0]["file"]
@@ -570,7 +583,7 @@ def test_insider_log_is_complete_bound_and_verified(tmp_path):
     _init(root, hist, SESSIONS[0], clock)
     rows = _pit_rows(40) + [_pit_rows(1, start=3)[0] | {"secVal": "2600000"}]      # one revised duplicate id
     run_days(root, SESSIONS[:2], clock, pit=rows)
-    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["pit"]
+    rec = _log(root, "pit", SESSIONS[0])
     assert rec["complete"] and rec["unique_disclosures"] == 40 and not rec["problems"]
     assert [r["read"] for r in rec["reads"]] == [1, 2] and rec["reads"][0]["duplicate_ids"] == 1
     assert rec["window"]["to_date"] == SESSIONS[0].strftime("%d-%m-%Y")
@@ -614,11 +627,111 @@ def test_insider_log_failure_or_deadline_never_blocks_the_freeze(tmp_path):
 
     clock.t = evening(SESSIONS[0])
     rep = c.tick(root, source=Boom(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["pit"]
+    rec = _log(root, "pit", SESSIONS[0])
     assert rep["frozen"] and "error" in rec and rec["complete"] is False
     clock.t = datetime(2026, 11, 4, 8, 30, tzinfo=IST)                # 30 min before Nov 3's deadline
     rep = c.tick(root, source=FakeSource(clock, pit=_pit_rows(3)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    assert rep["frozen"]
-    assert json.loads((root / "receipts/source" / f"{SESSIONS[1]}.json").read_text())["pit"] == {
-        "deferred": "NEAR_FREEZE_DEADLINE"}
+    assert rep["frozen"] and _log(root, "pit", SESSIONS[1])["complete"]
     assert c.verify(root)["ok"]
+
+
+# ------------------------------------------------ review QT-01/02/03/09 (cycle 3) ---
+def test_slow_optional_logs_cannot_cost_a_live_freeze(tmp_path, monkeypatch):
+    d = SESSIONS[0]
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, _history_dir(tmp_path), d, clock)
+    cutoff = c.freeze_deadline(d) - c.FREEZE_MARGIN
+
+    class LiveClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock().astimezone(tz)
+
+    class SlowLogs(FakeSource):
+        def api(self, url, params):
+            if url == c.IF_URL:
+                clock.t = cutoff - timedelta(seconds=1)
+            if url == c.PIT_URL:
+                clock.t += timedelta(seconds=2)
+                raise TimeoutError("PIT timed out")
+            return super().api(url, params)
+
+    monkeypatch.setattr(c, "datetime", LiveClock)
+    monkeypatch.setattr(c, "check_root", lambda path, **kwargs: path)
+    clock.t = cutoff - timedelta(minutes=21)
+    report = c.tick(root, source=SlowLogs(clock), now=clock.t, min_free_bytes=0)
+    assert [item["date"] for item in report["frozen"]] == [str(d)]
+
+
+def test_optional_log_stops_at_its_wall_clock_budget(tmp_path):
+    clock = Clock(evening(SESSIONS[0]))
+
+    class Slow(FakeSource):
+        def api(self, url, params):
+            clock.t += timedelta(minutes=4)
+            return super().api(url, params)
+
+    stop = clock.t + timedelta(minutes=10)
+    rec = c._acquire_integrated(_store(tmp_path), SESSIONS[0], Slow(clock, integrated=_if_rows(950)),
+                                stop_at=stop, clock=clock)
+    assert "BUDGET_EXHAUSTED" in rec["problems"] and not rec["complete"] and len(rec["pages"]) == 3
+
+
+@pytest.mark.parametrize("body", [
+    b'{"data":[{"did":"1"}],"totalCount":2}',
+    b'{"data":[{"symbol":"AAA"}],"data":[{"did":"1"}]}',
+    b'{"data":[]}',
+])
+def test_stable_incomplete_pit_payload_is_not_certified(tmp_path, body):
+    clock = Clock(evening(SESSIONS[0]))
+    rec = c._acquire_pit(_store(tmp_path), SESSIONS[0], PitSource(clock, [body]))
+    assert rec["complete"] is False and rec["reads"][0]["sha256"] == c._sha(body)   # bytes kept even if invalid
+
+
+def test_published_pit_file_remains_accounted_for_after_sync_error(tmp_path, monkeypatch):
+    d = SESSIONS[0]
+    root, backup = tmp_path / "root", tmp_path / "backup"
+    clock = Clock(None)
+    _init(root, _history_dir(tmp_path), d, clock)
+    pit_dir = root.resolve() / "raw" / "pit"
+    original_open = c.os.open
+
+    def fail_pit_directory_open(path, *args, **kwargs):
+        from pathlib import Path
+        if Path(path) == pit_dir:
+            raise OSError("directory sync failed after rename")
+        return original_open(path, *args, **kwargs)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(c.os, "open", fail_pit_directory_open)
+        assert run_days(root, [d], clock, pit=_pit_rows(1))[0]["frozen"]
+    c.backup(root, backup)
+    raw = {p.name for p in (backup / "raw/pit").glob("*.json.gz")}
+    referenced = {r.get("file") for r in _log(backup, "pit", d)["reads"]}
+    assert raw and raw <= referenced and c.verify(backup)["ok"]
+
+
+@pytest.mark.parametrize("damage", ["missing_digest", "bad_deflate", "200_without_file"])
+def test_pit_verify_reports_unverifiable_read(tmp_path, damage):
+    import gzip
+    d = SESSIONS[0]
+    (tmp_path / "CONFIG.json").write_text("{}")
+    raw = b'{"data":[{"did":"1"}]}'
+    digest = c._sha(raw)
+    name = f"{d}-{digest}.json.gz"
+    read = {"read": 1, "http": 200, "file": name, "sha256": digest}
+    if damage == "missing_digest":
+        del read["sha256"]
+    elif damage == "200_without_file":
+        del read["file"], read["sha256"]
+    else:
+        path = tmp_path / "raw" / "pit" / name
+        path.parent.mkdir(parents=True)
+        broken = bytearray(gzip.compress(raw, mtime=0))
+        broken[10] = 0x07
+        path.write_bytes(broken)
+    receipt = tmp_path / "receipts" / "pit" / f"{d}.json"
+    receipt.parent.mkdir(parents=True)
+    receipt.write_bytes(c._enc({"session": str(d), "reads": [read], "complete": False}))
+    assert any("insider listing" in problem for problem in c.verify(tmp_path)["problems"])

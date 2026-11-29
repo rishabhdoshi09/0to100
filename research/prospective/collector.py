@@ -585,6 +585,7 @@ def acquire(store: Store, d: date, source, now: datetime, cv: dict | None = None
 
 
 def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime) -> None:
+    """Required event evidence bound into the session receipt (two quick requests)."""
     ca = source.api(CA_URL, {"index": "equities", "from_date": (d - timedelta(days=10)).strftime("%d-%m-%Y"),
                              "to_date": (d + timedelta(days=10)).strftime("%d-%m-%Y")})
     fr = source.api(FR_URL, {"index": "equities", "period": "Quarterly",
@@ -596,24 +597,44 @@ def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime)
             write_once(store.p("raw", sub, f"{d}.json.gz"), gzip.compress(item.body, mtime=0))
         receipt[key] = {"url": item.url, "http": item.status, "sha256": _sha(item.body) if ok else None,
                         "fetched_at": item.fetched_at}
-    if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
-        receipt["if"] = {"deferred": "NEAR_FREEZE_DEADLINE"}      # the next window re-covers [d-3, d]
-        receipt["pit"] = {"deferred": "NEAR_FREEZE_DEADLINE"}
-        return
-    state: dict = {}
-    try:
-        receipt["if"] = _acquire_integrated(store, d, source, state)
-    except Exception as exc:                                       # results log must never cost a freeze;
-        receipt["if"] = {**state, "error": f"{type(exc).__name__}: {str(exc)[:160]}",   # pages already
-                         "complete": False}                        # written stay bound (QT-RC-03)
-    if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
-        receipt["pit"] = {"deferred": "NEAR_FREEZE_DEADLINE"}     # the next 7-day window re-covers d
-        return
-    pit_state: dict = {}
-    try:
-        receipt["pit"] = _acquire_pit(store, d, source, pit_state)
-    except Exception as exc:                                       # the insider log never costs a freeze
-        receipt["pit"] = {**pit_state, "error": f"{type(exc).__name__}: {str(exc)[:160]}", "complete": False}
+
+
+# --------------------------------------------- optional exchange logs (after freezes) ---
+# Integrated Filing results and SEBI-PIT insider disclosures are exchange records
+# of WHEN information became public.  They are optional: they run only after every
+# due freeze has been committed, in their own write-once receipts
+# (receipts/if, receipts/pit), under a wall-clock budget that ends well before any
+# still-open freeze deadline (QT-01).  Nothing here can delay or cost a freeze.
+OPTIONAL_BUDGET_S = 600
+OPTIONAL_LOOKBACK_DAYS = 7          # older dates are re-covered by the overlapping windows
+OPTIONAL_DEADLINE_MARGIN = timedelta(minutes=30)
+
+
+class BudgetExhausted(Exception):
+    pass
+
+
+def _strict_json(raw: bytes):
+    """JSON that refuses duplicate object keys: a repeated "data" member silently drops rows (QT-02)."""
+    def pairs(items):
+        keys = [k for k, _ in items]
+        if len(keys) != len(set(keys)):
+            raise ValueError("duplicate JSON key")
+        return dict(items)
+    return json.loads(raw, object_pairs_hook=pairs)
+
+
+def _record_raw(store: Store, sub: str, name_prefix: str, item, rec: dict, records: list) -> None:
+    """Account for an attempt BEFORE persisting it (QT-03).
+
+    Every HTTP 200 body is kept, valid or not, under its full SHA-256; the
+    record (file + digest) enters the receipt's list first, so a failed write
+    still leaves the bytes' expected identity on record."""
+    records.append(rec)
+    if item.status == 200:
+        digest = _sha(item.body)
+        rec.update(file=f"{name_prefix}{digest}.json.gz", sha256=digest)
+        write_once(store.p("raw", sub, rec["file"]), gzip.compress(item.body, mtime=0))
 
 
 def _filing_key(row: dict) -> str | None:
@@ -625,77 +646,77 @@ def _filing_key(row: dict) -> str | None:
     return None
 
 
-def _acquire_integrated(store: Store, d: date, source, state: dict | None = None) -> dict:
-    """Every page of SEBI Integrated Filing results broadcast in [d-3, d], raw and write-once.
+def _acquire_integrated(store: Store, d: date, source, state: dict | None = None, *,
+                        stop_at: datetime | None = None, clock=None) -> dict:
+    """Every page of SEBI Integrated Filing results broadcast in [d-7, d], raw and write-once.
 
-    The legacy results endpoint went almost silent once Integrated Filing began
-    (Mar-2025 quarter), so this is now the primary results clock.  ``complete``
-    is claimed only when: every page parsed; ``totalCount`` is a real integer and
-    identical on every page; unique filing keys reach it; the page cap was not hit;
-    and a re-read of page 1 at the end matches the first read (the listing did not
-    shift while paging).  Page files are content-addressed so an interrupted and
-    retried acquisition never collides with earlier bytes.  Overlapping 4-day
-    windows re-cover any day left incomplete.  This is an exchange record of when
-    results were broadcast; refetching it never turns a missed freeze into
-    prospective evidence.  Failures here never block the freeze.
+    ``complete`` is claimed only when: every page parsed (duplicate JSON keys
+    refused); ``totalCount`` is a real integer and identical on every page;
+    unique filing keys reach it; the page cap was not hit; the wall-clock budget
+    held; and a re-read of page 1 at the end matches the first read.  Page files
+    are content-addressed by their full digest.
     """
     state = state if state is not None else {}
     pages, keys, totals, problems = [], set(), [], []
-    state.update(pages=pages, problems=problems)        # partial evidence survives an exception (QT-RC-03)
+    state.update(pages=pages, problems=problems)        # partial evidence survives an exception
     window = {"from_date": (d - timedelta(days=IF_WINDOW_DAYS)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
     state["window"] = window
 
-    def fetch(page):
+    def fetch(page, recheck=False):
+        if clock is not None and stop_at is not None and clock() >= stop_at:
+            raise BudgetExhausted()
         item = source.api(IF_URL, {"index": "equities", "period_ended": "all", "type": IF_TYPE,
                                    **window, "page": page, "size": IF_PAGE_SIZE})
-        rec = {"page": page, "http": item.status, "fetched_at": item.fetched_at}
+        rec = {"page": page, "http": item.status, "fetched_at": item.fetched_at, **({"recheck": True} if recheck else {})}
+        _record_raw(store, "if", f"{d}-p{page:03d}-", item, rec, pages)
         try:
-            body = json.loads(item.body) if item.status == 200 else None
+            body = _strict_json(item.body) if item.status == 200 else None
         except ValueError:
             body = None
         if not isinstance(body, dict) or not isinstance(body.get("data"), list):
-            return {**rec, "error": "UNREADABLE_PAGE"}, None, None
+            rec["error"] = "UNREADABLE_PAGE"
+            return None, None
         rows = [r for r in body["data"] if isinstance(r, dict)]
         if len(rows) != len(body["data"]):
             problems.append(f"NON_OBJECT_ROWS_PAGE_{page}")
         total = body.get("totalCount")
         total = total if type(total) is int and total >= 0 else None
-        digest = _sha(item.body)
-        name = f"{d}-p{page:03d}-{digest[:12]}.json.gz"
-        write_once(store.p("raw", "if", name), gzip.compress(item.body, mtime=0))
         page_keys = [_filing_key(r) for r in rows]
         if any(k is None for k in page_keys):
             problems.append(f"FILING_WITHOUT_ID_PAGE_{page}")
-        return {**rec, "file": name, "sha256": digest, "rows": len(rows), "total": total}, rows, page_keys
+        rec.update(rows=len(rows), total=total)
+        return rows, page_keys
 
-    first_digest, finished = None, False
-    for page in range(1, IF_MAX_PAGES + 1):
-        rec, rows, page_keys = fetch(page)
-        pages.append(rec)
-        if rows is None:
-            break
-        if page == 1:
-            first_digest = rec["sha256"]
-        totals.append(rec["total"])
-        keys.update(k for k in page_keys if k)
-        if len(rows) < IF_PAGE_SIZE:            # a short or empty page ends the listing; never trust totalCount alone
-            finished = True
-            break
-    truncated = not finished and len(pages) == IF_MAX_PAGES and pages[-1].get("error") is None
-    stable = None
-    if pages and pages[0].get("error") is None and len(pages) > 1:
-        rec, rows, again = fetch(1)                # did the listing shift while we paged? (raw bytes, QT-RC-01)
-        pages.append({**rec, "recheck": True})
-        stable = rows is not None and rec.get("sha256") == first_digest
-        if not stable:
-            problems.append("LISTING_CHANGED_DURING_PAGING")
+    first_digest, finished, stable, budget_hit = None, False, None, False
+    try:
+        for page in range(1, IF_MAX_PAGES + 1):
+            rows, page_keys = fetch(page)
+            if rows is None:
+                break
+            if page == 1:
+                first_digest = pages[-1]["sha256"]
+            totals.append(pages[-1]["total"])
+            keys.update(k for k in page_keys if k)
+            if len(rows) < IF_PAGE_SIZE:            # a short or empty page ends the listing
+                finished = True
+                break
+        if pages and pages[0].get("error") is None and len([p for p in pages if not p.get("recheck")]) > 1:
+            rows, _ = fetch(1, recheck=True)        # did the listing shift while we paged?
+            stable = rows is not None and pages[-1].get("sha256") == first_digest
+            if not stable:
+                problems.append("LISTING_CHANGED_DURING_PAGING")
+    except BudgetExhausted:
+        budget_hit = True
+        problems.append("BUDGET_EXHAUSTED")
+    first_pass = [p for p in pages if not p.get("recheck")]
+    truncated = not finished and not budget_hit and len(first_pass) == IF_MAX_PAGES and first_pass[-1].get("error") is None
     ok_pages = all(pg.get("error") is None for pg in pages)
     expected = totals[0] if totals and all(t == totals[0] for t in totals) else None
     if totals and expected is None:
         problems.append("TOTALCOUNT_CHANGED_OR_MISSING")
     if expected is not None and len(keys) > expected:
         problems.append("MORE_FILINGS_THAN_TOTALCOUNT")
-    blocking = ("FILING_WITHOUT_ID", "NON_OBJECT_ROWS", "MORE_FILINGS_THAN_TOTALCOUNT")
+    blocking = ("FILING_WITHOUT_ID", "NON_OBJECT_ROWS", "MORE_FILINGS_THAN_TOTALCOUNT", "BUDGET_EXHAUSTED")
     complete = bool(ok_pages and finished and expected is not None and len(keys) >= expected and not truncated
                     and stable is not False and not any(p.startswith(blocking) for p in problems))
     return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(keys), "expected": expected,
@@ -710,19 +731,22 @@ def _pit_key(row: dict) -> str | None:
     return None
 
 
-def _acquire_pit(store: Store, d: date, source, state: dict | None = None) -> dict:
+_COUNT_FIELDS = ("totalCount", "total", "count", "totalRecords", "recordsTotal")
+
+
+def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
+                 stop_at: datetime | None = None, clock=None) -> dict:
     """SEBI-PIT insider disclosures disseminated in [d-7, d], raw and write-once.
 
     The endpoint answers a date window in one response (no paging).  The
-    listing is read twice; ``complete`` is claimed only when both reads parse,
-    every row is an object carrying a disclosure id, and the two reads are
-    byte-identical (the listing did not change while we read it).  Files are
-    content-addressed, so identical reads share one file and a later revision
-    of a disclosure lands in a new file next to the earlier bytes: amendments
-    are preserved, never overwritten.  Duplicate ids inside one listing are
-    counted (possible amendments), not dropped.  This is an exchange record of
-    when disclosures were disseminated; it grants no authority and a failure
-    here never blocks the freeze.
+    listing is read twice; ``complete`` is claimed only when both reads parse
+    with no duplicate JSON keys, carry rows (NSE's endpoint went silent after
+    2 May 2026: an empty market-wide week is an outage, not a quiet week),
+    every row is an object with a disclosure id, no count field contradicts the
+    rows (QT-02), the budget held, and the two reads are byte-identical.  Every
+    HTTP 200 body is kept under its full digest and recorded before it is
+    written (QT-03); a later revision lands in a new file beside the earlier
+    bytes.  Duplicate ids inside one listing are counted, not dropped.
     """
     state = state if state is not None else {}
     reads, problems = [], []
@@ -731,40 +755,103 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None) -> di
     state["window"] = window
 
     def fetch(n):
+        if clock is not None and stop_at is not None and clock() >= stop_at:
+            raise BudgetExhausted()
         item = source.api(PIT_URL, {"index": "equities", **window})
         rec = {"read": n, "http": item.status, "fetched_at": item.fetched_at}
+        _record_raw(store, "pit", f"{d}-", item, rec, reads)
         try:
-            body = json.loads(item.body) if item.status == 200 else None
+            body = _strict_json(item.body) if item.status == 200 else None
         except ValueError:
             body = None
         if not isinstance(body, dict) or not isinstance(body.get("data"), list):
-            return {**rec, "error": "UNREADABLE_LISTING"}
+            rec["error"] = "UNREADABLE_LISTING"
+            return rec
         rows = [r for r in body["data"] if isinstance(r, dict)]
         if len(rows) != len(body["data"]):
             problems.append(f"NON_OBJECT_ROWS_READ_{n}")
+        if not rows:
+            problems.append(f"EMPTY_LISTING_READ_{n}")
+        for f in _COUNT_FIELDS:
+            v = body.get(f)
+            if v is not None and (type(v) is not int or v != len(body["data"])):
+                problems.append(f"COUNT_CONTRADICTS_ROWS_READ_{n}")
         keys = [_pit_key(r) for r in rows]
         if any(k is None for k in keys):
             problems.append(f"DISCLOSURE_WITHOUT_ID_READ_{n}")
-        digest = _sha(item.body)
-        name = f"{d}-{digest[:12]}.json.gz"
-        write_once(store.p("raw", "pit", name), gzip.compress(item.body, mtime=0))
         ids = [k for k in keys if k]
-        return {**rec, "file": name, "sha256": digest, "rows": len(rows), "unique_ids": len(set(ids)),
-                "duplicate_ids": len(ids) - len(set(ids))}
+        rec.update(rows=len(rows), unique_ids=len(set(ids)), duplicate_ids=len(ids) - len(set(ids)))
+        return rec
 
-    first = fetch(1)
-    reads.append(first)
     stable = None
-    if first.get("error") is None:
-        second = fetch(2)
-        reads.append(second)
-        stable = second.get("error") is None and second.get("sha256") == first.get("sha256")
-        if not stable:
-            problems.append("LISTING_CHANGED_BETWEEN_READS")
-    blocking = ("NON_OBJECT_ROWS", "DISCLOSURE_WITHOUT_ID")
-    complete = bool(first.get("error") is None and stable and not any(p.startswith(blocking) for p in problems))
+    try:
+        first = fetch(1)
+        if first.get("error") is None:
+            second = fetch(2)
+            stable = second.get("error") is None and second.get("sha256") == first.get("sha256")
+            if not stable:
+                problems.append("LISTING_CHANGED_BETWEEN_READS")
+    except BudgetExhausted:
+        problems.append("BUDGET_EXHAUSTED")
+    first = reads[0] if reads else {}
+    blocking = ("NON_OBJECT_ROWS", "DISCLOSURE_WITHOUT_ID", "EMPTY_LISTING", "COUNT_CONTRADICTS_ROWS",
+                "BUDGET_EXHAUSTED")
+    complete = bool(reads and first.get("error") is None and stable
+                    and not any(p.startswith(blocking) for p in problems))
     return {"url": PIT_URL, "window": window, "reads": reads, "unique_disclosures": first.get("unique_ids"),
             "complete": complete, "problems": problems}
+
+
+def _open_deadlines(store: Store, now: datetime) -> list[datetime]:
+    """Freeze deadlines of every due session not yet frozen or missed (and of still-pending dates)."""
+    out = []
+    start = date.fromisoformat(store.config["start"])
+    for d in store.sessions():
+        if d >= start and not (store.p("freezes", f"{d}.json").exists() or store.p("missed", f"{d}.json").exists()):
+            out.append(freeze_deadline(d, store.cv))
+    for d in due_dates(store, now):
+        out.append(freeze_deadline(d, store.cv))
+    return out
+
+
+def optional_logs(store: Store, source, now: datetime, report: dict, *, clock=None,
+                  budget_s: int | None = None) -> None:
+    """Run the optional exchange logs for recent sessions lacking them, AFTER the freezes.
+
+    One write-once receipt per (log, session).  The phase stops at the earlier of
+    the wall-clock budget and 30 minutes before any open freeze deadline; a log
+    cut short is recorded as incomplete (BUDGET_EXHAUSTED) and the next date's
+    overlapping window re-covers it.
+    """
+    clock = clock or (lambda: datetime.now(IST))
+    budget = timedelta(seconds=OPTIONAL_BUDGET_S if budget_s is None else budget_s)
+    stop_at = clock() + budget
+    for dl in _open_deadlines(store, now):
+        if dl > clock():                                  # passed deadlines are already MISSED records
+            stop_at = min(stop_at, dl - OPTIONAL_DEADLINE_MARGIN)
+    if clock() >= stop_at:
+        report.setdefault("optional", []).append({"skipped": "NEAR_AN_OPEN_FREEZE_DEADLINE_OR_NO_BUDGET"})
+        return
+    recent = [d for d in store.sessions() if d >= now.date() - timedelta(days=OPTIONAL_LOOKBACK_DAYS)]
+    for d in recent:
+        rec = store.source_receipt(d)
+        if not rec or rec.get("status") != "SESSION":
+            continue
+        for key, fn in (("if", _acquire_integrated), ("pit", _acquire_pit)):
+            target = store.p("receipts", key, f"{d}.json")
+            if target.exists() or (rec.get(key) is not None):       # done, or recorded in an older-format receipt
+                continue
+            if clock() >= stop_at:
+                report.setdefault("optional", []).append({"date": str(d), "log": key, "skipped": "BUDGET"})
+                return
+            state: dict = {}
+            try:
+                result = fn(store, d, source, state, stop_at=stop_at, clock=clock)
+            except Exception as exc:                                  # an optional log never costs anything
+                result = {**state, "error": f"{type(exc).__name__}: {str(exc)[:160]}", "complete": False}
+            write_once(target, _enc({"schema": SCHEMA, "kind": f"OPTIONAL_LOG_{key.upper()}", "session": str(d),
+                                     "recorded_at": clock().isoformat(), **result}))
+            report.setdefault("optional", []).append({"date": str(d), "log": key, "complete": result.get("complete")})
 
 
 def finalize_pending(store: Store, d: date, now: datetime, cv: dict | None = None) -> dict | None:
@@ -1054,6 +1141,8 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                     res = {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, **res}
                 write_once(out, _enc(res))
                 report["matured"].append({"date": str(d), "h": h, "status": res["status"]})
+        if free >= min_free_bytes:
+            optional_logs(store, source, now, report, clock=(lambda: now) if ephemeral_test else None)
         status = summarize(store)
         status["last_tick"] = report
         atomic_write_text(root / "status.json", json.dumps(status, indent=1, default=str))
@@ -1075,18 +1164,38 @@ def summarize(store: Store) -> dict:
 
 
 def _digest_or_none(path: Path, gz: bool):
-    """Digest of the evidence bytes, or None if absent or damaged (QT-RC-08: never crash verify)."""
+    """Digest of the evidence bytes, or None if absent or damaged (never crash verify; QT-RC-08, QT-09)."""
+    import zlib
     try:
         raw = path.read_bytes()
         return _sha(gzip.decompress(raw) if gz else raw)
-    except (OSError, EOFError, gzip.BadGzipFile):
+    except (OSError, EOFError, gzip.BadGzipFile, zlib.error):
         return None
+
+
+def _check_log_records(store: Store, d: str, sub: str, label: str, records, problems: list, referenced: set,
+                       *, strict: bool = True):
+    """Every read with a body must name its file AND digest, and the file must hash to it.
+
+    ``strict=False`` only for older inline receipts, which did not keep unparsable 200 bodies."""
+    for rd in records or []:
+        f, digest = rd.get("file"), rd.get("sha256")
+        if f:
+            referenced.add(f)
+        if strict and rd.get("http") == 200 and not (f and digest):
+            problems.append(f"{label} record for {d} has no file or digest (unverifiable)")
+        elif digest and not f:
+            problems.append(f"{label} record for {d} has a digest but no file (unverifiable)")
+        elif f and not digest:
+            problems.append(f"{label} record for {d} has a file but no digest (unverifiable)")
+        elif f and _digest_or_none(store.p("raw", sub, f), True) != digest:
+            problems.append(f"raw {label} {f} does not match its receipt")
 
 
 def verify(root) -> dict:
     """Re-hash every receipt, check freeze chain and outcome->freeze bindings."""
     store = Store(Path(root))
-    problems = []
+    problems, warnings, referenced = [], [], set()
     chain = store.chain()
     prev = None
     seen = set()
@@ -1128,18 +1237,22 @@ def verify(root) -> dict:
                 continue
             if _digest_or_none(path, gz) != want:
                 problems.append(f"raw {key} for {d} does not match its receipt")
-        for pg in (rec.get("if") or {}).get("pages", []):
-            if pg.get("sha256") and not pg.get("file"):
-                problems.append(f"integrated page record for {d} p{pg.get('page')} has no file (unverifiable)")
-            elif pg.get("file"):
-                if _digest_or_none(store.p("raw", "if", pg["file"]), True) != pg.get("sha256"):
-                    problems.append(f"raw integrated page {pg['file']} does not match its receipt")
-        for rd in (rec.get("pit") or {}).get("reads", []):
-            if rd.get("sha256") and not rd.get("file"):
-                problems.append(f"insider listing record for {d} read {rd.get('read')} has no file (unverifiable)")
-            elif rd.get("file"):
-                if _digest_or_none(store.p("raw", "pit", rd["file"]), True) != rd.get("sha256"):
-                    problems.append(f"raw insider listing {rd['file']} does not match its receipt")
+        # older-format receipts carried the optional logs inline
+        _check_log_records(store, d, "if", "integrated page", (rec.get("if") or {}).get("pages"), problems, referenced,
+                           strict=False)
+        _check_log_records(store, d, "pit", "insider listing", (rec.get("pit") or {}).get("reads"), problems, referenced,
+                           strict=False)
+    for key, sub, label, field in (("if", "if", "integrated page", "pages"), ("pit", "pit", "insider listing", "reads")):
+        for rf in store.p("receipts", key).glob("*.json"):
+            try:
+                obj = json.loads(rf.read_bytes())
+            except ValueError:
+                problems.append(f"optional receipt {key}/{rf.name} is unreadable")
+                continue
+            _check_log_records(store, obj.get("session", rf.name[:10]), sub, label, obj.get(field), problems, referenced)
+        for raw in store.p("raw", sub).glob("*.json.gz"):
+            if raw.name not in referenced:
+                warnings.append(f"raw {label} {raw.name} is referenced by no receipt (interrupted attempt?)")
     for f in store.p("outcomes").glob("*/*.json"):
         obj = json.loads(f.read_bytes())
         fz = store.p("freezes", f"{obj['session']}.json")
@@ -1148,7 +1261,7 @@ def verify(root) -> dict:
         for s, digest in (obj.get("archive_sha256") or {}).items():
             if _sha(store.sec_bytes(date.fromisoformat(s))) != digest:
                 problems.append(f"archive {s} changed")
-    return {"ok": not problems, "problems": problems, "freezes_and_misses": len(chain)}
+    return {"ok": not problems, "problems": problems, "warnings": warnings, "freezes_and_misses": len(chain)}
 
 
 def backup(root, dest) -> dict:
