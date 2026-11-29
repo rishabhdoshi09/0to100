@@ -51,3 +51,14 @@ Verdict rule: information mean > 0 but bound ≤ 0 → INCONCLUSIVE.
 
 New looks spent this programme: H-EAR-01 (INCONCLUSIVE), H-INS-01
 (INCONCLUSIVE). PIVOT-02 unspent and untouched.
+
+## Post-result note (29 Nov, added after the look; result unchanged)
+
+The funding leg was the theoretical Nifty MidSmallcap 400 index with an
+assumed 0.30%/yr expense. No ETF on the current NSE instrument list tracks that
+plain index. `MIDSMALL` tracks *MidSmallcap400 Momentum Quality 100*. The
+ECONOMICS criterion is therefore excess over a **theoretical** benchmark, not
+over an executable product. The pre-registered 16 bp one-way stock cost is also
+below the ₹10k-slot statutory + DP round-trip floor (37.6 bp). See
+[practical_executability_2026-11-29.md](practical_executability_2026-11-29.md).
+The verdict (INCONCLUSIVE, NO VALIDATED EDGE) and `result.json` are untouched.
