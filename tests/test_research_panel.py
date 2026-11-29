@@ -1,0 +1,186 @@
+"""Full-universe research panel: content dating, adjacency proof, total returns.
+
+Network-free. Every guarantee in research/panel/fullpanel.py has a test here.
+"""
+from datetime import date
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from research.panel import fullpanel as fp
+
+HEADER = ("SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, "
+          "AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER\n")
+N_FILLER = 250  # enough continuing symbols to clear ADJACENCY_MIN_CONTINUING
+
+
+def _write(dirpath, fname, day, rows):
+    lines = [HEADER]
+    for sym, series, prev, opn, close in rows:
+        lines.append(f"{sym}, {series}, {day:%d-%b-%Y}, {prev:.2f}, {opn:.2f}, {opn:.2f}, {opn:.2f}, "
+                     f"{close:.2f}, {close:.2f}, {close:.2f}, 1000, 10.00, 10, 500, 50.00\n")
+    (dirpath / fname).write_text("".join(lines))
+
+
+def _filler(prev_closes, day_index):
+    """Continuing symbols whose PREV_CLOSE chains to the prior archive."""
+    rows = []
+    for i in range(N_FILLER):
+        prev = prev_closes.get(f"F{i}", 100.0)
+        close = 100.0 + day_index + i * 0.01
+        rows.append((f"F{i}", "EQ", prev, close, close))
+    return rows
+
+
+def _chain(tmp_path, days, extra_by_day, *, skip_chain_at=None):
+    """Write consecutive archives whose filler PREV_CLOSE chains unless told not to."""
+    closes = {}
+    for k, day in enumerate(days):
+        prev = {} if k == skip_chain_at else closes
+        rows = _filler(prev if k else {}, k) + extra_by_day.get(day, [])
+        _write(tmp_path, f"{day:%d%m%Y}.csv", day, rows)
+        closes = {r[0]: r[4] for r in rows}
+
+
+def test_holiday_replay_collapses_and_conflict_is_refused(tmp_path):
+    d1 = date(2023, 3, 6)
+    rows = [("AAA", "EQ", 10, 10, 11)]
+    _write(tmp_path, "06032023.csv", d1, rows)
+    _write(tmp_path, "07032023.csv", d1, rows)  # holiday replay: identical bytes
+    sessions = fp.index_archives(tmp_path, start=date(2023, 1, 1), end=date(2023, 12, 31))
+    assert [s.session for s in sessions] == [d1]
+    assert sessions[0].path.name == "06032023.csv" and sessions[0].replays == ("07032023.csv",)
+    _write(tmp_path, "08032023.csv", d1, [("AAA", "EQ", 10, 10, 12)])  # same date, different content
+    with pytest.raises(fp.PanelIntegrityError):
+        fp.index_archives(tmp_path, start=date(2023, 1, 1), end=date(2023, 12, 31))
+
+
+def test_reserve_boundary_is_a_hard_error(tmp_path):
+    with pytest.raises(fp.PanelIntegrityError):
+        fp.index_archives(tmp_path, start=date(2025, 1, 1), end=fp.RESERVE_BOUNDARY)
+
+
+def test_non_text_archive_is_reported_not_decoded(tmp_path):
+    (tmp_path / "08082022.csv").write_bytes(b"PK\x03\x04garbage")
+    assert fp.unreadable_archives(tmp_path) == ["08082022.csv"]
+    assert fp.index_archives(tmp_path, start=date(2022, 1, 1), end=date(2022, 12, 31)) == []
+
+
+def _build(tmp_path, actions=None):
+    sessions = fp.index_archives(tmp_path, start=date(2020, 1, 1), end=date(2024, 12, 31))
+    panel = fp.load_panel(sessions)
+    adjacency = fp.verify_adjacency(panel)
+    acts = fp.parse_corporate_actions(actions or [])
+    return panel, adjacency, fp.daily_returns(panel, acts, adjacency)
+
+
+def test_missing_session_is_detected_and_spanning_returns_withheld(tmp_path):
+    days = [date(2022, 8, 4), date(2022, 8, 5), date(2022, 8, 10)]  # 8 Aug archive absent
+    extra = {days[0]: [("AAA", "EQ", 50, 50, 50)], days[1]: [("AAA", "EQ", 50, 50, 51)],
+             days[2]: [("AAA", "EQ", 55, 55, 56)]}  # PREV_CLOSE 55 = the unseen 8 Aug close
+    _chain(tmp_path, days, extra, skip_chain_at=2)
+    _, adjacency, rets = _build(tmp_path)
+    assert adjacency["adjacent"].tolist() == [True, False]
+    row = rets[(rets.symbol == "AAA") & (rets.date == pd.Timestamp(days[2]))].iloc[0]
+    assert row.status == "NONADJACENT_SESSION" and np.isnan(row.ret)
+    ok = rets[(rets.symbol == "AAA") & (rets.date == pd.Timestamp(days[1]))].iloc[0]
+    assert ok.status == "OK" and ok.ret == pytest.approx(51 / 50 - 1)
+
+
+def _ca(symbol, ex, subject, series="EQ"):
+    return {"symbol": symbol, "series": series, "exDate": ex.strftime("%d-%b-%Y"), "subject": subject,
+            "isin": "INE000A01011"}
+
+
+def test_split_and_dividend_are_total_returns_and_unknowns_withheld(tmp_path):
+    days = [date(2023, 5, 2), date(2023, 5, 3), date(2023, 5, 4), date(2023, 5, 5), date(2023, 5, 8)]
+    extra = {
+        days[0]: [("SPL", "EQ", 1000, 1000, 1000), ("DIV", "EQ", 200, 200, 200), ("DEM", "EQ", 80, 80, 80),
+                  ("UNK", "EQ", 60, 60, 60)],
+        # 1:5 split ex days[1]: PREV_CLOSE stays UNADJUSTED (1000), as NSE publishes it.
+        days[1]: [("SPL", "EQ", 1000, 205, 204), ("DIV", "EQ", 200, 200, 201), ("DEM", "EQ", 80, 80, 80),
+                  ("UNK", "EQ", 60, 60, 60)],
+        days[2]: [("SPL", "EQ", 204, 204, 210), ("DIV", "EQ", 201, 195, 196), ("DEM", "EQ", 80, 50, 50),
+                  ("UNK", "EQ", 60, 57, 57)],
+        days[3]: [("SPL", "EQ", 210, 210, 999), ("DIV", "EQ", 196, 196, 196), ("DEM", "EQ", 50, 50, 50),
+                  ("UNK", "EQ", 57, 57, 57)],
+    }
+    _chain(tmp_path, days, extra)
+    actions = [
+        _ca("SPL", days[1], "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"),
+        _ca("DIV", days[2], "Annual General Meeting/Dividend - Rs 5 Per Share/Special Dividend - Rs 3 Per Share"),
+        _ca("DEM", days[2], "Demerger"),
+        _ca("UNK", days[2], "Annual General Meeting/Dividend - Rs  Per Share"),
+        _ca("GSEC", days[2], "Interest Payment", series="GS"),
+    ]
+    _, _, rets = _build(tmp_path, actions)
+    get = lambda s, d: rets[(rets.symbol == s) & (rets.date == pd.Timestamp(d))].iloc[0]
+    spl = get("SPL", days[1])
+    assert spl.status == "OK" and spl.factor == 5.0 and spl.ret == pytest.approx(204 * 5 / 1000 - 1)
+    assert spl.gap_ret == pytest.approx(205 * 5 / 1000 - 1)
+    div = get("DIV", days[2])
+    assert div.dividend == 8.0 and div.ret == pytest.approx((196 + 8) / 201 - 1)
+    assert div.gap_ret == pytest.approx((195 + 8) / 201 - 1)
+    assert get("DEM", days[2]).status == "UNRESOLVED_ACTION" and np.isnan(get("DEM", days[2]).ret)
+    assert get("UNK", days[2]).status == "UNRESOLVED_ACTION"   # unknown dividend is not zero
+    # +376% with no action: a missed share-count event would look like this.
+    assert get("SPL", days[3]).status == "SUSPECT_UNEXPLAINED_MOVE"
+
+
+def test_prev_close_mismatch_is_withheld(tmp_path):
+    days = [date(2021, 1, 4), date(2021, 1, 5)]
+    extra = {days[0]: [("BAD", "EQ", 10, 10, 10)], days[1]: [("BAD", "EQ", 12, 12, 12)]}
+    _chain(tmp_path, days, extra)
+    _, _, rets = _build(tmp_path)
+    row = rets[(rets.symbol == "BAD") & (rets.date == pd.Timestamp(days[1]))].iloc[0]
+    assert row.status == "PREV_CLOSE_MISMATCH" and np.isnan(row.ret)
+
+
+def test_identity_is_point_in_time_and_excludes_funds(tmp_path):
+    import zipfile
+    legacy = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP,TOTALTRADES,ISIN\n"
+    legacy += "AAA,EQ,1,1,1,1,1,1,1,1,29-NOV-2019,1,INE111A01011\nETFX,EQ,1,1,1,1,1,1,1,1,29-NOV-2019,1,INF222B01011\n"
+    with zipfile.ZipFile(tmp_path / "cm_2019-11-29.zip", "w") as z:
+        z.writestr("cm29NOV2019bhav.csv", legacy)
+    ident = fp.read_identity([tmp_path / "cm_2019-11-29.zip"])
+    panel = pd.DataFrame({"date": pd.to_datetime(["2019-11-28", "2019-12-02", "2019-12-02"]),
+                          "symbol": ["AAA", "AAA", "ETFX"]})
+    out = fp.attach_identity(panel, ident)
+    before = out[(out.symbol == "AAA") & (out.date == "2019-11-28")].iloc[0]
+    assert pd.isna(before["isin"]) and not before["ordinary"]          # identity not yet known
+    assert out[(out.symbol == "AAA") & (out.date == "2019-12-02")].iloc[0].ordinary
+    assert not out[out.symbol == "ETFX"].iloc[0].ordinary          # fund ISIN excluded
+
+
+def test_actions_resolve_to_the_symbol_that_traded_the_isin_on_the_ex_date():
+    ident = pd.DataFrame({"as_of": pd.to_datetime(["2019-06-28", "2023-01-31", "2023-01-31"]),
+                          "symbol": ["ESSELPACK", "EPL", "OTHER"],
+                          "isin": ["INE255A01020", "INE255A01020", "INE999Z01011"]})
+    acts = fp.parse_corporate_actions([
+        {"symbol": "EPL", "series": "EQ", "exDate": "11-Jul-2019", "isin": "INE255A01020",
+         "subject": "Dividend - Rs 1.25 Per Share"},
+        # new post-split ISIN first appears after the ex-date: resolved forward
+        {"symbol": "NEWCO", "series": "EQ", "exDate": "10-Jan-2023", "isin": "INE999Z01011",
+         "subject": "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"},
+        {"symbol": "LONE", "series": "EQ", "exDate": "10-Jan-2023", "isin": "INE000X01011",
+         "subject": "Dividend - Rs 2 Per Share"},
+    ])
+    out = fp.resolve_action_symbols(acts, ident)
+    div = out["dividends"].set_index("reported_symbol")
+    assert div.loc["EPL", "symbol"] == "ESSELPACK"      # the 2019 ticker, not today's
+    assert div.loc["LONE", "symbol"] == "LONE"          # unmatched ISIN keeps reported symbol
+    assert out["factors"].iloc[0]["symbol"] == "OTHER"
+
+
+def test_adjudicated_genuine_move_is_kept_not_withheld(tmp_path, monkeypatch):
+    days = [date(2020, 3, 5), date(2020, 3, 6)]
+    extra = {days[0]: [("YESBANK", "EQ", 37, 37, 36.8)], days[1]: [("YESBANK", "EQ", 36.8, 33.15, 16.15)]}
+    _chain(tmp_path, days, extra)
+    _, _, rets = _build(tmp_path)
+    row = rets[(rets.symbol == "YESBANK") & (rets.date == pd.Timestamp(days[1]))].iloc[0]
+    assert row.status == "OK" and row.ret == pytest.approx(16.15 / 36.8 - 1)
+    monkeypatch.setattr(fp, "GENUINE_MOVES", {})
+    _, _, rets = _build(tmp_path)
+    row = rets[(rets.symbol == "YESBANK") & (rets.date == pd.Timestamp(days[1]))].iloc[0]
+    assert row.status == "SUSPECT_UNEXPLAINED_MOVE"

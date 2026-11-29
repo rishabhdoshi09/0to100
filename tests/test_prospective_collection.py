@@ -343,3 +343,71 @@ def test_late_opening_cannot_change_an_already_matured_fixture():
             p.persist_opening_fixture(root, session=SESSION, quotes=quotes,
                                       holidays=HOLIDAYS, manifest=manifest)
         assert evaluate(root) == outcome
+
+
+def test_quote_failure_keeps_only_the_documented_kite_exception_class(monkeypatch):
+    import requests
+
+    class Response:
+        status_code = 403
+
+        def json(self):
+            return {"status": "error", "message": "Incorrect `api_key` or `access_token`.",
+                    "error_type": "TokenException"}
+
+    class Transport:
+        trust_env = True
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+        def get(self, url, **kwargs):
+            return Wrapped()
+
+    class Wrapped(Response):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setattr(requests, "Session", Transport)
+    with pytest.raises(p.QuotePreflightError) as caught:
+        p.QuoteOnlyKite("dummy", "dummy").get_quote(["AAA"])
+    assert caught.value.status == 403 and caught.value.error_type == "TokenException"
+    assert "Incorrect" not in str(caught.value)          # broker message is never surfaced
+    Wrapped.json = lambda self: {"error_type": "<script>"}
+    with pytest.raises(p.QuotePreflightError) as caught:
+        p.QuoteOnlyKite("dummy", "dummy").get_quote(["AAA"])
+    assert caught.value.error_type is None                # unknown classes are dropped
+
+
+def test_kite_preflight_proves_expiry_from_the_clock_without_a_request(tmp_path):
+    import os
+    from datetime import datetime
+    from research.autonomy import kite_preflight as kp
+
+    env = tmp_path / ".env"
+    env.write_text("KITE_API_KEY=dummy\nKITE_ACCESS_TOKEN=dummy\n")
+    written = datetime(2026, 11, 27, 8, 50, tzinfo=kp.IST)
+    os.utime(env, (written.timestamp(), written.timestamp()))
+    calls = []
+    factory = lambda *a: calls.append(a)
+    # The 29 Nov 02:36 preflight: token written before the 28 Nov 06:00 rollover.
+    report = kp.run(env, now=datetime(2026, 11, 29, 2, 36, tzinfo=kp.IST), client_factory=factory)
+    assert report["verdict"] == "TOKEN_EXPIRED_BY_CLOCK" and report["requests_sent"] == 0 and calls == []
+    # Same-day after login: probed once; a PermissionException is an entitlement verdict.
+
+    class Client:
+        def __init__(self, *a):
+            pass
+
+        def get_quote(self, symbols):
+            raise p.QuotePreflightError("x", status=403, error_type="PermissionException")
+
+    report = kp.run(env, now=datetime(2026, 11, 27, 9, 30, tzinfo=kp.IST), client_factory=Client)
+    assert report["verdict"] == "ENTITLEMENT_MISSING" and report["requests_sent"] == 1
+    assert "dummy" not in json.dumps(report)

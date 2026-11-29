@@ -1,0 +1,840 @@
+"""Live end-of-day prospective evidence collector for NSE cash equities.
+
+Research-only.  No broker session, no order surface, no production store.
+
+Every evening after NSE publishes, one tick:
+
+1. fetches the official archives for each due date (``sec_bhavdata_full`` for
+   OHLC/delivery, the UDiFF CM bhavcopy for ISIN identity, the corporate-action
+   table and the quarterly-results dissemination log) and proves the date is a
+   session by its CONTENT date and NSE's own PREV_CLOSE chain;
+2. freezes, before the next open, the complete ordinary-equity denominator with
+   eligibility reasons and pre-registered point-in-time features, hash-chained
+   to the previous freeze and stamped with the local clock cross-checked
+   against NSE's server ``Date`` header;
+3. matures every frozen session at the 1/5/10/20/60-session horizons once the
+   whole window is adjacency-verified, with total returns, unfilled entries and
+   unresolved paths kept in the denominator.
+
+A freeze that cannot be committed before its deadline becomes an immutable
+MISSED record.  Nothing is reconstructed after the fact.  Every receipt is
+written once; a repeat must be byte-identical or the tick stops with an
+integrity error.
+
+Storage: ``root`` must be durable native storage.  ``/tmp`` is refused in live
+mode because macOS ``periodic daily`` deletes files idle for three days there;
+``/Volumes`` is refused because the transactional root must not live on the
+exFAT USB disk.
+"""
+from __future__ import annotations
+
+import fcntl
+import gzip
+import hashlib
+import io
+import json
+import os
+import shutil
+import subprocess
+from contextlib import contextmanager
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import parsedate_to_datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+from core.atomic_io import atomic_write_text
+from research.panel import fullpanel as fp
+
+IST = timezone(timedelta(hours=5, minutes=30))
+SCHEMA = "prospective-eod/1"
+HORIZONS = (1, 5, 10, 20, 60)
+PUBLISH_AFTER = time(18, 30)          # official full bhavcopy is normally out by ~18:00-19:00 IST
+FREEZE_DEADLINE = time(9, 0)          # next weekday, before the 09:15 open
+MAX_CLOCK_SKEW_S = 120
+MIN_ELIGIBLE_TURNOVER_LACS = 1000.0   # Rs 10 crore median trailing daily turnover
+MIN_HISTORY = 60
+HISTORY_SESSIONS = 260
+BASKET_MIN_COVERAGE = 0.98
+DEFAULT_COST_BPS = 32                 # round trip, delivery
+MAX_FETCHES_PER_TICK = 40
+SEC_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{d:%d%m%Y}.csv"
+CM_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
+CA_URL = "https://www.nseindia.com/api/corporates-corporateActions"
+FR_URL = "https://www.nseindia.com/api/corporates-financial-results"
+_ARCHIVE_HEADERS = {
+    "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                   "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
+    "Referer": "https://www.nseindia.com/",
+}
+
+
+class CollectorIntegrityError(RuntimeError):
+    """A receipt would change, a chain is broken, or the root is unsafe."""
+
+
+# ------------------------------------------------------------------ helpers --
+def _enc(obj) -> bytes:
+    return json.dumps(obj, sort_keys=True, separators=(",", ":"), allow_nan=False, default=str).encode()
+
+
+def _sha(b: bytes) -> str:
+    return hashlib.sha256(b).hexdigest()
+
+
+def _clean(x):
+    """JSON-safe floats: NaN/inf -> None, numpy scalars -> python, rounded."""
+    if isinstance(x, (float, np.floating)):
+        return None if not np.isfinite(x) else round(float(x), 8)
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    return x
+
+
+def write_once(path: Path, payload: bytes) -> bool:
+    """Immutable write: create durably, or verify byte-identical. True if newly written."""
+    if path.exists():
+        if path.read_bytes() != payload:
+            raise CollectorIntegrityError(f"Immutable receipt would change: {path}")
+        return False
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_name(path.name + ".partial")
+    with open(tmp, "wb") as fh:
+        fh.write(payload)
+        fh.flush()
+        try:
+            fcntl.fcntl(fh.fileno(), fcntl.F_FULLFSYNC)
+        except (AttributeError, OSError):
+            os.fsync(fh.fileno())
+    os.replace(tmp, path)
+    dir_fd = os.open(path.parent, os.O_RDONLY)
+    try:
+        os.fsync(dir_fd)
+    finally:
+        os.close(dir_fd)
+    return True
+
+
+def check_root(root: Path, *, ephemeral_test: bool) -> Path:
+    root = Path(root).expanduser().resolve()
+    tmp = Path("/private/tmp").resolve()
+    if not ephemeral_test:
+        purged = [tmp, Path("/tmp").resolve(), Path("/private/var/folders"), Path("/var/folders").resolve()]
+        if any(root.is_relative_to(x) for x in purged):
+            raise CollectorIntegrityError("Live root under a temporary directory is deleted by macOS periodic cleanup")
+        if str(root).startswith("/Volumes/"):
+            raise CollectorIntegrityError("Live transactional root must be internal native storage")
+    root.mkdir(parents=True, exist_ok=True)
+    st = os.statvfs(root)
+    if st.f_flag & os.ST_RDONLY:
+        raise CollectorIntegrityError("Root is read-only")
+    return root
+
+
+def free_bytes(root: Path) -> int:
+    st = os.statvfs(root)
+    return st.f_bavail * st.f_frsize
+
+
+@contextmanager
+def tick_lock(root: Path):
+    fh = open(root / "tick.lock", "a+")
+    try:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        fh.close()
+        raise CollectorIntegrityError("Another tick holds the lock")
+    try:
+        yield
+    finally:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+        fh.close()
+
+
+def code_identity() -> str:
+    here = Path(__file__).resolve().parents[2]
+    try:
+        sha = subprocess.run(["git", "-C", str(here), "rev-parse", "HEAD"], capture_output=True,
+                             text=True, timeout=5).stdout.strip()
+        dirty = subprocess.run(["git", "-C", str(here), "status", "--porcelain", "--", "research/prospective",
+                                "research/panel"], capture_output=True, text=True, timeout=5).stdout.strip()
+        return sha + ("+dirty" if dirty else "")
+    except Exception:
+        return "unknown"
+
+
+# ------------------------------------------------------------------ fetching --
+@dataclass
+class Fetched:
+    url: str
+    status: int | None
+    body: bytes
+    last_modified: str | None
+    server_date: str | None
+    fetched_at: str
+    error: str | None = None
+
+
+class HttpSource:
+    """Read-only GETs to the fixed official NSE hosts. No credentials."""
+
+    def __init__(self, pace_s: float = 1.0):
+        import requests
+        self._r = requests
+        self._api = None
+        self._pace = pace_s
+        self._last = 0.0
+
+    def _wait(self):
+        import time as _t
+        gap = self._pace - (_t.monotonic() - self._last)
+        if gap > 0:
+            _t.sleep(gap)
+        self._last = _t.monotonic()
+
+    def archive(self, url: str) -> Fetched:
+        self._wait()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            resp = self._r.get(url, headers=_ARCHIVE_HEADERS, timeout=25, allow_redirects=False)
+        except Exception as exc:
+            return Fetched(url, None, b"", None, None, now, type(exc).__name__)
+        return Fetched(url, resp.status_code, resp.content, resp.headers.get("Last-Modified"),
+                       resp.headers.get("Date"), now)
+
+    def api(self, url: str, params: dict) -> Fetched:
+        from data.corporate_actions import _nse_session
+        if self._api is None:
+            self._api = _nse_session()
+        self._wait()
+        now = datetime.now(timezone.utc).isoformat()
+        try:
+            resp = self._api.get(url, params=params, timeout=30)
+            if resp.status_code in (401, 403):
+                self._api = _nse_session()
+                resp = self._api.get(url, params=params, timeout=30)
+        except Exception as exc:
+            return Fetched(url, None, b"", None, None, now, type(exc).__name__)
+        return Fetched(url + "?" + "&".join(f"{k}={v}" for k, v in params.items()), resp.status_code,
+                       resp.content, resp.headers.get("Last-Modified"), resp.headers.get("Date"), now)
+
+
+def clock_skew_s(fetched: Fetched) -> float | None:
+    if not fetched.server_date:
+        return None
+    try:
+        server = parsedate_to_datetime(fetched.server_date)
+        local = datetime.fromisoformat(fetched.fetched_at)
+    except (TypeError, ValueError):
+        return None
+    return (local - server).total_seconds()
+
+
+# ---------------------------------------------------------------- the store --
+class Store:
+    """One tick's view of the root. Caches are valid for a single tick only."""
+
+    def __init__(self, root: Path):
+        self.root = root
+        self.config = json.loads((root / "CONFIG.json").read_bytes())
+        self._actions = None
+        self._sessions = None
+
+    def invalidate(self):
+        self._sessions = None
+        self._actions = None
+
+    def actions(self) -> dict:
+        if self._actions is None:
+            acts = fp.parse_corporate_actions(self.ca_rows())
+            ident = self.identity()
+            self._actions = fp.resolve_action_symbols(acts, ident) if len(ident) else acts
+        return self._actions
+
+    # -- append-only commit-order hash chain over FREEZE and MISSED records --
+    def chain(self) -> list[dict]:
+        f = self.p("chain.jsonl")
+        return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+
+    def chain_tail(self) -> str | None:
+        entries = self.chain()
+        return entries[-1]["sha256"] if entries else None
+
+    def chain_append(self, kind: str, session: str, payload: bytes) -> None:
+        entry = {"seq": len(self.chain()), "kind": kind, "session": session, "sha256": _sha(payload)}
+        with open(self.p("chain.jsonl"), "a") as fh:
+            fh.write(json.dumps(entry, sort_keys=True) + "\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+
+    def recover_chain(self) -> None:
+        """Append records written before a crash prevented their chain entry."""
+        known = {(e["kind"], e["session"]) for e in self.chain()}
+        orphans = []
+        for kind, sub in (("FREEZE", "freezes"), ("MISSED", "missed")):
+            for f in self.p(sub).glob("*.json"):
+                if (kind, f.name[:10]) not in known:
+                    orphans.append((kind, f))
+        if len(orphans) > 1:
+            raise CollectorIntegrityError(f"{len(orphans)} unchained records; manual review required")
+        for kind, f in orphans:
+            payload = f.read_bytes()
+            if json.loads(payload).get("prev_sha256") != self.chain_tail():
+                raise CollectorIntegrityError(f"Unchained {f.name} does not extend the chain tail")
+            self.chain_append(kind, f.name[:10], payload)
+
+    def p(self, *parts) -> Path:
+        return self.root.joinpath(*parts)
+
+    def source_receipt(self, d: date) -> dict | None:
+        f = self.p("receipts", "source", f"{d}.json")
+        return json.loads(f.read_bytes()) if f.exists() else None
+
+    def sessions(self) -> list[date]:
+        if self._sessions is None:
+            out = []
+            for f in sorted(self.p("receipts", "source").glob("*.json")):
+                r = json.loads(f.read_bytes())
+                if r["status"] == "SESSION":
+                    out.append(date.fromisoformat(r["date"]))
+            self._sessions = out
+        return list(self._sessions)
+
+    def history_sessions(self) -> list[date]:
+        return sorted(date.fromisoformat(f.name[:10]) for f in self.p("raw", "sec").glob("*.csv.gz"))
+
+    def sec_frame(self, d: date) -> pd.DataFrame:
+        raw = gzip.decompress(self.p("raw", "sec", f"{d}.csv.gz").read_bytes())
+        return fp.read_archive(io.BytesIO(raw))
+
+    def sec_bytes(self, d: date) -> bytes:
+        return gzip.decompress(self.p("raw", "sec", f"{d}.csv.gz").read_bytes())
+
+    def store_sec(self, d: date, raw: bytes) -> str:
+        digest = _sha(raw)
+        path = self.p("raw", "sec", f"{d}.csv.gz")
+        if path.exists():
+            if _sha(gzip.decompress(path.read_bytes())) != digest:
+                raise CollectorIntegrityError(f"Archive for {d} would change")
+        else:
+            write_once(path, gzip.compress(raw, mtime=0))
+        return digest
+
+    def ca_rows(self) -> list[dict]:
+        rows = []
+        for f in sorted(self.p("raw", "ca").glob("*.json.gz")):
+            payload = json.loads(gzip.decompress(f.read_bytes()))
+            if isinstance(payload, list):
+                rows += payload
+        return rows
+
+    def identity(self, only: date | None = None) -> pd.DataFrame:
+        if only is not None:
+            f = self.p("raw", "cm", f"{only}.zip")
+            files = [f] if f.exists() else []
+        else:
+            files = sorted(self.p("raw", "cm").glob("*.zip"))
+        return fp.read_identity(files) if files else pd.DataFrame(columns=["as_of", "symbol", "isin"])
+
+
+# --------------------------------------------------------------------- init --
+def init(root, *, start: date, history_dir: str | None, ephemeral_test=False, source=None,
+         cost_bps=DEFAULT_COST_BPS, now: datetime | None = None) -> dict:
+    """Freeze the protocol and seed trailing history (labelled backfill, never prospective)."""
+    root = check_root(Path(root), ephemeral_test=ephemeral_test)
+    now = now or datetime.now(IST)
+    if now >= freeze_deadline(start):
+        raise CollectorIntegrityError("Start session's freeze deadline has passed; it can never be prospective")
+    if (root / "CONFIG.json").exists():
+        raise CollectorIntegrityError("Already initialised; protocol is frozen")
+    config = {"schema": SCHEMA, "start": str(start), "horizons": list(HORIZONS), "cost_bps_round_trip": cost_bps,
+              "eligibility": {"isin_prefix": "INE", "series": "EQ", "min_history_sessions": MIN_HISTORY,
+                              "median_turnover_20_lacs_min": MIN_ELIGIBLE_TURNOVER_LACS},
+              "entry": "next verified session open (bar-simulated; displayed depth is not a fill)",
+              "basket_min_coverage": BASKET_MIN_COVERAGE, "max_clock_skew_s": MAX_CLOCK_SKEW_S,
+              "features": FEATURE_SPEC, "code": code_identity(), "created_at": now.isoformat(),
+              "ephemeral_test": bool(ephemeral_test),
+              "evaluation_rule": ("A hypothesis registered at time T may be evaluated only on freezes whose "
+                                  "session is strictly after T; outcomes never feed back into the freeze.")}
+    config_bytes = json.dumps(config, indent=1, sort_keys=True).encode()
+    for sub in ("raw/sec", "raw/cm", "raw/ca", "raw/fr", "receipts/source", "receipts/backfill", "freezes",
+                "missed", "outcomes", "log"):
+        (root / sub).mkdir(parents=True, exist_ok=True)
+    write_once(root / "CONFIG.json", config_bytes)
+    store = Store(root)
+    seeded = 0
+    if history_dir:
+        sessions = fp.index_archives(history_dir, start=start - timedelta(days=420),
+                                     end=min(start - timedelta(days=1), date(9999, 1, 1)), reserve_guard=False)
+        for item in sessions[-HISTORY_SESSIONS:]:
+            store.store_sec(item.session, item.path.read_bytes())
+            seeded += 1
+    write_once(root / "log" / "init.json", _enc({"seeded_history_sessions": seeded, "history_dir": history_dir,
+                                                 "label": "BACKFILL_NOT_PROSPECTIVE"}))
+    fetched = backfill(store, source or HttpSource(), until=start - timedelta(days=1), now=now)
+    return {"root": str(root), "seeded_from_disk": seeded, "backfilled_from_nse": fetched,
+            "config_sha256": _sha(config_bytes)}
+
+
+def backfill(store: Store, source, *, until: date, now: datetime, max_requests: int = 120) -> dict:
+    """Fill trailing history from the official archive up to ``until`` (never prospective).
+
+    Also seeds the corporate-action table over the history window so trailing
+    features are split/dividend adjusted.  Every archive is content-date checked.
+    """
+    have = set(store.history_sessions())
+    first = (max(have) + timedelta(days=1)) if have else until - timedelta(days=400)
+    got, skipped, requests = 0, 0, 0
+    d = first
+    while d <= until and requests < max_requests:
+        if d.weekday() < 5 and d not in have:
+            item = source.archive(SEC_URL.format(d=d))
+            requests += 1
+            cd = _content_date(item.body) if item.status == 200 else None
+            if cd == d:
+                store.store_sec(d, item.body)
+                got += 1
+            else:
+                skipped += 1
+            write_once(store.p("receipts", "backfill", f"{d}.json"),
+                       _enc({"date": str(d), "http": item.status, "content_date": str(cd) if cd else None,
+                             "sha256": _sha(item.body), "fetched_at": item.fetched_at,
+                             "label": "BACKFILL_NOT_PROSPECTIVE"}))
+        d += timedelta(days=1)
+    hist = store.history_sessions()
+    ca_fetched = 0
+    if hist:
+        lo = hist[0]
+        end = until + timedelta(days=10)
+        while end >= lo:
+            beg = max(lo, end - timedelta(days=180))
+            ca = source.api(CA_URL, {"index": "equities", "from_date": beg.strftime("%d-%m-%Y"),
+                                     "to_date": end.strftime("%d-%m-%Y")})
+            if ca.status == 200 and ca.body[:1] in (b"[", b"{"):
+                write_once(store.p("raw", "ca", f"init-{beg}-{end}.json.gz"), gzip.compress(ca.body, mtime=0))
+                ca_fetched += 1
+            end = beg - timedelta(days=1)
+    store.invalidate()
+    return {"archives": got, "not_sessions_or_unavailable": skipped, "requests": requests,
+            "ca_windows": ca_fetched, "history_sessions": len(store.history_sessions())}
+
+
+# --------------------------------------------------------------- source step --
+def _content_date(raw: bytes) -> date | None:
+    try:
+        return fp._content_date(raw)
+    except Exception:
+        return None
+
+
+def due_dates(store: Store, now: datetime) -> list[date]:
+    """Weekdays and documented special sessions from start up to the latest published close."""
+    from research.intelligence.data import nse_calendar as cal
+    local = now.astimezone(IST)
+    last = local.date() if local.time() >= PUBLISH_AFTER else local.date() - timedelta(days=1)
+    specials = {date.fromisoformat(s) for s in cal.documented_special_sessions(cal.load_manifest())}
+    d, out = date.fromisoformat(store.config["start"]), []
+    while d <= last:
+        if (d.weekday() < 5 or d in specials) and store.source_receipt(d) is None:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
+def freeze_deadline(d: date) -> datetime:
+    nxt = d + timedelta(days=1)
+    while nxt.weekday() >= 5:
+        nxt += timedelta(days=1)
+    return datetime.combine(nxt, FREEZE_DEADLINE, tzinfo=IST)
+
+
+def acquire(store: Store, d: date, source, now: datetime) -> dict:
+    """Fetch and judge one date. Returns the (possibly final) source receipt."""
+    sec = source.archive(SEC_URL.format(d=d))
+    receipt = {"date": str(d), "sec": {"url": sec.url, "http": sec.status, "bytes": len(sec.body),
+                                        "sha256": _sha(sec.body), "last_modified": sec.last_modified,
+                                        "server_date": sec.server_date, "fetched_at": sec.fetched_at,
+                                        "error": sec.error, "clock_skew_s": clock_skew_s(sec)}}
+    if sec.status == 200:
+        cd = _content_date(sec.body)
+        receipt["sec"]["content_date"] = str(cd) if cd else None
+        if cd == d:
+            history = [s for s in store.history_sessions() if s < d]
+            prior = history[-1] if history else None
+            adjacency = None
+            if prior is not None:
+                both = pd.concat([store.sec_frame(prior).assign(date=pd.Timestamp(prior)),
+                                  fp.read_archive(io.BytesIO(sec.body)).assign(date=pd.Timestamp(d))])
+                row = fp.verify_adjacency(both).iloc[0]
+                adjacency = {"prior": str(prior), "share": round(float(row.share), 6),
+                             "continuing": int(row.continuing), "adjacent": bool(row.adjacent)}
+            store.store_sec(d, sec.body)
+            cm = source.archive(CM_URL.format(d=d))
+            cm_ok = cm.status == 200 and cm.body[:2] == b"PK"
+            if cm_ok:
+                write_once(store.p("raw", "cm", f"{d}.zip"), cm.body)
+            receipt.update(status="SESSION", adjacency=adjacency,
+                           cm={"url": cm.url, "http": cm.status, "sha256": _sha(cm.body) if cm_ok else None,
+                               "fetched_at": cm.fetched_at, "last_modified": cm.last_modified})
+            _acquire_events(store, d, source, receipt)
+            return receipt
+        if cd is not None and cd < d:
+            receipt.update(status="NOT_A_SESSION", reason=f"REPLAY_OF_{cd}")
+            return receipt
+    # 404 / transport failure: provisional until the next session proves adjacency.
+    receipt.update(status="PENDING")
+    return receipt
+
+
+def _acquire_events(store: Store, d: date, source, receipt: dict) -> None:
+    ca = source.api(CA_URL, {"index": "equities", "from_date": (d - timedelta(days=10)).strftime("%d-%m-%Y"),
+                             "to_date": (d + timedelta(days=10)).strftime("%d-%m-%Y")})
+    fr = source.api(FR_URL, {"index": "equities", "period": "Quarterly",
+                             "from_date": (d - timedelta(days=3)).strftime("%d-%m-%Y"),
+                             "to_date": d.strftime("%d-%m-%Y")})
+    for key, item, sub in (("ca", ca, "ca"), ("fr", fr, "fr")):
+        ok = item.status == 200 and item.body[:1] in (b"[", b"{")
+        if ok:
+            write_once(store.p("raw", sub, f"{d}.json.gz"), gzip.compress(item.body, mtime=0))
+        receipt[key] = {"url": item.url, "http": item.status, "sha256": _sha(item.body) if ok else None,
+                        "fetched_at": item.fetched_at}
+
+
+def finalize_pending(store: Store, d: date, now: datetime) -> dict | None:
+    """A date with no archive becomes NOT_A_SESSION once a later session's PREV_CLOSE
+    chain links to the session before it; otherwise SESSION_MISSING."""
+    later = [s for s in store.sessions() if s > d]
+    if not later:
+        return None
+    nxt = later[0]
+    rec = store.source_receipt(nxt)
+    adj = rec.get("adjacency") or {}
+    before = [s for s in store.history_sessions() if s < d]
+    if adj.get("adjacent") and before and adj.get("prior") == str(before[-1]):
+        return {"date": str(d), "status": "NOT_A_SESSION", "reason": f"CHAIN_{before[-1]}_TO_{nxt}"}
+    return {"date": str(d), "status": "SESSION_MISSING", "reason": "NO_ARCHIVE_AND_CHAIN_BROKEN"}
+
+
+# ----------------------------------------------------------------- features --
+FEATURE_SPEC = {
+    "ret_1": "total return over the last session",
+    "ret_5": "compounded total return over the last 5 sessions",
+    "ret_20": "compounded total return over the last 20 sessions",
+    "ret_60": "compounded total return over the last 60 sessions",
+    "mom_12_1": "compounded total return from session t-252 to t-21",
+    "dist_52wh": "close / max adjusted close over 252 sessions - 1",
+    "vol_20": "std of daily total returns, 20 sessions",
+    "vol_60": "std of daily total returns, 60 sessions",
+    "max_ret_20": "max daily total return over 20 sessions",
+    "turnover_med_20_lacs": "median daily turnover (Rs lakh), 20 sessions",
+    "turnover_ratio_5_20": "mean turnover last 5 / mean turnover last 20",
+    "deliv_pct_5": "mean delivery %, last 5 sessions",
+    "deliv_pct_60": "mean delivery %, last 60 sessions",
+    "gap_ret_0": "close(t-1) -> open(t) total return",
+    "intraday_0": "open(t) -> close(t)",
+    "amihud_20": "mean |ret| / turnover (Rs crore), 20 sessions",
+    "beta_60": "OLS beta of daily total return on the equal-weight eligible basket, 60 sessions",
+}
+
+
+def _window_frames(store: Store, sessions: list[date]) -> pd.DataFrame:
+    frames = [store.sec_frame(s).assign(date=pd.Timestamp(s)) for s in sessions]
+    return pd.concat(frames, ignore_index=True).sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)
+
+
+def compute_features(store: Store, d: date) -> tuple[pd.DataFrame, dict]:
+    hist = [s for s in store.history_sessions() if s <= d][-(HISTORY_SESSIONS + 1):]
+    panel = _window_frames(store, hist)
+    adjacency = fp.verify_adjacency(panel)
+    rets = fp.daily_returns(panel, store.actions(), adjacency)
+    df = panel.merge(rets[["date", "symbol", "ret", "gap_ret", "intraday", "status"]], on=["date", "symbol"])
+    wide_r = df.pivot(index="date", columns="symbol", values="ret")
+    turn = df.pivot(index="date", columns="symbol", values="turnover_lacs")
+    deliv = df.pivot(index="date", columns="symbol", values="deliv_pct")
+    close = df.pivot(index="date", columns="symbol", values="close")
+    today = df[df["date"] == pd.Timestamp(d)].set_index("symbol")
+
+    def comp(n, lag=0):
+        w = wide_r.iloc[len(wide_r) - n - lag: len(wide_r) - lag] if lag else wide_r.iloc[-n:]
+        ok = w.notna().sum() >= int(0.9 * n)
+        return ((1 + w.fillna(0)).prod() - 1).where(ok)
+
+    # adjusted close index from total returns (for 52-week-high distance)
+    idx = (1 + wide_r.fillna(0)).cumprod()
+    n_hist = wide_r.notna().sum()
+    feats = pd.DataFrame({
+        "ret_1": wide_r.iloc[-1], "ret_5": comp(5), "ret_20": comp(20), "ret_60": comp(60),
+        "mom_12_1": comp(231, lag=21) if len(wide_r) >= 252 else np.nan,
+        "dist_52wh": (idx.iloc[-1] / idx.iloc[-252:].max() - 1).where(n_hist >= 240),
+        "vol_20": wide_r.iloc[-20:].std(), "vol_60": wide_r.iloc[-60:].std(),
+        "max_ret_20": wide_r.iloc[-20:].max(),
+        "turnover_med_20_lacs": turn.iloc[-20:].median(),
+        "turnover_ratio_5_20": turn.iloc[-5:].mean() / turn.iloc[-20:].mean(),
+        "deliv_pct_5": deliv.iloc[-5:].mean(), "deliv_pct_60": deliv.iloc[-60:].mean(),
+        "amihud_20": (wide_r.abs() / (turn / 100.0)).iloc[-20:].mean(),
+        "history_sessions": n_hist,
+    })
+    feats["gap_ret_0"] = today["gap_ret"]
+    feats["intraday_0"] = today["intraday"]
+    feats["traded_today"] = close.iloc[-1].notna()
+    feats["series_today"] = today["series"]
+    # beta vs equal-weight basket of today's provisionally liquid names
+    liquid = feats.index[(feats["turnover_med_20_lacs"] >= MIN_ELIGIBLE_TURNOVER_LACS)]
+    basket = wide_r[liquid].iloc[-60:].mean(axis=1)
+    r60 = wide_r.iloc[-60:]
+    var = basket.var()
+    feats["beta_60"] = (r60.sub(r60.mean()).mul(basket - basket.mean(), axis=0).sum() / (len(basket) - 1) / var
+                        if var and np.isfinite(var) else np.nan)
+    meta = {"history_first": str(hist[0]), "history_last": str(hist[-1]), "history_sessions": len(hist),
+            "non_adjacent_pairs": [str(x.date()) for x in adjacency.loc[~adjacency["adjacent"], "date"]],
+            "archive_sha256": {str(s): _sha(store.sec_bytes(s)) for s in hist[-HORIZONS[-1]:]}}
+    return feats, meta
+
+
+def build_freeze(store: Store, d: date, now: datetime, receipt: dict) -> dict:
+    feats, meta = compute_features(store, d)
+    ident = store.identity(only=d)
+    today_id = ident.set_index("symbol")["isin"] if len(ident) else pd.Series(dtype=str)
+    rows = []
+    for sym, f in feats[feats["traded_today"]].sort_index().iterrows():
+        isin = today_id.get(sym)
+        if isin is None or not str(isin).startswith("INE"):
+            continue                      # not an ordinary equity on the dated identity
+        reasons = []
+        if f["series_today"] != "EQ":
+            reasons.append(f"SERIES_{f['series_today']}")
+        if not (f["history_sessions"] >= MIN_HISTORY):
+            reasons.append("SHORT_HISTORY")
+        if not (f["turnover_med_20_lacs"] >= MIN_ELIGIBLE_TURNOVER_LACS):
+            reasons.append("ILLIQUID")
+        rows.append({"symbol": sym, "isin": str(isin), "eligible": not reasons, "reasons": reasons,
+                     "features": {k: _clean(f[k]) for k in FEATURE_SPEC}})
+    deadline = freeze_deadline(d)
+    return {"schema": SCHEMA, "kind": "FREEZE", "session": str(d), "label": "PROSPECTIVE",
+            "config_sha256": _sha((store.root / "CONFIG.json").read_bytes()), "code": code_identity(),
+            "prev_sha256": store.chain_tail(), "source_receipt_sha256": _sha(_enc(receipt)),
+            "identity_available": bool(len(today_id)), "deadline": deadline.isoformat(),
+            "denominator": len(rows), "eligible": sum(r["eligible"] for r in rows),
+            "history": meta, "rows": rows}
+
+
+# ----------------------------------------------------------------- maturing --
+def mature(store: Store, d: date, h: int) -> dict | None:
+    sessions = store.sessions()
+    after = [s for s in sessions if s > d][:h]
+    if len(after) < h:
+        return None
+    chain = [d] + after
+    for s in after:
+        adj = (store.source_receipt(s) or {}).get("adjacency") or {}
+        if not adj.get("adjacent"):
+            return {"status": "UNRESOLVED_MISSING_SESSION", "window": [str(x) for x in after], "at": str(s)}
+    freeze = json.loads(store.p("freezes", f"{d}.json").read_bytes())
+    panel = _window_frames(store, chain)
+    rets = fp.daily_returns(panel, store.actions(), fp.verify_adjacency(panel))
+    rets = rets.set_index(["symbol", "date"]).sort_index()
+    rows = []
+    for item in (r for r in freeze["rows"] if r["eligible"]):
+        sym = item["symbol"]
+        try:
+            path = rets.loc[sym]
+        except KeyError:
+            path = pd.DataFrame()
+        first = pd.Timestamp(after[0])
+        if first not in path.index or not np.isfinite(path.loc[first, "intraday"]):
+            rows.append({"symbol": sym, "status": "NO_ENTRY", "gross": None})
+            continue
+        gross, status = 1 + path.loc[first, "intraday"], "OK"
+        for s in after[1:]:
+            ts = pd.Timestamp(s)
+            if ts not in path.index:
+                continue                       # multi-session span is priced on the next traded day
+            r = path.loc[ts]
+            if r["status"] != "OK" or not np.isfinite(r["ret"]):
+                status = f"UNRESOLVED_{r['status']}"
+                break
+            gross *= 1 + r["ret"]
+        if status == "OK" and pd.Timestamp(after[-1]) not in path.index:
+            status = "EXIT_UNAVAILABLE"
+        rows.append({"symbol": sym, "status": status, "gross": _clean(gross - 1) if status == "OK" else None})
+    ok = [r["gross"] for r in rows if r["status"] == "OK"]
+    coverage = len(ok) / len(rows) if rows else 0.0
+    basket = float(np.mean(ok)) if ok and coverage >= BASKET_MIN_COVERAGE else None
+    cost = store.config["cost_bps_round_trip"] / 1e4
+    for r in rows:
+        r["net"] = _clean(r["gross"] - cost) if r["gross"] is not None else None
+        r["excess"] = _clean(r["gross"] - basket) if (r["gross"] is not None and basket is not None) else None
+    return {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, "label": "PROSPECTIVE",
+            "freeze_sha256": _sha(store.p("freezes", f"{d}.json").read_bytes()),
+            "window": [str(x) for x in after], "entry": "open of first window session (bar-simulated)",
+            "coverage": round(coverage, 6), "basket_gross": _clean(basket), "status": "MATURED",
+            "archive_sha256": {str(s): _sha(store.sec_bytes(s)) for s in chain}, "rows": rows,
+            "counts": pd.Series([r["status"] for r in rows]).value_counts().to_dict() if rows else {}}
+
+
+# --------------------------------------------------------------------- tick --
+def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False,
+         min_free_bytes: int = 2 * 1024**3) -> dict:
+    root = check_root(Path(root), ephemeral_test=ephemeral_test)
+    store = Store(root)
+    source = source or HttpSource()
+    now = now or datetime.now(IST)
+    report = {"tick_at": now.isoformat(), "fetched": [], "frozen": [], "missed": [], "matured": [],
+              "pending": [], "errors": []}
+    with tick_lock(root):
+        store.recover_chain()
+        free = free_bytes(root)
+        report["free_bytes"] = free
+        if free < min_free_bytes:
+            report["errors"].append("DISK_FLOOR: intake stopped")
+        else:
+            for d in due_dates(store, now)[:MAX_FETCHES_PER_TICK]:
+                rec = acquire(store, d, source, now)
+                if rec["status"] == "PENDING":
+                    final = finalize_pending(store, d, now)
+                    if final is None:
+                        report["pending"].append(str(d))
+                        if now < freeze_deadline(d):
+                            break          # keep chronology: never acquire past a still-open date
+                        continue
+                    rec = {**rec, **final}
+                write_once(store.p("receipts", "source", f"{d}.json"), _enc(rec))
+                store.invalidate()
+                report["fetched"].append({"date": str(d), "status": rec["status"]})
+        # freezes (or immutable misses) for every session at/after start
+        start = date.fromisoformat(store.config["start"])
+        for d in (s for s in store.sessions() if s >= start):
+            if store.p("freezes", f"{d}.json").exists() or store.p("missed", f"{d}.json").exists():
+                continue
+            rec = store.source_receipt(d)
+            deadline = freeze_deadline(d)
+            fetched = datetime.fromisoformat(rec["sec"]["fetched_at"])
+            skew = rec["sec"].get("clock_skew_s")
+            reason = None
+            if fetched >= deadline:
+                reason = "ARCHIVE_FETCHED_AFTER_DEADLINE"
+            elif now >= deadline:
+                reason = "NOT_FROZEN_BEFORE_DEADLINE"
+            elif skew is None or abs(skew) > MAX_CLOCK_SKEW_S:
+                reason = "CLOCK_UNTRUSTED"
+            if reason:
+                payload = _enc({"schema": SCHEMA, "kind": "MISSED", "session": str(d), "reason": reason,
+                                "deadline": deadline.isoformat(), "detected_at": now.isoformat(),
+                                "prev_sha256": store.chain_tail()})
+                write_once(store.p("missed", f"{d}.json"), payload)
+                store.chain_append("MISSED", str(d), payload)
+                report["missed"].append({"date": str(d), "reason": reason})
+                continue
+            try:
+                freeze = build_freeze(store, d, now, rec)
+                commit = datetime.now(IST) if not ephemeral_test else now
+                if commit >= deadline:
+                    raise CollectorIntegrityError("deadline passed during computation")
+                freeze["committed_at"] = commit.isoformat()
+                freeze["clock_skew_s"] = skew
+                payload = _enc(freeze)
+                write_once(store.p("freezes", f"{d}.json"), payload)
+                store.chain_append("FREEZE", str(d), payload)
+                report["frozen"].append({"date": str(d), "denominator": freeze["denominator"],
+                                         "eligible": freeze["eligible"]})
+            except CollectorIntegrityError:
+                raise
+            except Exception as exc:          # retry next tick while the deadline is open
+                report["errors"].append(f"FREEZE {d}: {type(exc).__name__}: {str(exc)[:160]}")
+        # maturation
+        for f in sorted(store.p("freezes").glob("*.json")):
+            d = date.fromisoformat(f.name[:10])
+            for h in HORIZONS:
+                out = store.p("outcomes", str(d), f"h{h:02d}.json")
+                if out.exists():
+                    continue
+                try:
+                    res = mature(store, d, h)
+                except Exception as exc:
+                    report["errors"].append(f"MATURE {d} h{h}: {type(exc).__name__}: {str(exc)[:160]}")
+                    continue
+                if res is None:
+                    continue
+                if res.get("status") == "UNRESOLVED_MISSING_SESSION":
+                    res = {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, **res}
+                write_once(out, _enc(res))
+                report["matured"].append({"date": str(d), "h": h, "status": res["status"]})
+        status = summarize(store)
+        status["last_tick"] = report
+        atomic_write_text(root / "status.json", json.dumps(status, indent=1, default=str))
+        with open(root / "log" / f"ticks-{now:%Y-%m}.jsonl", "a") as fh:
+            fh.write(json.dumps(report, default=str) + "\n")
+    return report
+
+
+def summarize(store: Store) -> dict:
+    sess = store.sessions()
+    freezes = sorted(f.name[:10] for f in store.p("freezes").glob("*.json"))
+    missed = sorted(f.name[:10] for f in store.p("missed").glob("*.json"))
+    outcomes = sorted(str(f.relative_to(store.p("outcomes"))) for f in store.p("outcomes").glob("*/*.json"))
+    return {"root": str(store.root), "start": store.config["start"], "sessions_verified": len(sess),
+            "last_session": str(sess[-1]) if sess else None, "freezes": len(freezes), "missed": missed,
+            "outcomes": len(outcomes), "free_bytes": free_bytes(store.root),
+            "bytes_on_disk": sum(p.stat().st_size for p in store.root.rglob("*") if p.is_file())}
+
+
+def verify(root) -> dict:
+    """Re-hash every receipt, check freeze chain and outcome->freeze bindings."""
+    store = Store(Path(root))
+    problems = []
+    chain = store.chain()
+    prev = None
+    seen = set()
+    for i, entry in enumerate(chain):
+        sub = "freezes" if entry["kind"] == "FREEZE" else "missed"
+        f = store.p(sub, f"{entry['session']}.json")
+        if entry["seq"] != i or not f.exists():
+            problems.append(f"chain entry {i} missing or out of sequence")
+            continue
+        payload = f.read_bytes()
+        if _sha(payload) != entry["sha256"] or json.loads(payload).get("prev_sha256") != prev:
+            problems.append(f"chain break at seq {i} ({entry['session']})")
+        prev = entry["sha256"]
+        seen.add((entry["kind"], entry["session"]))
+    for kind, sub in (("FREEZE", "freezes"), ("MISSED", "missed")):
+        for f in store.p(sub).glob("*.json"):
+            if (kind, f.name[:10]) not in seen:
+                problems.append(f"unchained record {sub}/{f.name}")
+    for f in store.p("outcomes").glob("*/*.json"):
+        obj = json.loads(f.read_bytes())
+        fz = store.p("freezes", f"{obj['session']}.json")
+        if obj.get("status") == "MATURED" and (not fz.exists() or _sha(fz.read_bytes()) != obj["freeze_sha256"]):
+            problems.append(f"outcome {f.relative_to(store.root)} not bound to its freeze")
+        for s, digest in (obj.get("archive_sha256") or {}).items():
+            if _sha(store.sec_bytes(date.fromisoformat(s))) != digest:
+                problems.append(f"archive {s} changed")
+    return {"ok": not problems, "problems": problems, "freezes_and_misses": len(chain)}
+
+
+def backup(root, dest) -> dict:
+    """Copy every immutable file not yet present at ``dest``; verify digests. Never deletes."""
+    src, dst = Path(root), Path(dest)
+    dst.mkdir(parents=True, exist_ok=True)
+    copied, verified = 0, 0
+    for p in sorted(src.rglob("*")):
+        if not p.is_file() or p.name in ("tick.lock", "status.json") or p.suffix == ".partial" or "log" in p.parts:
+            continue
+        q = dst / p.relative_to(src)
+        if p.name == "chain.jsonl":
+            new = p.read_bytes()
+            if q.exists() and not new.startswith(q.read_bytes()):
+                raise CollectorIntegrityError("backup chain is not a prefix of the live chain")
+            q.parent.mkdir(parents=True, exist_ok=True)
+            atomic_write_text(q, new.decode())
+            verified += 1
+            continue
+        if not q.exists():
+            q.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(p, q)
+            copied += 1
+        if _sha(q.read_bytes()) != _sha(p.read_bytes()):
+            raise CollectorIntegrityError(f"backup digest mismatch: {q}")
+        verified += 1
+    return {"copied": copied, "verified": verified, "dest": str(dst)}

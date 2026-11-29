@@ -480,7 +480,34 @@ def run_fixture_maturation(root, *, session, **validated_inputs):
 
 
 class QuotePreflightError(ValueError):
-    """Sanitized failure from the restricted quote transport."""
+    """Sanitized failure from the restricted quote transport.
+
+    ``error_type`` is Kite's documented exception class when the broker sent
+    one (allowlisted below), never its free-text message or any credential.
+    """
+
+    def __init__(self, message, *, status=None, error_type=None):
+        super().__init__(message)
+        self.status = status
+        self.error_type = error_type
+
+
+# Kite Connect v3 documented exception classes. 403 is shared by an expired or
+# invalid session (TokenException) and a missing plan entitlement
+# (PermissionException), so the class is the only reliable discriminator.
+KITE_ERROR_TYPES = frozenset({
+    "TokenException", "PermissionException", "UserException", "OrderException", "InputException",
+    "MarginException", "HoldingException", "NetworkException", "DataException", "GeneralException",
+})
+
+
+def _kite_error_type(response):
+    try:
+        body = response.json()
+    except Exception:
+        return None
+    value = body.get("error_type") if isinstance(body, dict) else None
+    return value if value in KITE_ERROR_TYPES else None
 
 
 class QuoteOnlyKite:
@@ -508,7 +535,11 @@ class QuoteOnlyKite:
                     timeout=(5, 8), allow_redirects=False,
                 ) as response:
                     if response.status_code != 200:
-                        raise QuotePreflightError(f"Kite quote preflight failed with HTTP {response.status_code}")
+                        kind = _kite_error_type(response)
+                        raise QuotePreflightError(
+                            f"Kite quote preflight failed with HTTP {response.status_code}"
+                            + (f" ({kind})" if kind else ""),
+                            status=response.status_code, error_type=kind)
                     body = response.json()
         except requests.RequestException:
             raise QuotePreflightError("Kite quote transport failed") from None

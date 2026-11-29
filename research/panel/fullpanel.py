@@ -1,0 +1,417 @@
+"""Survivorship-aware, content-dated, total-return panel of NSE ordinary equities.
+
+Why this exists
+---------------
+Every prior study used a 383-name cohort chosen from a *later* (2024-2025) scope,
+starting September 2021 because the share-count ledger was fetched with a
+five-year window.  That cohort is survivorship-selected and gives ~50 monthly
+periods, which the project's own power analyses show cannot detect the effects
+being tested.  The official archives already on disk cover October 2019 onward
+for *every* traded symbol, and the official corporate-action table reaches the
+same dates.  This module turns those sources into one auditable panel.
+
+Sources (all official NSE, nothing scraped from third parties)
+--------------------------------------------------------------
+* ``sec_bhavdata_full`` daily archives: OHLC, volume, turnover, delivery.
+  Dated by their CONTENT (``DATE1``), never by filename: the store contains
+  holiday replays where NSE re-served the previous session under a new name.
+* ``corporates-corporateActions`` raw rows: share-count factors (bonus, split,
+  consolidation), cash dividends, and events whose economic value this table
+  cannot establish (demerger, rights, capital reduction, schemes).  The latter
+  WITHHOLD the ex-date return instead of guessing it.
+* Month-end CM bhavcopies: dated symbol -> ISIN identity.  ``INE`` ISINs are the
+  ordinary-equity candidates; ``INF`` (funds/ETFs) and others are excluded.
+
+Guarantees
+----------
+* Nothing on or after ``RESERVE_BOUNDARY`` is ever loaded (hard error).
+* Replays collapse to one session; two different payloads for one content date
+  raise instead of picking one.
+* Session adjacency is proven by the archive itself: NSE's ``PREV_CLOSE`` must
+  equal the prior archive's close for (nearly) every continuing symbol.  A pair
+  that fails marks a missing session and every return spanning it is withheld.
+* ``PREV_CLOSE`` in both official formats is UNADJUSTED on ex-dates (verified on
+  ADANIPOWER 2025-09-22, 1:5 split: PREV_CLOSE 709.40, open 148.20), so share
+  factors come only from the action table.
+* No price, dividend, or proceeds value is invented.  Unknown means withheld.
+"""
+from __future__ import annotations
+
+import csv
+import hashlib
+import io
+import re
+import zipfile
+from dataclasses import dataclass
+from datetime import date, datetime
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+
+RESERVE_BOUNDARY = date(2025, 11, 1)
+ORDINARY_SERIES = ("EQ", "BE", "BZ")
+# A pair of consecutive archives is adjacent when at least this share of the
+# symbols present in both report the earlier archive's close as PREV_CLOSE.
+ADJACENCY_MIN_SHARE = 0.97
+ADJACENCY_MIN_CONTINUING = 200
+# PREV_CLOSE is published to 2 decimals; allow half a paisa of rounding.
+PRICE_TOL = 0.0051
+# Moves beyond these bounds with no explaining action are withheld as suspect
+# (a missed share-count action would look exactly like this).
+SUSPECT_UP = np.log(1.6)
+SUSPECT_DOWN = np.log(1 / 1.6)
+# Individually adjudicated genuine moves that would otherwise be withheld as
+# suspect.  Each needs a public, dated cause; withholding them would silently
+# remove real losses from any strategy that held the name.
+GENUINE_MOVES = {
+    ("YESBANK", date(2020, 3, 6)): "RBI placed Yes Bank under moratorium after hours on 2020-03-05 "
+                                    "(RBI press release 2019-2020/2051); open -9.9%, close -56% on 9x volume.",
+}
+
+_ARCHIVE_COLUMNS = ["SYMBOL", "SERIES", "DATE1", "PREV_CLOSE", "OPEN_PRICE", "HIGH_PRICE", "LOW_PRICE",
+                    "CLOSE_PRICE", "TTL_TRD_QNTY", "TURNOVER_LACS", "NO_OF_TRADES", "DELIV_QTY", "DELIV_PER"]
+_RENAME = {"SYMBOL": "symbol", "SERIES": "series", "PREV_CLOSE": "prev_close", "OPEN_PRICE": "open",
+           "HIGH_PRICE": "high", "LOW_PRICE": "low", "CLOSE_PRICE": "close", "TTL_TRD_QNTY": "volume",
+           "TURNOVER_LACS": "turnover_lacs", "NO_OF_TRADES": "trades", "DELIV_QTY": "deliv_qty",
+           "DELIV_PER": "deliv_pct"}
+
+
+class PanelIntegrityError(ValueError):
+    """An official source contradicts itself; the panel refuses to choose."""
+
+
+@dataclass(frozen=True)
+class ArchiveSession:
+    session: date
+    path: Path
+    sha256: str
+    replays: tuple[str, ...]  # other filenames that carried byte-identical content
+
+
+def _guard_reserve(end: date) -> None:
+    if end >= RESERVE_BOUNDARY:
+        raise PanelIntegrityError(f"Reserved period begins {RESERVE_BOUNDARY}; refusing end={end}")
+
+
+def _content_date(raw: bytes) -> date:
+    text = raw.decode("utf-8")
+    reader = csv.reader(io.StringIO(text))
+    header = [c.strip() for c in next(reader)]
+    i = header.index("DATE1")
+    seen = {row[i].strip() for row in reader if len(row) > i}
+    if len(seen) != 1:
+        raise PanelIntegrityError(f"Archive carries {len(seen)} content dates")
+    return datetime.strptime(seen.pop(), "%d-%b-%Y").date()
+
+
+def index_archives(directory, *, start: date, end: date, reserve_guard: bool = True) -> list[ArchiveSession]:
+    """Content-date every ``*.csv`` archive; collapse replays; refuse conflicts.
+
+    Non-UTF-8 files (e.g. a ZIP saved with a .csv name) are reported by the
+    caller via :func:`unreadable_archives` and never silently decoded.
+    ``reserve_guard=False`` exists only for the prospective collector, which
+    reads recent bars to compute TRAILING features at freeze time and never
+    evaluates an outcome before its own start session.
+    """
+    if reserve_guard:
+        _guard_reserve(end)
+    by_day: dict[date, list[tuple[str, str, Path]]] = {}
+    for path in sorted(Path(directory).glob("*.csv")):
+        raw = path.read_bytes()
+        try:
+            day = _content_date(raw)
+        except (UnicodeDecodeError, ValueError, StopIteration):
+            continue
+        if not start <= day <= end:
+            continue
+        by_day.setdefault(day, []).append((hashlib.sha256(raw).hexdigest(), path.name, path))
+    out = []
+    for day in sorted(by_day):
+        rows = sorted(by_day[day], key=lambda r: r[1])
+        digests = {r[0] for r in rows}
+        if len(digests) != 1:
+            raise PanelIntegrityError(f"{day}: {len(digests)} different payloads claim this session")
+        # Prefer the file whose name matches its content; otherwise the first.
+        stem = day.strftime("%d%m%Y")
+        primary = next((r for r in rows if r[1].startswith(stem)), rows[0])
+        out.append(ArchiveSession(day, primary[2], primary[0],
+                                  tuple(r[1] for r in rows if r[1] != primary[1])))
+    return out
+
+
+def unreadable_archives(directory) -> list[str]:
+    bad = []
+    for path in sorted(Path(directory).glob("*.csv")):
+        try:
+            _content_date(path.read_bytes())
+        except (UnicodeDecodeError, ValueError, StopIteration):
+            bad.append(path.name)
+    return bad
+
+
+def read_archive(path) -> pd.DataFrame:
+    frame = pd.read_csv(path, skipinitialspace=True, dtype=str)
+    frame.columns = [c.strip() for c in frame.columns]
+    frame = frame[_ARCHIVE_COLUMNS].copy()
+    for col in ("SYMBOL", "SERIES"):
+        frame[col] = frame[col].str.strip()
+    frame = frame[frame["SERIES"].isin(ORDINARY_SERIES)]
+    for col in _ARCHIVE_COLUMNS[3:]:
+        frame[col] = pd.to_numeric(frame[col].str.strip(), errors="coerce")
+    return frame.drop(columns=["DATE1"]).rename(columns=_RENAME)
+
+
+def load_panel(sessions: list[ArchiveSession]) -> pd.DataFrame:
+    if not sessions:
+        raise PanelIntegrityError("No archive sessions")
+    _guard_reserve(sessions[-1].session)
+    frames = []
+    for item in sessions:
+        frame = read_archive(item.path)
+        if frame["symbol"].duplicated().any():
+            raise PanelIntegrityError(f"{item.session}: one symbol in two ordinary series")
+        frame.insert(0, "date", pd.Timestamp(item.session))
+        frames.append(frame)
+    panel = pd.concat(frames, ignore_index=True)
+    return panel.sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)
+
+
+def verify_adjacency(panel: pd.DataFrame) -> pd.DataFrame:
+    """Prove each archive pair is consecutive using NSE's own PREV_CLOSE chain."""
+    dates = np.array(sorted(panel["date"].unique()))
+    wide_close = panel.pivot(index="date", columns="symbol", values="close")
+    wide_prev = panel.pivot(index="date", columns="symbol", values="prev_close")
+    rows = []
+    for k in range(1, len(dates)):
+        prior, cur = wide_close.loc[dates[k - 1]], wide_prev.loc[dates[k]]
+        both = prior.notna() & cur.notna()
+        n = int(both.sum())
+        match = int(((prior[both] - cur[both]).abs() <= PRICE_TOL).sum())
+        share = match / n if n else 0.0
+        rows.append({"date": dates[k], "prior": dates[k - 1], "continuing": n, "matching": match,
+                     "share": share,
+                     "adjacent": n >= ADJACENCY_MIN_CONTINUING and share >= ADJACENCY_MIN_SHARE})
+    return pd.DataFrame(rows)
+
+
+# ---------------------------------------------------------------- actions ---
+_DIV_AMOUNT = re.compile(r"dividend[^/]*?r[se]\.?\s*-?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+_DIV_WORD = re.compile(r"\bdividend\b", re.I)
+_UNRESOLVED = re.compile(r"demerg|right|capital reduction|arrangement|amalgam|merger|return of capital", re.I)
+
+
+def parse_corporate_actions(raw_rows: list[dict]) -> dict[str, pd.DataFrame]:
+    """Split official CA rows into factors, dividends and value-unknown events.
+
+    Reuses the production share-count parser so research and product agree.
+    A dividend subject whose amount cannot be read is UNRESOLVED (its ex-date
+    price drop is real but unquantified), never zero.
+    """
+    from data.corporate_actions import parse_action_subject
+
+    factors, dividends, unresolved = [], [], []
+    seen = set()
+    for raw in raw_rows:
+        if str(raw.get("series") or "").upper() not in ORDINARY_SERIES:
+            continue
+        subject = re.sub(r"\s+", " ", str(raw.get("subject") or "")).strip()
+        symbol = str(raw.get("symbol") or "").strip().upper()
+        try:
+            ex = datetime.strptime(str(raw.get("exDate")).strip(), "%d-%b-%Y").date()
+        except ValueError:
+            continue
+        key = (symbol, ex, subject)
+        if not symbol or key in seen:      # windows overlap by design; drop exact repeats
+            continue
+        seen.add(key)
+        isin = str(raw.get("isin") or "").strip()
+        parsed = parse_action_subject(subject)
+        if parsed is not None:
+            kind, factor = parsed
+            factors.append({"symbol": symbol, "ex_date": ex, "factor": float(factor), "kind": kind,
+                            "isin": isin, "subject": subject})
+        if _DIV_WORD.search(subject) and "interest" not in subject.lower():
+            amounts = [float(a) for a in _DIV_AMOUNT.findall(subject)]
+            if amounts and all(np.isfinite(amounts)):
+                dividends.append({"symbol": symbol, "ex_date": ex, "amount": float(sum(amounts)),
+                                  "isin": isin, "subject": subject})
+            else:
+                unresolved.append({"symbol": symbol, "ex_date": ex, "kind": "dividend_amount_unknown",
+                                   "isin": isin, "subject": subject})
+        elif parsed is None and _UNRESOLVED.search(subject) and "bonus ncrps" not in subject.lower():
+            unresolved.append({"symbol": symbol, "ex_date": ex, "kind": "value_unknown",
+                               "isin": isin, "subject": subject})
+    cols = {"factors": ["symbol", "ex_date", "factor", "kind", "isin", "subject"],
+            "dividends": ["symbol", "ex_date", "amount", "isin", "subject"],
+            "unresolved": ["symbol", "ex_date", "kind", "isin", "subject"]}
+    out = {}
+    for name, data in (("factors", factors), ("dividends", dividends), ("unresolved", unresolved)):
+        frame = pd.DataFrame(data, columns=cols[name])
+        frame["ex_date"] = pd.to_datetime(frame["ex_date"])
+        out[name] = frame
+    return out
+
+
+def resolve_action_symbols(actions: dict[str, pd.DataFrame], identity: pd.DataFrame,
+                           *, forward_days: int = 100) -> dict[str, pd.DataFrame]:
+    """Map each action to the symbol that traded its ISIN on the ex-date.
+
+    NSE's corporate-action table reports the company's CURRENT ticker, so a
+    renamed company's historical actions (ESSELPACK->EPL, LTI->LTIM->LTM) would
+    otherwise attach to a symbol that did not exist yet.  Resolution uses the
+    latest month-end identity at or before the ex-date; when the action's ISIN
+    first appears after it (a split issues a new ISIN), the earliest identity
+    within ``forward_days``.  Unmatched rows keep the reported symbol.
+    """
+    ident = identity.assign(as_of=identity["as_of"].astype("datetime64[ns]"),
+                            isin=identity["isin"].fillna("").astype(str))
+    if ident.duplicated(["as_of", "isin"]).any():
+        raise PanelIntegrityError("One ISIN maps to two symbols on one identity date")
+    ident = ident.sort_values("as_of")
+    out = {}
+    for name, frame in actions.items():
+        f = frame.reset_index(drop=True)
+        f = f.assign(ex_date=f["ex_date"].astype("datetime64[ns]"), isin=f["isin"].fillna("").astype(str),
+                     _row=np.arange(len(f)))
+        f = f.sort_values("ex_date")
+        back = pd.merge_asof(f, ident.rename(columns={"symbol": "_hist"}), left_on="ex_date",
+                             right_on="as_of", by="isin", direction="backward")
+        fwd = pd.merge_asof(f, ident.rename(columns={"symbol": "_hist"}), left_on="ex_date",
+                            right_on="as_of", by="isin", direction="forward",
+                            tolerance=pd.Timedelta(days=forward_days))
+        hist = back.set_index("_row")["_hist"].combine_first(fwd.set_index("_row")["_hist"])
+        f = f.set_index("_row").sort_index()
+        f["reported_symbol"] = f["symbol"]
+        f["symbol"] = hist.reindex(f.index).fillna(f["symbol"])
+        out[name] = f.reset_index(drop=True)
+    return out
+
+
+# --------------------------------------------------------------- identity ---
+def read_identity(cm_zip_paths) -> pd.DataFrame:
+    """Month-end symbol -> ISIN rows from official CM bhavcopy ZIPs (legacy or UDiFF)."""
+    rows = []
+    for path in sorted(cm_zip_paths):
+        with zipfile.ZipFile(path) as archive:
+            (name,) = archive.namelist()
+            text = archive.read(name).decode("utf-8")
+        reader = csv.DictReader(io.StringIO(text))
+        for rec in reader:
+            rec = {k.strip(): (v or "").strip() for k, v in rec.items() if k}
+            if "TckrSymb" in rec:          # UDiFF (July 2024 onward)
+                symbol, series, isin, stamp = rec["TckrSymb"], rec["SctySrs"], rec["ISIN"], rec["TradDt"]
+                day = datetime.strptime(stamp, "%Y-%m-%d").date()
+            else:                           # legacy cm bhavcopy
+                symbol, series, isin, stamp = rec["SYMBOL"], rec["SERIES"], rec["ISIN"], rec["TIMESTAMP"]
+                day = datetime.strptime(stamp, "%d-%b-%Y").date()
+            if series in ORDINARY_SERIES:
+                rows.append({"as_of": pd.Timestamp(day), "symbol": symbol, "isin": isin})
+    frame = pd.DataFrame(rows, columns=["as_of", "symbol", "isin"]).drop_duplicates()
+    if frame.duplicated(["as_of", "symbol"]).any():
+        raise PanelIntegrityError("A symbol maps to two ISINs on one identity date")
+    return frame.sort_values(["as_of", "symbol"]).reset_index(drop=True)
+
+
+def attach_identity(panel: pd.DataFrame, identity: pd.DataFrame) -> pd.DataFrame:
+    """Point-in-time ISIN: the latest month-end identity at or before each row.
+
+    Rows before a symbol's first observed identity get ``isin=None`` (unknown),
+    which research treats as ineligible rather than guessing.
+    """
+    left = panel.assign(date=panel["date"].astype("datetime64[ns]")).sort_values("date", kind="mergesort")
+    right = identity.rename(columns={"as_of": "date_id"})
+    right = right.assign(date_id=right["date_id"].astype("datetime64[ns]")).sort_values("date_id")
+    merged = pd.merge_asof(left, right, left_on="date", right_on="date_id", by="symbol",
+                           direction="backward")
+    merged["ordinary"] = merged["isin"].fillna("").str.startswith("INE")
+    return merged.drop(columns=["date_id"]).sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)
+
+
+# ---------------------------------------------------------------- returns ---
+STATUS_OK = "OK"
+
+
+def daily_returns(panel: pd.DataFrame, actions: dict[str, pd.DataFrame],
+                  adjacency: pd.DataFrame) -> pd.DataFrame:
+    """Total-return series per symbol-session with an explicit status per row.
+
+    ``ret``      close(t-1) -> close(t), share factor and cash dividend included.
+    ``gap_ret``  close(t-1) -> open(t), same treatment (dividend credited at ex open).
+    ``intraday`` open(t) -> close(t), no action can occur inside a session.
+    Rows whose status is not OK have NaN for ``ret`` and ``gap_ret``.
+    """
+    p = panel[["date", "symbol", "prev_close", "open", "close"]].copy()
+    dates = np.array(sorted(p["date"].unique()))
+    pos = pd.Series(np.arange(len(dates)), index=dates)
+    p["di"] = p["date"].map(pos).to_numpy()
+    grp = p.groupby("symbol", sort=False)
+    p["last_close"] = grp["close"].shift(1)
+    p["last_di"] = grp["di"].shift(1)
+
+    fac = actions["factors"].groupby(["symbol", "ex_date"])["factor"].prod().rename("factor")
+    div = actions["dividends"].groupby(["symbol", "ex_date"])["amount"].sum().rename("dividend")
+    unres = actions["unresolved"].groupby(["symbol", "ex_date"]).size().rename("n_unresolved")
+    key = pd.MultiIndex.from_arrays([p["symbol"], p["date"]])
+    p["factor"] = fac.reindex(key).to_numpy()
+    p["dividend"] = div.reindex(key).to_numpy()
+    p["unresolved"] = unres.reindex(key).fillna(0).to_numpy() > 0
+    p["factor"] = p["factor"].fillna(1.0)
+    p["dividend"] = p["dividend"].fillna(0.0)
+
+    span = p["di"] - p["last_di"]
+    # A span crossing any non-adjacent pair is unverifiable.
+    bad_pair = np.zeros(len(dates), dtype=int)
+    if len(adjacency):
+        for d in adjacency.loc[~adjacency["adjacent"], "date"]:
+            bad_pair[int(pos[d])] = 1
+    cum_bad = np.cumsum(bad_pair)
+    last_idx = p["last_di"].fillna(-1).astype(int).to_numpy()
+    cur_idx = p["di"].to_numpy()
+    crossed = np.where(last_idx >= 0, cum_bad[cur_idx] - cum_bad[np.maximum(last_idx, 0)], 0) > 0
+
+    gross = p["close"] * p["factor"] + p["dividend"]
+    gap_gross = p["open"] * p["factor"] + p["dividend"]
+    p["ret"] = gross / p["last_close"] - 1.0
+    p["gap_ret"] = gap_gross / p["last_close"] - 1.0
+    p["intraday"] = p["close"] / p["open"] - 1.0
+    p["span"] = span
+
+    status = np.full(len(p), STATUS_OK, dtype=object)
+    first = p["last_close"].isna().to_numpy()
+    status[first] = "FIRST_OBSERVATION"
+    status[~first & crossed] = "NONADJACENT_SESSION"
+    mismatch = (~first & ~crossed & ((p["prev_close"] - p["last_close"]).abs() > PRICE_TOL)).to_numpy()
+    status[mismatch & (status == STATUS_OK)] = "PREV_CLOSE_MISMATCH"
+    # A share-count action and a cash dividend on one ex-date leave the
+    # dividend's share basis ambiguous; withhold rather than pick one.
+    combined = (p["factor"].to_numpy() != 1.0) & (p["dividend"].to_numpy() != 0.0)
+    status[(p["unresolved"].to_numpy() | combined) & (status == STATUS_OK)] = "UNRESOLVED_ACTION"
+    logr = np.log1p(p["ret"].to_numpy(dtype=float))
+    no_action = (p["factor"].to_numpy() == 1.0) & (p["dividend"].to_numpy() == 0.0)
+    suspect = no_action & ((logr > SUSPECT_UP) | (logr < SUSPECT_DOWN))
+    if GENUINE_MOVES:
+        adjudicated = pd.MultiIndex.from_tuples([(sym, pd.Timestamp(d)) for sym, d in GENUINE_MOVES])
+        suspect &= ~pd.MultiIndex.from_arrays([p["symbol"], p["date"]]).isin(adjudicated)
+    status[suspect & (status == STATUS_OK)] = "SUSPECT_UNEXPLAINED_MOVE"
+    bad_price = ~((p["close"] > 0) & (p["open"] > 0)).to_numpy()
+    status[bad_price & (status == STATUS_OK)] = "INVALID_PRICE"
+    p["status"] = status
+    withheld = p["status"] != STATUS_OK
+    p.loc[withheld, ["ret", "gap_ret"]] = np.nan
+    p.loc[~((p["close"] > 0) & (p["open"] > 0)), "intraday"] = np.nan
+    return p[["date", "symbol", "ret", "gap_ret", "intraday", "factor", "dividend", "span", "status"]]
+
+
+def panel_digest(sessions: list[ArchiveSession], action_payload_digests: list[str],
+                 identity_digests: list[str]) -> str:
+    """One identity for every input byte the panel was built from."""
+    h = hashlib.sha256()
+    for s in sessions:
+        h.update(f"{s.session}:{s.sha256}\n".encode())
+    for d in sorted(action_payload_digests):
+        h.update(f"ca:{d}\n".encode())
+    for d in sorted(identity_digests):
+        h.update(f"id:{d}\n".encode())
+    h.update(f"reserve:{RESERVE_BOUNDARY}\n".encode())
+    return h.hexdigest()

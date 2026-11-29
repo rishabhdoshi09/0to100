@@ -1,0 +1,243 @@
+"""Live EOD prospective collector: lifecycle, immutability, chronology, recovery.
+
+Network-free: a fake official source serves synthetic archives on a simulated
+clock. The real-source path is exercised separately against NSE.
+"""
+import io
+import json
+import zipfile
+from datetime import date, datetime, timedelta, timezone
+from email.utils import format_datetime
+from tempfile import TemporaryDirectory
+
+import pytest
+
+from research.prospective import collector as c
+
+IST = c.IST
+N = 260  # symbols; adjacency needs >= 200 continuing names
+SESSIONS = [date(2026, 11, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27)]
+HOLIDAY = date(2026, 11, 24)  # treated as a holiday by this fake exchange
+SESSIONS = [s for s in SESSIONS if s != HOLIDAY]
+HISTORY = []
+d = date(2026, 6, 1)
+while len(HISTORY) < 110:
+    if d.weekday() < 5:
+        HISTORY.append(d)
+    d += timedelta(days=1)
+HISTORY = [h for h in HISTORY if h < SESSIONS[0]]
+ALL = HISTORY + SESSIONS
+
+
+def _price(i, k):
+    return round(100 + i * 0.5 + (k % 7) * 0.3 + (i % 5) * 0.1 * (k % 3), 2)
+
+
+def sec_bytes(day, *, drop=()):
+    k = ALL.index(day)
+    lines = ["SYMBOL, SERIES, DATE1, PREV_CLOSE, OPEN_PRICE, HIGH_PRICE, LOW_PRICE, LAST_PRICE, CLOSE_PRICE, "
+             "AVG_PRICE, TTL_TRD_QNTY, TURNOVER_LACS, NO_OF_TRADES, DELIV_QTY, DELIV_PER"]
+    for i in range(N):
+        sym = f"S{i:03d}"
+        if sym in drop:
+            continue
+        prev = _price(i, k - 1) if k else _price(i, 0)
+        close = _price(i, k)
+        lines.append(f"{sym}, EQ, {day:%d-%b-%Y}, {prev:.2f}, {prev:.2f}, {close:.2f}, {prev:.2f}, {close:.2f}, "
+                     f"{close:.2f}, {close:.2f}, 100000, {2000 if i < 200 else 50}.00, 100, 50000, 50.00")
+    return ("\n".join(lines) + "\n").encode()
+
+
+def cm_zip(day):
+    rows = ["TradDt,TckrSymb,SctySrs,ISIN"] + [f"{day:%Y-%m-%d},S{i:03d},EQ,INE{i:03d}A01011" for i in range(N)]
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w") as z:
+        z.writestr(f"BhavCopy_NSE_CM_0_0_0_{day:%Y%m%d}_F_0000.csv", "\n".join(rows) + "\n")
+    return buf.getvalue()
+
+
+class FakeSource:
+    def __init__(self, clock, *, skew_s=0, missing=(), drop=None):
+        self.clock, self.skew_s, self.missing, self.drop, self.calls = clock, skew_s, set(missing), drop or {}, []
+
+    def _f(self, url, status, body):
+        now = self.clock()
+        server = format_datetime((now - timedelta(seconds=self.skew_s)).astimezone(timezone.utc), usegmt=True)
+        return c.Fetched(url, status, body, None, server, now.astimezone(timezone.utc).isoformat())
+
+    def archive(self, url):
+        self.calls.append(url)
+        for day in ALL + [HOLIDAY]:
+            if url == c.SEC_URL.format(d=day):
+                if day == HOLIDAY:                      # NSE re-serves the prior session on holidays
+                    return self._f(url, 200, sec_bytes(SESSIONS[SESSIONS.index(date(2026, 11, 23))]))
+                if day in self.missing or self.clock().date() < day:
+                    return self._f(url, 404, b"<html>")
+                return self._f(url, 200, sec_bytes(day, drop=self.drop.get(day, ())))
+            if url == c.CM_URL.format(d=day):
+                return self._f(url, 200, cm_zip(day))
+        return self._f(url, 404, b"")
+
+    def api(self, url, params):
+        return self._f(url, 200, b"[]")
+
+
+class Clock:
+    def __init__(self, t):
+        self.t = t
+
+    def __call__(self):
+        return self.t
+
+
+def evening(day, hh=19):
+    return datetime(day.year, day.month, day.day, hh, 0, tzinfo=IST)
+
+
+def _history_dir(tmp):
+    for day in HISTORY:
+        (tmp / f"{day:%d%m%Y}.csv").write_bytes(sec_bytes(day))
+    return str(tmp)
+
+
+def _init(root, hist, start, clock):
+    clock.t = evening(start, 10)
+    return c.init(root, start=start, history_dir=hist, ephemeral_test=True, source=FakeSource(clock), now=clock.t)
+
+
+def run_days(root, days, clock, **kw):
+    reports = []
+    for day in days:
+        clock.t = evening(day)
+        reports.append(c.tick(root, source=FakeSource(clock, **kw), now=clock.t, ephemeral_test=True,
+                              min_free_bytes=0))
+    return reports
+
+
+def test_live_root_refuses_tmp_and_external_volumes(tmp_path):
+    with pytest.raises(c.CollectorIntegrityError, match="periodic cleanup"):
+        c.check_root(tmp_path, ephemeral_test=False)          # macOS $TMPDIR under /var/folders
+    with TemporaryDirectory(dir="/tmp") as scratch:
+        with pytest.raises(c.CollectorIntegrityError, match="periodic cleanup"):
+            c.check_root(scratch, ephemeral_test=False)
+    with pytest.raises(c.CollectorIntegrityError, match="internal native"):
+        c.check_root("/Volumes/Expansion/QuantTermResearch/x", ephemeral_test=False)
+
+
+def test_past_start_is_refused_and_protocol_is_frozen(tmp_path):
+    clock = Clock(evening(SESSIONS[5]))
+    with pytest.raises(c.CollectorIntegrityError, match="never be prospective"):
+        c.init(tmp_path / "r", start=SESSIONS[0], history_dir=None, ephemeral_test=True,
+               source=FakeSource(clock), now=clock.t)
+    # Friday's close may still start a protocol on Sunday: its deadline is Monday 09:00.
+    friday = date(2026, 11, 27)
+    assert c.freeze_deadline(friday) == datetime(2026, 11, 30, 9, 0, tzinfo=IST)
+    sunday = datetime(2026, 11, 29, 17, 0, tzinfo=IST)
+    assert sunday < c.freeze_deadline(friday)
+
+
+def test_full_lifecycle_freezes_matures_and_survives_restart(tmp_path):
+    hist = _history_dir(tmp_path / "hist" if (tmp_path / "hist").mkdir() is None else tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    reports = run_days(root, SESSIONS, clock)
+    status = json.loads((root / "status.json").read_text())
+    assert status["freezes"] == len(SESSIONS) and status["missed"] == []
+    holiday = json.loads((root / "receipts/source" / f"{HOLIDAY}.json").read_text())
+    assert holiday["status"] == "NOT_A_SESSION" and holiday["reason"].startswith("REPLAY_OF_")
+    first = json.loads((root / "freezes" / f"{SESSIONS[0]}.json").read_text())
+    assert first["label"] == "PROSPECTIVE" and first["denominator"] == N
+    assert first["eligible"] == 200                       # 60 illiquid names stay in the denominator
+    assert {tuple(r["reasons"]) for r in first["rows"] if not r["eligible"]} == {("ILLIQUID",)}
+    h1 = json.loads((root / "outcomes" / str(SESSIONS[0]) / "h01.json").read_text())
+    h5 = json.loads((root / "outcomes" / str(SESSIONS[0]) / "h05.json").read_text())
+    assert h1["window"] == [str(SESSIONS[1])] and len(h5["window"]) == 5
+    assert h5["counts"] == {"OK": 200} and h5["basket_gross"] is not None
+    assert c.verify(root)["ok"]
+    # restart: a repeat tick is a no-op and every receipt is byte-identical
+    before = {p: p.read_bytes() for p in root.rglob("*.json") if p.parent.name != "log" and p.name != "status.json"}
+    again = c.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert again["frozen"] == [] and again["matured"] == []
+    assert all(p.read_bytes() == b for p, b in before.items())
+
+
+def test_tampering_is_detected(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:7], clock)
+    f = root / "freezes" / f"{SESSIONS[1]}.json"
+    obj = json.loads(f.read_text())
+    obj["rows"][0]["eligible"] = not obj["rows"][0]["eligible"]
+    f.write_bytes(c._enc(obj))
+    v = c.verify(root)
+    assert not v["ok"] and any("chain break" in p for p in v["problems"])
+    assert any("not bound to its freeze" in p for p in v["problems"])
+
+
+def test_late_freeze_becomes_an_immutable_miss_never_a_backfill(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:2], clock)
+    # host offline for Nov 4 evening; next tick is Nov 5 at 10:00, after Nov 4's deadline
+    clock.t = datetime(2026, 11, 5, 10, 0, tzinfo=IST)
+    rep = c.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["missed"] == [{"date": "2026-11-04", "reason": "ARCHIVE_FETCHED_AFTER_DEADLINE"}]
+    assert not (root / "freezes" / "2026-11-04.json").exists()
+    run_days(root, SESSIONS[3:5], clock)
+    assert (root / "freezes" / f"{SESSIONS[3]}.json").exists()
+    assert c.verify(root)["ok"]
+
+
+def test_untrusted_clock_refuses_the_freeze(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    rep = run_days(root, SESSIONS[:1], clock, skew_s=600)[0]
+    assert rep["missed"] == [{"date": str(SESSIONS[0]), "reason": "CLOCK_UNTRUSTED"}]
+
+
+def test_unfilled_entry_and_basket_suppression(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    drop = {SESSIONS[1]: tuple(f"S{i:03d}" for i in range(10))}  # 10 eligible names absent next day
+    run_days(root, SESSIONS[:3], clock, drop=drop)
+    h1 = json.loads((root / "outcomes" / str(SESSIONS[0]) / "h01.json").read_text())
+    assert h1["counts"]["NO_ENTRY"] == 10 and h1["basket_gross"] is None   # 95% < 98% coverage
+    assert all(r["excess"] is None for r in h1["rows"])
+
+
+def test_missing_session_blocks_maturation_explicitly(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:6], clock, missing={SESSIONS[2]})
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[2]}.json").read_text())
+    assert rec["status"] == "SESSION_MISSING"
+    h5 = json.loads((root / "outcomes" / str(SESSIONS[0]) / "h01.json").read_text())
+    assert h5["status"] == "MATURED"
+    blocked = json.loads((root / "outcomes" / str(SESSIONS[1]) / "h01.json").read_text())
+    assert blocked["status"] == "UNRESOLVED_MISSING_SESSION"
+
+
+def test_backup_is_copy_only_and_verified(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:3], clock)
+    dest = tmp_path / "bk"
+    first = c.backup(root, dest)
+    assert first["copied"] > 0
+    run_days(root, SESSIONS[3:4], clock)
+    second = c.backup(root, dest)
+    assert second["copied"] > 0 and (dest / "chain.jsonl").read_bytes() == (root / "chain.jsonl").read_bytes()
+    assert c.verify(dest)["ok"]
