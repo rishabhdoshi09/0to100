@@ -1,0 +1,97 @@
+"""H-INS-01 runner on synthetic worlds only (no market outcomes are read)."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from research.events import ins_study as ins
+
+N_SYM, N_DAYS = 160, 1450
+
+
+def world(effect=0.0, momentum=False, seed=3, n_sym=N_SYM):
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2019-01-01", periods=N_DAYS)
+    syms = [f"S{i:03d}" for i in range(n_sym)]
+    r = rng.normal(0.0002, 0.012, size=(N_DAYS, n_sym))
+    if momentum:                                  # persistent drift: past winners keep winning
+        drift = rng.normal(0, 0.0012, size=n_sym)
+        r += drift
+    events = []
+    cum = np.cumsum(r, axis=0)
+    for k in range(300, N_DAYS - 125, 4):
+        if momentum:                              # insiders buy top-quintile 12-1 performers, no private info
+            past = cum[k - 22] - cum[k - 253]
+            j = int(rng.choice(np.argsort(past)[-n_sym // 5:]))
+        else:
+            j = int(rng.integers(0, n_sym))
+        events.append({"symbol": syms[j], "entry": dates[k], "value": 5e6, "categories": "Promoters"})
+        r[k:k + 120, j] += effect / 120
+    close = 100 * np.cumprod(1 + r, axis=0)
+    opn = np.vstack([np.full((1, n_sym), 100.0), close[:-1]])
+    df = pd.DataFrame({"date": np.repeat(dates, n_sym), "symbol": np.tile(syms, N_DAYS), "ret": r.ravel(),
+                       "open": opn.ravel(), "close": close.ravel()})
+    df["intraday"] = df["close"] / df["open"] - 1
+    df["gap_ret"], df["status"], df["factor"], df["dividend"] = 0.0, "OK", 1.0, 0.0
+    bars = df[["date", "symbol", "open", "close"]].assign(turnover_lacs=600.0, ordinary=True, series="EQ")
+    bars["isin"] = "INE" + bars["symbol"].str[1:] + "A01011"
+    return df.drop(columns=["open", "close"]), bars, pd.DataFrame(events), dates
+
+
+def _index(tmp_path, dates, daily=0.0002):
+    lvl = 1000 * np.cumprod(np.full(len(dates), 1 + daily))
+    opn = np.r_[1000.0, lvl[:-1]]
+    pd.DataFrame({"Index Name": ins.FUND_INDEX, "Index Date": dates.strftime("%d-%m-%Y"), "Open Index Value": opn,
+                  "Closing Index Value": lvl, "Div Yield": 1.2}).to_csv(tmp_path / "idx.csv", index=False)
+    return tmp_path
+
+
+def _auth(d):
+    (d / "authorization.json").write_text(json.dumps({"protocol_sha256": ins.protocol_sha256()}))
+
+
+def _go(tmp_path, **kw):
+    rets, bars, ev, dates = world(**kw)
+    idx = _index(tmp_path / "ix" if (tmp_path / "ix").mkdir() is None else tmp_path, dates)
+    out = tmp_path / "out"
+    out.mkdir()
+    _auth(out)
+    return ins.run(out, returns=rets, bars=bars, events=ev, index_dir=idx), out, (rets, bars, ev, idx)
+
+
+def test_refuses_without_authorization_and_spends_once(tmp_path):
+    rets, bars, ev, dates = world()
+    with pytest.raises(PermissionError, match="not authorized"):
+        ins.run(tmp_path, returns=rets, bars=bars, events=ev, index_dir=_index(tmp_path, dates))
+    res, out, inputs = _go(tmp_path / "a" if (tmp_path / "a").mkdir() is None else tmp_path, effect=0.0)
+    with pytest.raises(PermissionError, match="already claimed or spent"):
+        ins.run(out, returns=inputs[0], bars=inputs[1], events=inputs[2], index_dir=inputs[3])
+
+
+def test_planted_insider_effect_advances(tmp_path):
+    res, _, _ = _go(tmp_path, effect=0.12)
+    assert res["information"]["months"] >= 48 and res["mean_occupied_slots"] >= 20
+    assert res["verdict"] == "ADVANCE_TO_PROSPECTIVE_CONFIRMATION", res["criteria"]
+
+
+def test_null_world_is_not_advanced(tmp_path):
+    res, _, _ = _go(tmp_path, effect=0.0)
+    assert res["verdict"] != "ADVANCE_TO_PROSPECTIVE_CONFIRMATION"
+
+
+def test_momentum_tilt_without_insider_information_cannot_pass_the_information_gate(tmp_path):
+    res, _, _ = _go(tmp_path, effect=0.0, momentum=True, n_sym=400)
+    assert res["economics_base"]["mean"] > 0          # buying past winners beats the index here ...
+    assert res["matching_balance"]["mean_abs_momentum_pct_gap"] <= 0.05
+    assert res["criteria"][0] is False                # ... but not the balanced momentum-matched controls
+    assert res["verdict"] != "ADVANCE_TO_PROSPECTIVE_CONFIRMATION"
+
+
+def test_preflight_is_outcome_free_and_refuses_reserve(tmp_path):
+    rets, bars, ev, dates = world()
+    out = ins.preflight(rets, bars, ev, _index(tmp_path, dates))
+    assert out["schedule"].get("SCHEDULED", 0) > 0 and not (tmp_path / "claim.lock").exists()
+    late = ev.assign(entry=pd.Timestamp("2025-11-03"))
+    with pytest.raises(ValueError, match="reserved"):
+        ins.preflight(rets, bars, late, tmp_path)

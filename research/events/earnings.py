@@ -47,7 +47,7 @@ def load_legacy(paths) -> pd.DataFrame:
                          "source": "corporates-financial-results", "seq": str(r.get("seqNumber") or "")})
     df = pd.DataFrame(rows)
     if len(df):
-        df = df.drop_duplicates(subset=["seq", "isin", "broadcast", "consolidated"])   # overlap copies only
+        df = df.drop_duplicates(subset=["symbol", "isin", "quarter_end", "seq", "broadcast", "consolidated"])
         df["quarter_end"] = pd.to_datetime(df["quarter_end"], format="%d-%b-%Y", errors="coerce")
         df["broadcast"] = pd.to_datetime(df["broadcast"], format="%d-%b-%Y %H:%M:%S", errors="coerce")
     return df
@@ -58,7 +58,7 @@ def load_integrated(paths) -> pd.DataFrame:
     for p in paths:
         payload = _read_json(p)
         for r in (payload.get("data") or []) if isinstance(payload, dict) else []:
-            if r.get("type") != "Integrated Filing- Financials":
+            if not isinstance(r, dict) or r.get("type") != "Integrated Filing- Financials":
                 continue
             rows.append({"symbol": str(r.get("symbol") or "").strip().upper(), "isin": None,
                          "quarter_end": r.get("qe_Date"), "broadcast": r.get("broadcast_Date"),
@@ -70,7 +70,7 @@ def load_integrated(paths) -> pd.DataFrame:
     if len(df):
         # Only the SAME document seen in overlapping windows collapses: same filing id,
         # same document link and same broadcast clock.  Amendments (new link or clock) survive.
-        df = df.drop_duplicates(subset=["seq", "doc", "broadcast_raw"])
+        df = df.drop_duplicates(subset=["symbol", "quarter_end", "consolidated", "seq", "doc", "broadcast_raw"])
         df["quarter_end"] = pd.to_datetime(df["quarter_end"].str.title(), format="%d-%b-%Y", errors="coerce")
         df["broadcast"] = pd.to_datetime(df["broadcast"], format="%d-%b-%Y %H:%M:%S", errors="coerce")
     return df

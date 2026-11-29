@@ -86,3 +86,10 @@ def test_loader_keeps_amendments_and_collapses_only_identical_documents(tmp_path
         (tmp_path / name).write_text(json.dumps({"data": rows}))
     df = e.load_integrated(sorted(tmp_path.glob("w*.json")))
     assert len(df) == 2 and set(df["doc"]) == {"a.xml", "a_rev.xml"}
+
+
+def test_loader_keeps_distinct_issuers_without_ids(tmp_path):
+    rows = [{"symbol": s, "qe_Date": "30-SEP-2026", "type": "Integrated Filing- Financials", "consolidated": "Standalone",
+             "broadcast_Date": "02-Nov-2026 18:05:00"} for s in ("AAA", "BBB")] + [None]        # QT-RC-06 / RC-02
+    (tmp_path / "p.json").write_text(json.dumps({"data": rows}))
+    assert sorted(e.load_integrated([tmp_path / "p.json"])["symbol"]) == ["AAA", "BBB"]

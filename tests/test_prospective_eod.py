@@ -450,3 +450,49 @@ def test_verify_detects_rewritten_raw_evidence_and_receipts(tmp_path):
     rf = root / "receipts/source" / f"{SESSIONS[1]}.json"
     rf.write_bytes(rf.read_bytes().replace(b'"SESSION"', b'"SESSION" ', 1))  # edited receipt
     assert any("not bound to its source receipt" in p for p in c.verify(root)["problems"])
+
+
+def test_confirmation_review_counterexamples_are_closed(tmp_path, monkeypatch):
+    import gzip
+    clock = Clock(evening(SESSIONS[0]))
+    st = _store(tmp_path)
+    rows = _if_rows(101)
+    changed = [dict(rows[0], xbrl="new.xml", broadcast_Date="02-Nov-2026 19:00:00")] + rows[1:]
+    rec = c._acquire_integrated(st, SESSIONS[0], ShiftingSource(clock, [(rows, 101), (rows, 101), (changed, 101)]))
+    assert not rec["complete"] and "LISTING_CHANGED_DURING_PAGING" in rec["problems"]           # QT-RC-01
+    rec = c._acquire_integrated(st, SESSIONS[1], ShiftingSource(clock, [([None, _if_rows(1)[0]], 1)]))
+    assert not rec["complete"]                                                                  # QT-RC-02
+    dup = [{"symbol": "S000", "xbrl": "x.xml", "seq_Id": False}, {"symbol": "S000", "xbrl": "x.xml"}]
+    assert c._acquire_integrated(st, SESSIONS[2], ShiftingSource(clock, [(dup, 2)]))["unique_filings"] == 1
+    monkeypatch.setattr(c, "IF_MAX_PAGES", 2)
+    rec = c._acquire_integrated(st, SESSIONS[3], ShiftingSource(clock, [(_if_rows(150), 150)]))
+    assert rec["complete"] and not rec["truncated_at_max_pages"]                               # QT-RC-07
+    rec = c._acquire_integrated(st, SESSIONS[4], ShiftingSource(clock, [(_if_rows(250), 200)]))
+    assert not rec["complete"]                                         # underreported total at the cap
+    assert rec["window"]["from_date"] == (SESSIONS[4] - timedelta(days=7)).strftime("%d-%m-%Y")   # QT-RC-04
+
+
+def test_partial_pages_stay_bound_and_identity_is_bound_to_the_freeze(tmp_path):
+    import gzip
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+
+    class HalfBoom(FakeSource):                                       # page 1 fine, page 2 explodes
+        def api(self, url, params):
+            if url == c.IF_URL and int(params["page"]) == 2:
+                raise RuntimeError("mid-paging failure")
+            return super().api(url, params)
+
+    clock.t = evening(SESSIONS[0])
+    c.tick(root, source=HalfBoom(clock, integrated=_if_rows(150)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    assert "error" in rec and rec["pages"][0]["file"] and not rec["complete"]                  # QT-RC-03
+    assert c.verify(root)["ok"]
+    page = root / "raw/if" / rec["pages"][0]["file"]
+    page.write_bytes(b"not gzip at all")                                                        # QT-RC-08
+    assert any("integrated page" in p for p in c.verify(root)["problems"])
+    zipf = root / "raw/cm" / f"{SESSIONS[0]}.zip"
+    zipf.write_bytes(zipf.read_bytes() + b" ")                                                  # QT-RC-05b
+    assert any("identity file does not match" in p for p in c.verify(root)["problems"])

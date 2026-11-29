@@ -69,7 +69,8 @@ FR_URL = "https://www.nseindia.com/api/corporates-financial-results"
 IF_URL = "https://www.nseindia.com/api/integrated-filing-results"
 IF_TYPE = "Integrated Filing- Financials"
 IF_PAGE_SIZE = 100
-IF_MAX_PAGES = 40
+IF_MAX_PAGES = 80
+IF_WINDOW_DAYS = 7          # covers weekends + holiday runs, so a deferred or failed day is re-covered
 _ARCHIVE_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
@@ -596,22 +597,24 @@ def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime)
     if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
         receipt["if"] = {"deferred": "NEAR_FREEZE_DEADLINE"}      # the next window re-covers [d-3, d]
         return
+    state: dict = {}
     try:
-        receipt["if"] = _acquire_integrated(store, d, source)
-    except Exception as exc:                                       # results log must never cost a freeze
-        receipt["if"] = {"error": f"{type(exc).__name__}: {str(exc)[:160]}", "complete": False}
+        receipt["if"] = _acquire_integrated(store, d, source, state)
+    except Exception as exc:                                       # results log must never cost a freeze;
+        receipt["if"] = {**state, "error": f"{type(exc).__name__}: {str(exc)[:160]}",   # pages already
+                         "complete": False}                        # written stay bound (QT-RC-03)
 
 
 def _filing_key(row: dict) -> str | None:
     """One identity per filing document: exchange sequence id, else the XBRL document link."""
     for k in ("seq_Id", "xbrl"):
         v = row.get(k)
-        if isinstance(v, (str, int)) and str(v).strip():
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
             return f"{k}:{str(v).strip()}"
     return None
 
 
-def _acquire_integrated(store: Store, d: date, source) -> dict:
+def _acquire_integrated(store: Store, d: date, source, state: dict | None = None) -> dict:
     """Every page of SEBI Integrated Filing results broadcast in [d-3, d], raw and write-once.
 
     The legacy results endpoint went almost silent once Integrated Filing began
@@ -625,8 +628,11 @@ def _acquire_integrated(store: Store, d: date, source) -> dict:
     results were broadcast; refetching it never turns a missed freeze into
     prospective evidence.  Failures here never block the freeze.
     """
+    state = state if state is not None else {}
     pages, keys, totals, problems = [], set(), [], []
-    window = {"from_date": (d - timedelta(days=3)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
+    state.update(pages=pages, problems=problems)        # partial evidence survives an exception (QT-RC-03)
+    window = {"from_date": (d - timedelta(days=IF_WINDOW_DAYS)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
+    state["window"] = window
 
     def fetch(page):
         item = source.api(IF_URL, {"index": "equities", "period_ended": "all", "type": IF_TYPE,
@@ -651,32 +657,36 @@ def _acquire_integrated(store: Store, d: date, source) -> dict:
             problems.append(f"FILING_WITHOUT_ID_PAGE_{page}")
         return {**rec, "file": name, "sha256": digest, "rows": len(rows), "total": total}, rows, page_keys
 
-    first_keys = None
+    first_digest, finished = None, False
     for page in range(1, IF_MAX_PAGES + 1):
         rec, rows, page_keys = fetch(page)
         pages.append(rec)
         if rows is None:
             break
         if page == 1:
-            first_keys = page_keys
+            first_digest = rec["sha256"]
         totals.append(rec["total"])
         keys.update(k for k in page_keys if k)
-        if not rows or (rec["total"] is not None and page * IF_PAGE_SIZE >= rec["total"]):
+        if len(rows) < IF_PAGE_SIZE:            # a short or empty page ends the listing; never trust totalCount alone
+            finished = True
             break
-    truncated = len(pages) == IF_MAX_PAGES
+    truncated = not finished and len(pages) == IF_MAX_PAGES and pages[-1].get("error") is None
     stable = None
     if pages and pages[0].get("error") is None and len(pages) > 1:
-        rec, rows, again = fetch(1)                # did the listing shift while we paged?
+        rec, rows, again = fetch(1)                # did the listing shift while we paged? (raw bytes, QT-RC-01)
         pages.append({**rec, "recheck": True})
-        stable = rows is not None and again == first_keys and rec.get("total") == totals[0]
+        stable = rows is not None and rec.get("sha256") == first_digest
         if not stable:
             problems.append("LISTING_CHANGED_DURING_PAGING")
     ok_pages = all(pg.get("error") is None for pg in pages)
     expected = totals[0] if totals and all(t == totals[0] for t in totals) else None
     if totals and expected is None:
         problems.append("TOTALCOUNT_CHANGED_OR_MISSING")
-    complete = bool(ok_pages and expected is not None and len(keys) >= expected and not truncated
-                    and stable is not False and not any(p.startswith("FILING_WITHOUT_ID") for p in problems))
+    if expected is not None and len(keys) > expected:
+        problems.append("MORE_FILINGS_THAN_TOTALCOUNT")
+    blocking = ("FILING_WITHOUT_ID", "NON_OBJECT_ROWS", "MORE_FILINGS_THAN_TOTALCOUNT")
+    complete = bool(ok_pages and finished and expected is not None and len(keys) >= expected and not truncated
+                    and stable is not False and not any(p.startswith(blocking) for p in problems))
     return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(keys), "expected": expected,
             "complete": complete, "truncated_at_max_pages": truncated, "problems": problems}
 
@@ -787,6 +797,8 @@ def build_freeze(store: Store, d: date, now: datetime, receipt: dict) -> dict:
     feats, meta = compute_features(store, d)
     ident = store.identity(only=d)
     today_id = ident.set_index("symbol")["isin"] if len(ident) else pd.Series(dtype=str)
+    cm_path = store.p("raw", "cm", f"{d}.zip")
+    identity_sha = _sha(cm_path.read_bytes()) if cm_path.exists() else None
     rows = []
     for sym, f in feats[feats["traded_today"]].sort_index().iterrows():
         isin = today_id.get(sym)
@@ -805,7 +817,8 @@ def build_freeze(store: Store, d: date, now: datetime, receipt: dict) -> dict:
     return {"schema": SCHEMA, "kind": "FREEZE", "session": str(d), "label": "PROSPECTIVE",
             "config_sha256": _sha((store.root / "CONFIG.json").read_bytes()), "code": code_identity(),
             "prev_sha256": store.chain_tail(), "source_receipt_sha256": _sha(_enc(receipt)),
-            "identity_available": bool(len(today_id)), "deadline": deadline.isoformat(),
+            "identity_available": bool(len(today_id)), "identity_sha256": identity_sha,
+            "deadline": deadline.isoformat(),
             "denominator": len(rows), "eligible": sum(r["eligible"] for r in rows),
             "history": meta, "rows": rows}
 
@@ -984,6 +997,15 @@ def summarize(store: Store) -> dict:
             "bytes_on_disk": sum(p.stat().st_size for p in store.root.rglob("*") if p.is_file())}
 
 
+def _digest_or_none(path: Path, gz: bool):
+    """Digest of the evidence bytes, or None if absent or damaged (QT-RC-08: never crash verify)."""
+    try:
+        raw = path.read_bytes()
+        return _sha(gzip.decompress(raw) if gz else raw)
+    except (OSError, EOFError, gzip.BadGzipFile):
+        return None
+
+
 def verify(root) -> dict:
     """Re-hash every receipt, check freeze chain and outcome->freeze bindings."""
     store = Store(Path(root))
@@ -1012,6 +1034,10 @@ def verify(root) -> dict:
         rf = store.p("receipts", "source", f"{fz['session']}.json")
         if not rf.exists() or _sha(rf.read_bytes()) != fz.get("source_receipt_sha256"):
             problems.append(f"freeze {fz['session']} not bound to its source receipt")
+        if fz.get("identity_sha256"):
+            cm = store.p("raw", "cm", f"{fz['session']}.zip")
+            if not cm.exists() or _sha(cm.read_bytes()) != fz["identity_sha256"]:
+                problems.append(f"freeze {fz['session']} identity file does not match")
     for rf in store.p("receipts", "source").glob("*.json"):
         rec = json.loads(rf.read_bytes())
         if rec.get("status") != "SESSION":
@@ -1023,13 +1049,13 @@ def verify(root) -> dict:
             want = (rec.get(key) or {}).get("sha256")
             if want is None:
                 continue
-            got = _sha(gzip.decompress(path.read_bytes()) if gz else path.read_bytes()) if path.exists() else None
-            if got != want:
+            if _digest_or_none(path, gz) != want:
                 problems.append(f"raw {key} for {d} does not match its receipt")
         for pg in (rec.get("if") or {}).get("pages", []):
-            if pg.get("file"):
-                path = store.p("raw", "if", pg["file"])
-                if not path.exists() or _sha(gzip.decompress(path.read_bytes())) != pg.get("sha256"):
+            if pg.get("sha256") and not pg.get("file"):
+                problems.append(f"integrated page record for {d} p{pg.get('page')} has no file (unverifiable)")
+            elif pg.get("file"):
+                if _digest_or_none(store.p("raw", "if", pg["file"]), True) != pg.get("sha256"):
                     problems.append(f"raw integrated page {pg['file']} does not match its receipt")
     for f in store.p("outcomes").glob("*/*.json"):
         obj = json.loads(f.read_bytes())
