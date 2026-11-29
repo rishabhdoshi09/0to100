@@ -85,6 +85,13 @@ class FakeSource:
                 if day in self.no_identity:
                     return self._f(url, 404, b"")
                 return self._f(url, 200, cm_zip(day))
+        if url.startswith(c.PIT_XML_PREFIX):            # one synthetic Regulation 7 XBRL file per filing
+            if url in getattr(self, "xml_missing", ()):
+                return self._f(url, 404, b"")
+            app = url.rsplit("_", 1)[-1].split(".")[0]
+            return self._f(url, 200, (f'<xbrli:xbrl><x:Symbol contextRef="MainI">S{app}</x:Symbol>'
+                                      f'<x:CategoryOfPerson contextRef="Disclosure1">Director</x:CategoryOfPerson>'
+                                      f'</xbrli:xbrl>').encode())
         return self._f(url, 404, b"")
 
     def api(self, url, params):
@@ -557,8 +564,10 @@ def test_matured_evidence_feeds_the_existing_lifecycle_without_authority(tmp_pat
 
 # --------------------------------------------------- SEBI-PIT insider log (C2) ---
 def _pit_rows(n, start=0):
-    return [{"did": str(1000 + i), "pid": str(i), "symbol": f"S{i % N:03d}", "acqMode": "Market Purchase",
-             "personCategory": "Director", "secVal": "2500000", "date": "02-Nov-2026 19:35"}
+    """Successor-feed listing rows (corporates-pit-gg): one XBRL file per filing."""
+    return [{"appId": str(1000 + i), "symbol": f"S{i % N:03d}", "regulation": "Regulation 7 (2)",
+             "typeOfSubmission": "Original", "exchdisstime": "02-Nov-2026 19:35:00",
+             "xmlFileName": f"{c.PIT_XML_PREFIX}IT_WebXMLFile_{1000 + i}.xml"}
             for i in range(start, start + n)]
 
 
@@ -609,7 +618,7 @@ def test_insider_listing_change_bad_rows_and_failures_are_never_complete(tmp_pat
     rec = c._acquire_pit(st, SESSIONS[3], PitSource(clock, [b"<html>blocked</html>"]))
     assert not rec["complete"] and rec["reads"] == [{**rec["reads"][0], "error": "UNREADABLE_LISTING"}]
     assert len(rec["reads"]) == 1
-    rec = c._acquire_pit(st, SESSIONS[4], PitSource(clock, [[{"did": True, "symbol": "X"}]]))
+    rec = c._acquire_pit(st, SESSIONS[4], PitSource(clock, [[{"appId": True, "symbol": "X"}]]))
     assert not rec["complete"]                                                      # a bool is not an id
 
 
@@ -679,8 +688,8 @@ def test_optional_log_stops_at_its_wall_clock_budget(tmp_path):
 
 
 @pytest.mark.parametrize("body", [
-    b'{"data":[{"did":"1"}],"totalCount":2}',
-    b'{"data":[{"symbol":"AAA"}],"data":[{"did":"1"}]}',
+    b'{"data":[{"appId":"1"}],"totalCount":2}',
+    b'{"data":[{"symbol":"AAA"}],"data":[{"appId":"1"}]}',
     b'{"data":[]}',
 ])
 def test_stable_incomplete_pit_payload_is_not_certified(tmp_path, body):
@@ -717,7 +726,7 @@ def test_pit_verify_reports_unverifiable_read(tmp_path, damage):
     import gzip
     d = SESSIONS[0]
     (tmp_path / "CONFIG.json").write_text("{}")
-    raw = b'{"data":[{"did":"1"}]}'
+    raw = b'{"data":[{"appId":"1"}]}'
     digest = c._sha(raw)
     name = f"{d}-{digest}.json.gz"
     read = {"read": 1, "http": 200, "file": name, "sha256": digest}
@@ -735,3 +744,39 @@ def test_pit_verify_reports_unverifiable_read(tmp_path, damage):
     receipt.parent.mkdir(parents=True)
     receipt.write_bytes(c._enc({"session": str(d), "reads": [read], "complete": False}))
     assert any("insider listing" in problem for problem in c.verify(tmp_path)["problems"])
+
+
+# ---------------------------------------------- successor feed: per-filing XBRL (C2 v2)
+def test_every_listed_filing_xml_is_held_reused_and_verified(tmp_path):
+    import gzip
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:2], clock, pit=_pit_rows(6))
+    first, second = _log(root, "pit", SESSIONS[0]), _log(root, "pit", SESSIONS[1])
+    assert first["complete"] and len([x for x in first["xmls"] if not x.get("reused")]) == 6
+    assert second["complete"] and all(x.get("reused") for x in second["xmls"])       # same filings: no refetch
+    assert len(list((root / "raw/pit_xml").glob("*.xml.gz"))) == 6 and c.verify(root)["ok"]
+    victim = sorted((root / "raw/pit_xml").iterdir())[0]
+    victim.write_bytes(gzip.compress(b"<xbrl>forged</xbrl>"))
+    assert any("insider filing" in p for p in c.verify(root)["problems"])
+
+
+def test_missing_or_unofficial_filing_xml_is_never_complete(tmp_path):
+    clock = Clock(evening(SESSIONS[0]))
+    st = _store(tmp_path)
+    rows = _pit_rows(3)
+
+    class Missing(PitSource):
+        xml_missing = {rows[1]["xmlFileName"]}
+
+    rec = c._acquire_pit(st, SESSIONS[0], Missing(clock, [rows]))
+    assert not rec["complete"] and "XML_MISSING_1" in rec["problems"]
+    assert [x.get("error") for x in rec["xmls"]] == [None, "UNREADABLE_XML", None]
+    evil = [dict(rows[0], appId="77", xmlFileName="https://evil.example/corporate/xbrl/x.xml"),
+            dict(rows[0], appId="../78")]
+    rec = c._acquire_pit(st, SESSIONS[1], PitSource(clock, [evil]))
+    assert not rec["complete"] and "XML_URL_NOT_OFFICIAL_77" in rec["problems"]
+    assert "FILING_WITHOUT_SAFE_ID" in rec["problems"] and not any(x.get("url", "").startswith("https://evil")
+                                                                   for x in rec["xmls"])

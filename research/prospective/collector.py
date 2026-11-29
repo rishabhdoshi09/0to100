@@ -71,7 +71,11 @@ IF_TYPE = "Integrated Filing- Financials"
 IF_PAGE_SIZE = 100
 IF_MAX_PAGES = 80
 IF_WINDOW_DAYS = 7          # covers weekends + holiday runs, so a deferred or failed day is re-covered
-PIT_URL = "https://www.nseindia.com/api/corporates-pit"
+# corporates-pit returned no rows after 2 May 2026; Regulation 7 disclosures continue in
+# corporates-pit-gg (listing) + one XBRL file per filing on the official archive host.
+PIT_URL = "https://www.nseindia.com/api/corporates-pit-gg"
+PIT_XML_PREFIX = "https://nsearchives.nseindia.in/corporate/xbrl/"
+PIT_MAX_XML_PER_RUN = 400
 PIT_WINDOW_DAYS = 7         # SEBI-PIT disclosures disseminated in [d-7, d]; overlapping windows re-cover gaps
 _ARCHIVE_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
@@ -624,7 +628,8 @@ def _strict_json(raw: bytes):
     return json.loads(raw, object_pairs_hook=pairs)
 
 
-def _record_raw(store: Store, sub: str, name_prefix: str, item, rec: dict, records: list) -> None:
+def _record_raw(store: Store, sub: str, name_prefix: str, item, rec: dict, records: list,
+                suffix: str = ".json.gz") -> None:
     """Account for an attempt BEFORE persisting it (QT-03).
 
     Every HTTP 200 body is kept, valid or not, under its full SHA-256; the
@@ -633,7 +638,7 @@ def _record_raw(store: Store, sub: str, name_prefix: str, item, rec: dict, recor
     records.append(rec)
     if item.status == 200:
         digest = _sha(item.body)
-        rec.update(file=f"{name_prefix}{digest}.json.gz", sha256=digest)
+        rec.update(file=f"{name_prefix}{digest}{suffix}", sha256=digest)
         write_once(store.p("raw", sub, rec["file"]), gzip.compress(item.body, mtime=0))
 
 
@@ -724,11 +729,17 @@ def _acquire_integrated(store: Store, d: date, source, state: dict | None = None
 
 
 def _pit_key(row: dict) -> str | None:
-    """One identity per disclosure: the exchange disclosure id."""
-    v = row.get("did")
-    if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
-        return f"did:{str(v).strip()}"
+    """One identity per filing: the successor feed's appId (legacy feed: disclosure id)."""
+    for field, tag in (("appId", "app"), ("did", "did")):
+        v = row.get(field)
+        if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+            return f"{tag}:{str(v).strip()}"
     return None
+
+
+def _safe_app_id(v) -> str | None:
+    s = str(v).strip() if isinstance(v, (str, int)) and not isinstance(v, bool) else ""
+    return s if s and s.isalnum() and len(s) <= 32 else None
 
 
 _COUNT_FIELDS = ("totalCount", "total", "count", "totalRecords", "recordsTotal")
@@ -738,25 +749,32 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
                  stop_at: datetime | None = None, clock=None) -> dict:
     """SEBI-PIT insider disclosures disseminated in [d-7, d], raw and write-once.
 
-    The endpoint answers a date window in one response (no paging).  The
-    listing is read twice; ``complete`` is claimed only when both reads parse
-    with no duplicate JSON keys, carry rows (NSE's endpoint went silent after
-    2 May 2026: an empty market-wide week is an outage, not a quiet week),
-    every row is an object with a disclosure id, no count field contradicts the
-    rows (QT-02), the budget held, and the two reads are byte-identical.  Every
-    HTTP 200 body is kept under its full digest and recorded before it is
-    written (QT-03); a later revision lands in a new file beside the earlier
-    bytes.  Duplicate ids inside one listing are counted, not dropped.
+    1. The listing (``corporates-pit-gg``, one response, no paging) is read twice.
+       It must parse with no duplicate JSON keys, carry rows (an empty
+       market-wide week is an outage, not a quiet week), every row must be an
+       object with a filing id, no count field may contradict the rows (QT-02),
+       and the two reads must be byte-identical.
+    2. Each listed filing's transactions are in one XBRL file.  It is fetched only
+       from the official archive prefix (a URL taken from a payload is never
+       followed blindly), stored content-addressed by full digest, and reused
+       when already held (an id carries at most one stored version per run).
+    ``complete`` additionally needs every listed filing's XML held and readable.
+    Every HTTP 200 body is kept under its full digest and recorded before it is
+    written (QT-03).  A later revision lands in a new file beside earlier bytes.
     """
     state = state if state is not None else {}
-    reads, problems = [], []
-    state.update(reads=reads, problems=problems)          # partial evidence survives an exception
+    reads, xmls, problems = [], [], []
+    state.update(reads=reads, xmls=xmls, problems=problems)  # partial evidence survives an exception
     window = {"from_date": (d - timedelta(days=PIT_WINDOW_DAYS)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
     state["window"] = window
+    listed: list[dict] = []
 
-    def fetch(n):
+    def budget():
         if clock is not None and stop_at is not None and clock() >= stop_at:
             raise BudgetExhausted()
+
+    def fetch(n):
+        budget()
         item = source.api(PIT_URL, {"index": "equities", **window})
         rec = {"read": n, "http": item.status, "fetched_at": item.fetched_at}
         _record_raw(store, "pit", f"{d}-", item, rec, reads)
@@ -781,6 +799,8 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
             problems.append(f"DISCLOSURE_WITHOUT_ID_READ_{n}")
         ids = [k for k in keys if k]
         rec.update(rows=len(rows), unique_ids=len(set(ids)), duplicate_ids=len(ids) - len(set(ids)))
+        if n == 1:
+            listed.extend(rows)
         return rec
 
     stable = None
@@ -791,15 +811,45 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
             stable = second.get("error") is None and second.get("sha256") == first.get("sha256")
             if not stable:
                 problems.append("LISTING_CHANGED_BETWEEN_READS")
+        if stable:
+            fetched = 0
+            for row in listed:
+                app = _safe_app_id(row.get("appId"))
+                url = str(row.get("xmlFileName") or "")
+                if app is None:
+                    problems.append("FILING_WITHOUT_SAFE_ID")
+                    continue
+                if not url.startswith(PIT_XML_PREFIX) or ".." in url:
+                    problems.append(f"XML_URL_NOT_OFFICIAL_{app}")
+                    continue
+                held = sorted(store.p("raw", "pit_xml").glob(f"{app}-*.xml.gz"))
+                if held:
+                    xmls.append({"appId": app, "file": held[-1].name, "sha256": held[-1].name[len(app) + 1:-7],
+                                 "reused": True})
+                    continue
+                if fetched >= PIT_MAX_XML_PER_RUN:
+                    problems.append("XML_RUN_CAP_REACHED")
+                    break
+                budget()
+                item = source.archive(url)
+                rec = {"appId": app, "url": url, "http": item.status, "fetched_at": item.fetched_at}
+                _record_raw(store, "pit_xml", f"{app}-", item, rec, xmls, suffix=".xml.gz")
+                fetched += 1
+                if item.status != 200 or not item.body.lstrip()[:1] == b"<":
+                    rec["error"] = "UNREADABLE_XML"
     except BudgetExhausted:
         problems.append("BUDGET_EXHAUSTED")
     first = reads[0] if reads else {}
+    ok_xml = {x["appId"] for x in xmls if x.get("error") is None and x.get("file")}
+    missing = [a for a in (_safe_app_id(r.get("appId")) for r in listed) if a and a not in ok_xml]
+    if stable and missing:
+        problems.append(f"XML_MISSING_{len(missing)}")
     blocking = ("NON_OBJECT_ROWS", "DISCLOSURE_WITHOUT_ID", "EMPTY_LISTING", "COUNT_CONTRADICTS_ROWS",
-                "BUDGET_EXHAUSTED")
+                "BUDGET_EXHAUSTED", "FILING_WITHOUT_SAFE_ID", "XML_URL_NOT_OFFICIAL", "XML_RUN_CAP", "XML_MISSING")
     complete = bool(reads and first.get("error") is None and stable
                     and not any(p.startswith(blocking) for p in problems))
-    return {"url": PIT_URL, "window": window, "reads": reads, "unique_disclosures": first.get("unique_ids"),
-            "complete": complete, "problems": problems}
+    return {"url": PIT_URL, "window": window, "reads": reads, "xmls": xmls,
+            "unique_disclosures": first.get("unique_ids"), "complete": complete, "problems": problems}
 
 
 def _open_deadlines(store: Store, now: datetime) -> list[datetime]:
@@ -1242,7 +1292,9 @@ def verify(root) -> dict:
                            strict=False)
         _check_log_records(store, d, "pit", "insider listing", (rec.get("pit") or {}).get("reads"), problems, referenced,
                            strict=False)
-    for key, sub, label, field in (("if", "if", "integrated page", "pages"), ("pit", "pit", "insider listing", "reads")):
+    for key, sub, label, field, pattern in (("if", "if", "integrated page", "pages", "*.json.gz"),
+                                            ("pit", "pit", "insider listing", "reads", "*.json.gz"),
+                                            ("pit", "pit_xml", "insider filing", "xmls", "*.xml.gz")):
         for rf in store.p("receipts", key).glob("*.json"):
             try:
                 obj = json.loads(rf.read_bytes())
@@ -1250,7 +1302,7 @@ def verify(root) -> dict:
                 problems.append(f"optional receipt {key}/{rf.name} is unreadable")
                 continue
             _check_log_records(store, obj.get("session", rf.name[:10]), sub, label, obj.get(field), problems, referenced)
-        for raw in store.p("raw", sub).glob("*.json.gz"):
+        for raw in store.p("raw", sub).glob(pattern):
             if raw.name not in referenced:
                 warnings.append(f"raw {label} {raw.name} is referenced by no receipt (interrupted attempt?)")
     for f in store.p("outcomes").glob("*/*.json"):

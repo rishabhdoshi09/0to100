@@ -95,3 +95,62 @@ def test_preflight_is_outcome_free_and_refuses_reserve(tmp_path):
     late = ev.assign(entry=pd.Timestamp("2025-11-03"))
     with pytest.raises(ValueError, match="reserved"):
         ins.preflight(rets, bars, late, tmp_path)
+
+
+# ----------------------------------------------- successor insider feed (corporates-pit-gg)
+def _gg_xml(people, symbol="AAA", isin="INE000A01011"):
+    """Structure-faithful synthetic Regulation 7(2) XBRL: MainI + one DisclosureN per person."""
+    facts = [f'<in-capmkt:Symbol contextRef="MainI">{symbol}</in-capmkt:Symbol>',
+             f'<in-capmkt:ISINCode contextRef="MainI">{isin}</in-capmkt:ISINCode>']
+    for n, p in enumerate(people, 1):
+        c = f"Disclosure{n}"
+        for k, v in p.items():
+            facts.append(f'<in-capmkt:{k} contextRef="{c}" decimals="INF">{v}</in-capmkt:{k}>')
+    return ("<xbrli:xbrl>" + "".join(facts) + "</xbrli:xbrl>").encode()
+
+
+def _person(cat="Director", mode="Market Purchase", txn="Buy", value=2_500_000, frm="2026-11-20"):
+    return {"CategoryOfPerson": cat, "ModeOfAcquisitionOrDisposal": mode,
+            "SecuritiesAcquiredOrDisposedTransactionType": txn, "TypeOfInstrument": "Equity",
+            "SecuritiesAcquiredOrDisposedValueOfSecurity": value, "SecuritiesAcquiredOrDisposedNumberOfSecurity": 100,
+            "DateOfAllotmentAdviceOrAcquisitionOfSharesOrSaleOfSharesSpecifyFromDate": frm,
+            "DateOfAllotmentAdviceOrAcquisitionOfSharesOrSaleOfSharesSpecifyToDate": frm,
+            "DateOfIntimationToCompany": frm, "NameOfThePerson": "Person X"}
+
+
+def test_successor_feed_maps_onto_the_frozen_taxonomy_and_event_rules():
+    import pandas as pd
+    from research.events import insider
+    listing = [{"appId": "11", "exchdisstime": "23-Nov-2026 09:14:59", "typeOfSubmission": "Original",
+                "regulation": "Regulation 7 (2)", "symbol": "AAA"},
+               {"appId": "12", "exchdisstime": "23-Nov-2026 18:02:10", "typeOfSubmission": "Original",
+                "regulation": "Regulation 7 (2)", "symbol": "BBB"},
+               {"appId": "13", "exchdisstime": "24-Nov-2026 10:00:00", "typeOfSubmission": "Revision",
+                "prevAppId": "11", "regulation": "Regulation 7 (2)", "symbol": "AAA"}]
+    xml = {"11": _gg_xml([_person("KMP"), _person("Promoter and Director")]),
+           "12": _gg_xml([_person("Designated Person"), _person("Strange New Category")], symbol="BBB"),
+           "13": _gg_xml([_person("KMP", value=2_600_000)])}
+    df = insider.load_pit_gg(listing, xml)
+    assert list(df["personCategory"]) == ["Key Managerial Personnel", "Promoters", "Employees/Designated Employees",
+                                          "UNMAPPED:Strange New Category", "Key Managerial Personnel"]
+    assert (df["klass"] == "OPEN_MARKET_PURCHASE").all() and df["secType"].eq("Equity Shares").all()
+    assert df["disseminated"].iloc[0] == pd.Timestamp("2026-11-23 09:14")      # truncated, never later
+    assert df["is_revision"].tolist() == [False, False, False, False, True]
+    sessions = pd.bdate_range("2026-11-20", "2026-11-30")
+    ev = insider.purchase_events(df[~df["is_revision"]], sessions)
+    # AAA: disseminated 09:14:59 -> same-day 09:15 open; BBB: only a designated employee -> not an insider
+    assert ev["symbol"].tolist() == ["AAA"] and ev["entry"].iloc[0] == pd.Timestamp("2026-11-23")
+    assert ev["categories"].iloc[0] == "Key Managerial Personnel,Promoters"
+
+
+def test_successor_feed_pledges_block_deals_and_bad_rows_never_become_purchases():
+    from research.events import insider
+    listing = [{"appId": "21", "exchdisstime": "23-Nov-2026 19:00:00", "typeOfSubmission": "Original", "symbol": "CCC"}]
+    xml = {"21": _gg_xml([_person("Promoter", mode="Pledge Release", txn="Pledge Revoke"),
+                          _person("Promoter", mode="Block Deal"),
+                          _person("Promoter", txn="Sell")], symbol="CCC")}
+    df = insider.load_pit_gg(listing, xml)
+    assert df["klass"].tolist() == ["PLEDGE", "OTHER_OR_UNSPECIFIED", "INCONSISTENT"]
+    bad = insider.load_pit_gg([{"appId": "22", "exchdisstime": "not a time", "symbol": "DDD"}],
+                              {"22": _gg_xml([_person("Promoter")], symbol="DDD")})
+    assert bad["disseminated"].isna().all()                                     # no public time -> no event

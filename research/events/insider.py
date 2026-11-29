@@ -20,7 +20,8 @@ bonus) and pledge activity are separate classes and never enter the signal.
 from __future__ import annotations
 
 import json
-from datetime import time
+import re
+from datetime import datetime, time
 from pathlib import Path
 
 import numpy as np
@@ -63,6 +64,10 @@ def load_pit(paths) -> pd.DataFrame:
     for p in paths:
         payload = json.loads(Path(p).read_bytes())
         rows += payload.get("data") or [] if isinstance(payload, dict) else []
+    return _frame_from_rows(rows)
+
+
+def _frame_from_rows(rows: list[dict]) -> pd.DataFrame:
     df = pd.DataFrame(rows)
     if not len(df):
         return df
@@ -112,3 +117,103 @@ def purchase_events(df: pd.DataFrame, sessions, *, insiders=INSIDERS, min_value:
         max_lag_days=("lag_days", "max"),
         categories=("personCategory", lambda s: ",".join(sorted(set(s)))))
     return ev.sort_values(["entry", "symbol"]).reset_index(drop=True)
+
+
+# ------------------------------------------------- successor feed (from 3 May 2026) ---
+# NSE's ``corporates-pit`` returned no rows after 2 May 2026.  Regulation 7(2)/(3)
+# disclosures continue in ``corporates-pit-gg``: a listing (appId, dissemination
+# time ``exchdisstime``, ``typeOfSubmission`` Original/Revision, ``prevAppId``) whose
+# transactions live in one small XBRL file per filing (``xmlFileName``): a filing-level
+# ``MainI`` context plus one ``DisclosureN`` context per person.  The vocabulary
+# differs from the old feed; it is mapped here to the old one, so the frozen
+# taxonomy and event rules apply unchanged.  Unknown values never become insiders.
+GG_CATEGORY = {
+    "Promoter": "Promoters", "Promoter Group": "Promoter Group",
+    "Promoter and Director": "Promoters",          # a promoter: never "director/KMP only"
+    "Director": "Director", "KMP": "Key Managerial Personnel",
+    "Key Managerial Personnel": "Key Managerial Personnel",
+    "Designated Person": "Employees/Designated Employees", "Employee": "Employees/Designated Employees",
+    "Directors Immediate Relative": "Immediate relative", "Promoter Immediate Relative": "Immediate relative",
+    "Immediate Relative": "Immediate relative",
+    "Connected Person": "Other", "Trust": "Other", "Other": "Other",
+}
+GG_MODE = {"Pledge Release": "Revokation of Pledge", "Pledge Invocation": "Invocation of pledge"}
+GG_INSTRUMENT = {"Equity": "Equity Shares"}
+_FACT = re.compile(r'<(?:[A-Za-z0-9_-]+:)?([A-Za-z]+)\b[^>]*contextRef="([^"]+)"[^>]*>([^<]*)<')
+
+
+def _gg_date(iso: str | None) -> str | None:
+    try:
+        return datetime.strptime(str(iso).strip()[:10], "%Y-%m-%d").strftime("%d-%b-%Y")
+    except ValueError:
+        return None
+
+
+def _ctx_number(context_id: str) -> int:
+    digits = re.sub(r"\D", "", context_id)
+    return int(digits) if digits else 0
+
+
+def parse_pit_gg_xml(xml: bytes, listing_row: dict) -> list[dict]:
+    """Transactions of one successor-feed filing, in the old feed's row schema.
+
+    ``date`` (public time) comes from the LISTING's ``exchdisstime`` truncated to
+    the minute: truncation can only make the modelled entry later, never earlier.
+    Each row keeps ``did`` = ``gg:<appId>:<n>``, the raw category/mode and the
+    revision linkage, so the mapping stays auditable.
+    """
+    text = xml.decode("utf-8", "replace")
+    ctx: dict[str, dict] = {}
+    for name, c, v in _FACT.findall(text):
+        ctx.setdefault(c, {})[name] = v.strip()
+    main = ctx.get("MainI", {})
+    try:
+        public = datetime.strptime(str(listing_row.get("exchdisstime")).strip(), "%d-%b-%Y %H:%M:%S")
+        public_s = public.strftime("%d-%b-%Y %H:%M")
+    except ValueError:
+        public_s = None
+    rows = []
+    for c in sorted((k for k in ctx if k.startswith("Disclosure")), key=_ctx_number):
+        f = ctx[c]
+        raw_cat = f.get("CategoryOfPerson", "")
+        raw_mode = f.get("ModeOfAcquisitionOrDisposal", "")
+        rows.append({
+            "symbol": main.get("Symbol") or listing_row.get("symbol"),
+            "isin": main.get("ISINCode"),
+            "date": public_s,
+            "acqfromDt": _gg_date(f.get("DateOfAllotmentAdviceOrAcquisitionOfSharesOrSaleOfSharesSpecifyFromDate")),
+            "acqtoDt": _gg_date(f.get("DateOfAllotmentAdviceOrAcquisitionOfSharesOrSaleOfSharesSpecifyToDate")),
+            "intimDt": _gg_date(f.get("DateOfIntimationToCompany")),
+            "personCategory": GG_CATEGORY.get(raw_cat, f"UNMAPPED:{raw_cat}"),
+            "acqMode": GG_MODE.get(raw_mode, raw_mode),
+            "tdpTransactionType": f.get("SecuritiesAcquiredOrDisposedTransactionType"),
+            "secType": GG_INSTRUMENT.get(f.get("TypeOfInstrument", ""), f.get("TypeOfInstrument")),
+            "secVal": f.get("SecuritiesAcquiredOrDisposedValueOfSecurity"),
+            "secAcq": f.get("SecuritiesAcquiredOrDisposedNumberOfSecurity"),
+            "befAcqSharesPer": f.get("SecuritiesHeldPriorToAcquisitionOrDisposalPercentageOfShareholding"),
+            "afterAcqSharesPer": f.get("SecuritiesHeldPostAcquistionOrDisposalPercentageOfShareholding"),
+            "acqName": f.get("NameOfThePerson"),
+            "did": f"gg:{listing_row.get('appId')}:{_ctx_number(c)}",
+            "regulation": listing_row.get("regulation"),
+            "submission": listing_row.get("typeOfSubmission"),
+            "prevAppId": listing_row.get("prevAppId"),
+            "raw_category": raw_cat, "raw_mode": raw_mode, "source": "corporates-pit-gg",
+        })
+    return rows
+
+
+def load_pit_gg(listing_rows: list[dict], xml_by_app_id: dict) -> pd.DataFrame:
+    """Frame (same columns as ``load_pit``) from successor listings and their XML files.
+
+    Revisions are kept but flagged: the frozen event rules use each transaction's
+    FIRST public dissemination, so a Revision never creates a new event.
+    """
+    rows = []
+    for row in listing_rows:
+        xml = xml_by_app_id.get(str(row.get("appId")))
+        if xml:
+            rows += parse_pit_gg_xml(xml, row)
+    df = _frame_from_rows(rows)
+    if len(df):
+        df["is_revision"] = df["submission"].fillna("").str.lower().eq("revision")
+    return df
