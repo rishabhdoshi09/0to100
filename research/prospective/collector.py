@@ -71,6 +71,8 @@ IF_TYPE = "Integrated Filing- Financials"
 IF_PAGE_SIZE = 100
 IF_MAX_PAGES = 80
 IF_WINDOW_DAYS = 7          # covers weekends + holiday runs, so a deferred or failed day is re-covered
+PIT_URL = "https://www.nseindia.com/api/corporates-pit"
+PIT_WINDOW_DAYS = 7         # SEBI-PIT disclosures disseminated in [d-7, d]; overlapping windows re-cover gaps
 _ARCHIVE_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
@@ -596,6 +598,7 @@ def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime)
                         "fetched_at": item.fetched_at}
     if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
         receipt["if"] = {"deferred": "NEAR_FREEZE_DEADLINE"}      # the next window re-covers [d-3, d]
+        receipt["pit"] = {"deferred": "NEAR_FREEZE_DEADLINE"}
         return
     state: dict = {}
     try:
@@ -603,6 +606,14 @@ def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime)
     except Exception as exc:                                       # results log must never cost a freeze;
         receipt["if"] = {**state, "error": f"{type(exc).__name__}: {str(exc)[:160]}",   # pages already
                          "complete": False}                        # written stay bound (QT-RC-03)
+    if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
+        receipt["pit"] = {"deferred": "NEAR_FREEZE_DEADLINE"}     # the next 7-day window re-covers d
+        return
+    pit_state: dict = {}
+    try:
+        receipt["pit"] = _acquire_pit(store, d, source, pit_state)
+    except Exception as exc:                                       # the insider log never costs a freeze
+        receipt["pit"] = {**pit_state, "error": f"{type(exc).__name__}: {str(exc)[:160]}", "complete": False}
 
 
 def _filing_key(row: dict) -> str | None:
@@ -689,6 +700,71 @@ def _acquire_integrated(store: Store, d: date, source, state: dict | None = None
                     and stable is not False and not any(p.startswith(blocking) for p in problems))
     return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(keys), "expected": expected,
             "complete": complete, "truncated_at_max_pages": truncated, "problems": problems}
+
+
+def _pit_key(row: dict) -> str | None:
+    """One identity per disclosure: the exchange disclosure id."""
+    v = row.get("did")
+    if isinstance(v, (str, int)) and not isinstance(v, bool) and str(v).strip():
+        return f"did:{str(v).strip()}"
+    return None
+
+
+def _acquire_pit(store: Store, d: date, source, state: dict | None = None) -> dict:
+    """SEBI-PIT insider disclosures disseminated in [d-7, d], raw and write-once.
+
+    The endpoint answers a date window in one response (no paging).  The
+    listing is read twice; ``complete`` is claimed only when both reads parse,
+    every row is an object carrying a disclosure id, and the two reads are
+    byte-identical (the listing did not change while we read it).  Files are
+    content-addressed, so identical reads share one file and a later revision
+    of a disclosure lands in a new file next to the earlier bytes: amendments
+    are preserved, never overwritten.  Duplicate ids inside one listing are
+    counted (possible amendments), not dropped.  This is an exchange record of
+    when disclosures were disseminated; it grants no authority and a failure
+    here never blocks the freeze.
+    """
+    state = state if state is not None else {}
+    reads, problems = [], []
+    state.update(reads=reads, problems=problems)          # partial evidence survives an exception
+    window = {"from_date": (d - timedelta(days=PIT_WINDOW_DAYS)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
+    state["window"] = window
+
+    def fetch(n):
+        item = source.api(PIT_URL, {"index": "equities", **window})
+        rec = {"read": n, "http": item.status, "fetched_at": item.fetched_at}
+        try:
+            body = json.loads(item.body) if item.status == 200 else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            return {**rec, "error": "UNREADABLE_LISTING"}
+        rows = [r for r in body["data"] if isinstance(r, dict)]
+        if len(rows) != len(body["data"]):
+            problems.append(f"NON_OBJECT_ROWS_READ_{n}")
+        keys = [_pit_key(r) for r in rows]
+        if any(k is None for k in keys):
+            problems.append(f"DISCLOSURE_WITHOUT_ID_READ_{n}")
+        digest = _sha(item.body)
+        name = f"{d}-{digest[:12]}.json.gz"
+        write_once(store.p("raw", "pit", name), gzip.compress(item.body, mtime=0))
+        ids = [k for k in keys if k]
+        return {**rec, "file": name, "sha256": digest, "rows": len(rows), "unique_ids": len(set(ids)),
+                "duplicate_ids": len(ids) - len(set(ids))}
+
+    first = fetch(1)
+    reads.append(first)
+    stable = None
+    if first.get("error") is None:
+        second = fetch(2)
+        reads.append(second)
+        stable = second.get("error") is None and second.get("sha256") == first.get("sha256")
+        if not stable:
+            problems.append("LISTING_CHANGED_BETWEEN_READS")
+    blocking = ("NON_OBJECT_ROWS", "DISCLOSURE_WITHOUT_ID")
+    complete = bool(first.get("error") is None and stable and not any(p.startswith(blocking) for p in problems))
+    return {"url": PIT_URL, "window": window, "reads": reads, "unique_disclosures": first.get("unique_ids"),
+            "complete": complete, "problems": problems}
 
 
 def finalize_pending(store: Store, d: date, now: datetime, cv: dict | None = None) -> dict | None:
@@ -1058,6 +1134,12 @@ def verify(root) -> dict:
             elif pg.get("file"):
                 if _digest_or_none(store.p("raw", "if", pg["file"]), True) != pg.get("sha256"):
                     problems.append(f"raw integrated page {pg['file']} does not match its receipt")
+        for rd in (rec.get("pit") or {}).get("reads", []):
+            if rd.get("sha256") and not rd.get("file"):
+                problems.append(f"insider listing record for {d} read {rd.get('read')} has no file (unverifiable)")
+            elif rd.get("file"):
+                if _digest_or_none(store.p("raw", "pit", rd["file"]), True) != rd.get("sha256"):
+                    problems.append(f"raw insider listing {rd['file']} does not match its receipt")
     for f in store.p("outcomes").glob("*/*.json"):
         obj = json.loads(f.read_bytes())
         fz = store.p("freezes", f"{obj['session']}.json")

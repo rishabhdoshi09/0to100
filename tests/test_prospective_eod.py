@@ -58,8 +58,10 @@ def cm_zip(day):
 
 
 class FakeSource:
-    def __init__(self, clock, *, skew_s=0, missing=(), drop=None, no_identity=(), integrated=None, fail_if_page=None):
+    def __init__(self, clock, *, skew_s=0, missing=(), drop=None, no_identity=(), integrated=None, fail_if_page=None,
+                 pit=None):
         self.clock, self.skew_s, self.missing, self.drop, self.calls = clock, skew_s, set(missing), drop or {}, []
+        self.pit = pit                              # rows served by the SEBI-PIT endpoint (None: legacy b"[]")
         self.no_identity = set(no_identity)
         self.integrated = integrated or []          # rows served by the paginated Integrated Filing endpoint
         self.fail_if_page = fail_if_page
@@ -93,6 +95,8 @@ class FakeSource:
             rows = self.integrated[(page - 1) * size: page * size]
             return self._f(url, 200, json.dumps({"data": rows, "totalCount": len(self.integrated),
                                                  "page": page, "size": size}).encode())
+        if url == c.PIT_URL and self.pit is not None:
+            return self._f(url, 200, json.dumps({"acqNameList": [], "data": self.pit}).encode())
         return self._f(url, 200, b"[]")
 
 
@@ -536,3 +540,85 @@ def test_matured_evidence_feeds_the_existing_lifecycle_without_authority(tmp_pat
     assert isinstance(est, dict)
     with pytest.raises(ValueError):                                   # no fitting authority for real evidence
         economic.fit_fixture(cohort, as_of=SESSIONS[8], minimum_periods=3)
+
+
+# --------------------------------------------------- SEBI-PIT insider log (C2) ---
+def _pit_rows(n, start=0):
+    return [{"did": str(1000 + i), "pid": str(i), "symbol": f"S{i % N:03d}", "acqMode": "Market Purchase",
+             "personCategory": "Director", "secVal": "2500000", "date": "02-Nov-2026 19:35"}
+            for i in range(start, start + n)]
+
+
+class PitSource(FakeSource):
+    """Serves a different SEBI-PIT listing on each read."""
+    def __init__(self, clock, listings):
+        super().__init__(clock)
+        self.listings, self.n = listings, 0
+
+    def api(self, url, params):
+        if url != c.PIT_URL:
+            return super().api(url, params)
+        body = self.listings[min(self.n, len(self.listings) - 1)]
+        self.n += 1
+        return self._f(url, 200, body if isinstance(body, bytes) else json.dumps({"data": body}).encode())
+
+
+def test_insider_log_is_complete_bound_and_verified(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    rows = _pit_rows(40) + [_pit_rows(1, start=3)[0] | {"secVal": "2600000"}]      # one revised duplicate id
+    run_days(root, SESSIONS[:2], clock, pit=rows)
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["pit"]
+    assert rec["complete"] and rec["unique_disclosures"] == 40 and not rec["problems"]
+    assert [r["read"] for r in rec["reads"]] == [1, 2] and rec["reads"][0]["duplicate_ids"] == 1
+    assert rec["window"]["to_date"] == SESSIONS[0].strftime("%d-%m-%Y")
+    assert len(list((root / "raw/pit").glob(f"{SESSIONS[0]}-*.json.gz"))) == 1     # identical reads share a file
+    assert c.verify(root)["ok"]
+    import gzip
+    f = sorted((root / "raw/pit").iterdir())[0]
+    f.write_bytes(gzip.compress(b'{"data": []}'))                                  # substituted evidence
+    assert any("insider listing" in p for p in c.verify(root)["problems"])
+
+
+def test_insider_listing_change_bad_rows_and_failures_are_never_complete(tmp_path):
+    clock = Clock(evening(SESSIONS[0]))
+    st = _store(tmp_path)
+    rec = c._acquire_pit(st, SESSIONS[0], PitSource(clock, [_pit_rows(5), _pit_rows(6)]))
+    assert not rec["complete"] and "LISTING_CHANGED_BETWEEN_READS" in rec["problems"]
+    assert len(list((tmp_path / "raw/pit").glob(f"{SESSIONS[0]}-*.json.gz"))) == 2   # both versions kept
+    noid = [{"symbol": "S000"}]
+    rec = c._acquire_pit(st, SESSIONS[1], PitSource(clock, [noid]))
+    assert not rec["complete"] and "DISCLOSURE_WITHOUT_ID_READ_1" in rec["problems"]
+    rec = c._acquire_pit(st, SESSIONS[2], PitSource(clock, [[None, _pit_rows(1)[0]]]))
+    assert not rec["complete"] and "NON_OBJECT_ROWS_READ_1" in rec["problems"]
+    rec = c._acquire_pit(st, SESSIONS[3], PitSource(clock, [b"<html>blocked</html>"]))
+    assert not rec["complete"] and rec["reads"] == [{**rec["reads"][0], "error": "UNREADABLE_LISTING"}]
+    assert len(rec["reads"]) == 1
+    rec = c._acquire_pit(st, SESSIONS[4], PitSource(clock, [[{"did": True, "symbol": "X"}]]))
+    assert not rec["complete"]                                                      # a bool is not an id
+
+
+def test_insider_log_failure_or_deadline_never_blocks_the_freeze(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+
+    class Boom(FakeSource):
+        def api(self, url, params):
+            if url == c.PIT_URL:
+                raise RuntimeError("endpoint exploded")
+            return super().api(url, params)
+
+    clock.t = evening(SESSIONS[0])
+    rep = c.tick(root, source=Boom(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["pit"]
+    assert rep["frozen"] and "error" in rec and rec["complete"] is False
+    clock.t = datetime(2026, 11, 4, 8, 30, tzinfo=IST)                # 30 min before Nov 3's deadline
+    rep = c.tick(root, source=FakeSource(clock, pit=_pit_rows(3)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["frozen"]
+    assert json.loads((root / "receipts/source" / f"{SESSIONS[1]}.json").read_text())["pit"] == {
+        "deferred": "NEAR_FREEZE_DEADLINE"}
+    assert c.verify(root)["ok"]
