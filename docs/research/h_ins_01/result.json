@@ -1,0 +1,81 @@
+{
+ "protocol_sha256": "f1b3dbeaadd5f45933de64479ae72a5f6d8221f60b4f6957eeccf25e0a1a8041",
+ "schedule": {
+  "OUTSIDE_WINDOW": 2349,
+  "INELIGIBLE_AT_DAY_MINUS_1": 2110,
+  "REPEAT_WITHIN_OPEN_WINDOW": 1868,
+  "SCHEDULED": 714,
+  "NOT_IN_PANEL": 317,
+  "ENTRY_SESSION_AFTER_MISSING_SESSION": 19
+ },
+ "evaluated_events": 714,
+ "median_control_size": 10.0,
+ "information": {
+  "months": 61,
+  "mean": 0.0024673524391888085,
+  "one_sided_lower": -0.00159183072715181,
+  "yearly": {
+   "2020": 0.03533229986777638,
+   "2021": 0.006037375988777609,
+   "2022": 0.005678068138983823,
+   "2023": 0.0008382413620947234,
+   "2024": -0.004430192540154559,
+   "2025": -0.005297031620923098
+  }
+ },
+ "matching_balance": {
+  "mean_momentum_pct_gap": 0.0002596032260556387,
+  "mean_abs_momentum_pct_gap": 0.0035875500567134865
+ },
+ "mean_occupied_slots": 67.49482071713147,
+ "economics_base": {
+  "months": 61,
+  "mean": 0.004816381574186902,
+  "one_sided_lower": 0.001526542474701222,
+  "yearly": {
+   "2020": 0.009801873465656233,
+   "2021": 0.010607538163649807,
+   "2022": 0.0068478117487407175,
+   "2023": 0.002701756526332949,
+   "2024": 0.0008989662866613993,
+   "2025": 0.0011720782923813843
+  },
+  "mean_slots": 66.45418326693228,
+  "mean_monthly_cost": 0.0006742972981976354,
+  "skipped": {
+   "capacity": 0,
+   "funding": 11,
+   "untradeable_open": 0
+  }
+ },
+ "economics_stress": {
+  "months": 61,
+  "mean": 0.004395291190818501,
+  "one_sided_lower": 0.001100990357382228,
+  "yearly": {
+   "2020": 0.009425529100993146,
+   "2021": 0.010144481494187554,
+   "2022": 0.006348443125406593,
+   "2023": 0.002303597782290131,
+   "2024": 0.0005015100768112254,
+   "2025": 0.0008259785592603097
+  },
+  "mean_slots": 66.45418326693228,
+  "mean_monthly_cost": 0.0010791932399678427,
+  "skipped": {
+   "capacity": 0,
+   "funding": 11,
+   "untradeable_open": 0
+  }
+ },
+ "information_promoter_or_group": 0.0022084589303292424,
+ "information_director_or_kmp_only": 0.012415312491679074,
+ "corr_information_with_momentum": 0.12789207938029246,
+ "criteria": [
+  false,
+  true,
+  true,
+  true
+ ],
+ "verdict": "INCONCLUSIVE"
+}

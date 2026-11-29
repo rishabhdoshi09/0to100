@@ -1,0 +1,16 @@
+{
+ "protocol_sha256": "f1b3dbeaadd5f45933de64479ae72a5f6d8221f60b4f6957eeccf25e0a1a8041",
+ "code_commit": "2804934b599ded35fef3fd9dd75da8b7c43200ce",
+ "authorized_by": "owner (in-session answer)",
+ "authorized_at": "2026-11-29T21:10:03.500880+05:30",
+ "question": "Spend ONE new predictive look on H-INS-01 ... frozen at protocol hash f1b3dbea...? ... Even if it advances, it is discovery-only and not tradeable at the current Rs 1 lakh capital or 5-position limit.",
+ "answer": "Authorize one look",
+ "inputs": {
+  "returns.parquet": "47ec212d4a1b68a17db61fa71389b3b793e07541eb5e39468a23a830cbc64d95",
+  "bars.parquet": "6bfc44d4140661875afb54d0ccebee3b9bb81fdf1ead751a1a4b7eca2e9018f2",
+  "ins_purchase_events.parquet": "27e64b51bbe670955f2e13d3c2f01326f71b0612edea2e723c4934b5e554a376",
+  "panel_sha256": "861f060bf40e6442e3f41c046326187537e4ea7c45cf0fb10a26321209fbd58e",
+  "index_dir_manifest_sha256": "9932310693dbb8ed5ac5e7cdd2abb7a6e938fc3e075184e772ad83ba6440ee1c"
+ },
+ "scope": "one look, this hash, one worker; result immutable; grants no recommendation, paper or live authority"
+}

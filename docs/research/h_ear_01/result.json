@@ -1,0 +1,79 @@
+{
+ "protocol_sha256": "800cac257c5b6e1dcbadd08d780b37cd8c8e0d21031cad95335fb5360bc10dcf",
+ "events": 43887,
+ "unmeasured": {
+  "INELIGIBLE_AT_DAY_MINUS_1": 31194,
+  "ISSUER_MISMATCH": 1514,
+  "OUTSIDE_SAMPLE": 397,
+  "REACTION_RETURN_WITHHELD": 287,
+  "NOT_IN_PANEL": 24
+ },
+ "measured": 10471,
+ "selected_entered": 1912,
+ "all_events_entered": 9479,
+ "selected_entry_status": {
+  "ENTERED": 1912,
+  "OUTSIDE_WINDOW": 84,
+  "ENTRY_SESSION_MISSING": 15
+ },
+ "basket_mean_coverage": 468.0431320504313,
+ "base": {
+  "months": 61,
+  "mean_monthly_net_excess": 0.00013734210195690035,
+  "one_sided_lower": -0.0027229086124417284,
+  "nw_t": 0.07619195054589362,
+  "nw_se": 0.001802580206608222,
+  "n_eff": 61.0,
+  "mean_positions": 75.80429594272077,
+  "days_without_positions": 0,
+  "days_below_10_positions": 16,
+  "mean_monthly_cost": 0.004026912846611451,
+  "yearly": {
+   "2020": -0.0012407501685332,
+   "2021": 0.00806832152141316,
+   "2022": -0.002925061758640194,
+   "2023": 0.0031197188404076905,
+   "2024": -0.002761534818984168,
+   "2025": -0.005391720668538736
+  }
+ },
+ "stress": {
+  "months": 61,
+  "mean_monthly_net_excess": -0.002410151202850471,
+  "one_sided_lower": -0.0052991297061682026,
+  "nw_t": -1.329939987439602,
+  "nw_se": 0.001812225533191531,
+  "n_eff": 61.0,
+  "mean_positions": 75.80429594272077,
+  "days_without_positions": 0,
+  "days_below_10_positions": 16,
+  "mean_monthly_cost": 0.006542694207651591,
+  "yearly": {
+   "2020": -0.0036664194150342797,
+   "2021": 0.005574555533932203,
+   "2022": -0.0054712094638791715,
+   "2023": 0.0005968224276258945,
+   "2024": -0.005376859143682781,
+   "2025": -0.007989967737672965
+  }
+ },
+ "selected_minus_all_events_gross": 0.005845837570985136,
+ "bottom_quintile_gross_excess": -0.00844191399739491,
+ "by_release_bucket_gross_excess": {
+  "AFTER_CLOSE": 0.007798854607870235,
+  "MARKET_HOURS": 0.001462434178481983,
+  "NON_SESSION_DAY": 0.0055123110030668295,
+  "PRE_OPEN": 0.011312672295987952
+ },
+ "secondary_h20_net_excess": -0.005915914199900661,
+ "unresolved_minus_100pct": -0.0015815050849178592,
+ "exit_unavailable_minus_30pct": -0.0008708789837360929,
+ "corr_with_momentum_monthly": -0.08756779767526039,
+ "verdict": "INCONCLUSIVE",
+ "criteria": [
+  false,
+  false,
+  true,
+  true
+ ]
+}

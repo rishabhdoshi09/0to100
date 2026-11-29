@@ -1,0 +1,15 @@
+{
+ "protocol_sha256": "800cac257c5b6e1dcbadd08d780b37cd8c8e0d21031cad95335fb5360bc10dcf",
+ "code_commit": "6c88041ff7be25e891ac9abe75b2bd19eaa83615",
+ "authorized_by": "owner (in-session answer)",
+ "authorized_at": "2026-11-29T19:44:24.700250+05:30",
+ "question": "H-EAR-01 ... is frozen at protocol hash 800cac25... Running it spends ONE new predictive look (prior budgets are exhausted; PIVOT-02 is untouched). Power is moderate, so INCONCLUSIVE is a realistic result. Authorize that single look?",
+ "answer": "Authorize one look",
+ "scope": "one look, this hash, panel da58279f..., one worker; result immutable; grants no recommendation, paper or live authority",
+ "inputs": {
+  "returns.parquet": "8c00964c8c554d78749ae1658d842125f4dfcbc996b97c5cc8330c24d19ec8fc",
+  "bars.parquet": "b8caa5c27343bd8c26bf900d7c5e2989210c9497d47d38ce74c08ffdfcea3836",
+  "ear_events.parquet": "7f1017d0c12b9d3140e52d4c34426607d8d01ceb5fc331ec1db6113fe65bb1bd",
+  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a"
+ }
+}
