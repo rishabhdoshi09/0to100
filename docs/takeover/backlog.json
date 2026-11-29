@@ -241,9 +241,9 @@
   {
    "id": "C2-COLLECTOR-PIT-LOG",
    "workstream": "C",
-   "status": "READY_FOR_REVIEW",
-   "notes": "Implemented 9595cbe5 (tests pass). Daily [d-7,d] window, two reads, content-addressed, verify-bound, never blocks a freeze. Not deployed.",
-   "next_task": "Independent review; exact-SHA CI; staged rehearsal on a disposable root; owner approval to redeploy."
+   "status": "REVIEWED_AND_FIXED_NOT_DEPLOYED",
+   "notes": "Independent review (9 findings, all reproduced and fixed with tests, 302b8a8d): optional logs now run after freezes under a wall-clock budget in their own receipts; strict JSON; bytes recorded before write; verify strict. corporates-pit is dark since 2 May 2026, so the PIT half records an outage until a successor source is verified.",
+   "next_task": "Exact-SHA CI; disposable-root rehearsal; owner approval to redeploy (the restructure also closes a latent freeze risk in the deployed Integrated Filing log)."
   },
   {
    "id": "D4-RENAME-BRIDGING",
@@ -277,6 +277,13 @@
    "workstream": "D",
    "status": "DOCUMENTED",
    "notes": "docs/research/practical_executability_2026-11-29.md: <=50% deployable, 37.6 bp RT floor at Rs10k slots (DP), K=5 TE 5.34 pp/month."
+  },
+  {
+   "id": "R8-PIT-SUCCESSOR-SOURCE",
+   "workstream": "C",
+   "status": "OPEN",
+   "notes": "NSE corporates-pit silent after 2026-05-02 (verified with and without dates). Candidates: SDD Regulation 7 (corporate-shareholding-disclosure?type=reg7 / reg7np; empty with standard params), insider-trading archive page.",
+   "next_task": "Identify the successor endpoint from the page scripts, verify dissemination timestamps against 2025-2026 overlap, then extend C2. Blocks the H-INS-02 prospective leg only."
   }
  ],
  "active_services": {

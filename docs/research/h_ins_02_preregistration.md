@@ -98,6 +98,16 @@ decisive test is prospective.**
 
 ## Prospective confirmation (part of the same pre-registration)
 
+**Blocked by the source (found 29 Nov).** NSE `corporates-pit` returns no rows
+after **2 May 2026**: about 8 disclosures a day in April, then none, even with no
+date filter. NSE's insider page now also links "System Driven Disclosures"
+(Regulation 7 promoter and non-promoter, `corporate-shareholding-disclosure?type=reg7`),
+but with the standard parameters that API returned no rows for Mar or Nov 2026.
+Until a successor source with dissemination timestamps is identified and
+verified, the prospective leg cannot collect, and the historical leg is the only
+test. The C2 log records the outage daily (`EMPTY_LISTING`, never "complete").
+
+
 Disclosures disseminated after the freeze date are logged prospectively (C2
 collector upgrade, separate approval). The same rules are evaluated once, at the
 earlier of 150 scheduled family-A events or 36 months. That look is also
