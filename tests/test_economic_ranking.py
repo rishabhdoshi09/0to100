@@ -60,3 +60,16 @@ def test_rejects_incomplete_denominator_future_overlap_and_real_ranking():
     with pytest.raises(ValueError, match="common execution"):
         rank_fixture({"first": base, "second": replace(base, protocol=Protocol("b" * 64, 5))},
                      as_of=AS_OF, minimum_periods=3)
+
+
+def test_ranking_refuses_pruned_denominator_and_verifies_no_fill_economics():
+    base = cohort([.02, .02, .02])
+    smaller = replace(base, eligible=base.eligible[1:], outcomes=base.outcomes[1:])
+    with pytest.raises(ValueError, match="denominator"):
+        rank_fixture({"base": base, "smaller": smaller}, as_of=AS_OF, minimum_periods=3)
+    unfilled = replace(base, outcomes=tuple(replace(row, state="UNFILLED", gross=None, cost=None)
+                                           for row in base.outcomes))
+    result = estimate(unfilled, as_of=AS_OF, minimum_periods=3, cash_hurdle=.005)
+    assert result["entry_frequency"] == 0
+    assert result["positive_net_given_fill_frequency"] is None
+    assert result["net_payoff_above_cash"] == -.005

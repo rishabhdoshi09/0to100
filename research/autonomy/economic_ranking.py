@@ -86,7 +86,7 @@ def estimate(cohort: Cohort, *, as_of: date, minimum_periods: int, cash_hurdle: 
               "eligible": len(expected), "periods": len(dates), "missing": missing,
               "filled": filled, "unfilled": len(expected) - missing - filled,
               "promotion_eligible": False, "affects_selection": False}
-    if missing or len(dates) < minimum_periods or not filled:
+    if missing or len(dates) < minimum_periods:
         return report
 
     net = {day: [row.gross - row.cost for row in rows if row.state == "FILLED"]
@@ -96,8 +96,9 @@ def estimate(cohort: Cohort, *, as_of: date, minimum_periods: int, cash_hurdle: 
     payoffs = [sum(net[day]) / len(rows) - cash_hurdle for day, rows in dates.items()]
     downside = [sum(min(value, 0.) for value in net[day]) / len(rows) for day, rows in dates.items()]
     worst_leave_one = (fsum(payoffs) - max(payoffs)) / (len(payoffs) - 1)
-    return {**report, "status": "DESCRIPTIVE_ONLY", "entry_frequency": mean(fill_rates),
-            "positive_net_given_fill_frequency": mean(positive_rates) / mean(fill_rates),
+    entry_frequency = mean(fill_rates)
+    return {**report, "status": "DESCRIPTIVE_ONLY", "entry_frequency": entry_frequency,
+            "positive_net_given_fill_frequency": mean(positive_rates) / entry_frequency if filled else None,
             "net_payoff_above_cash": mean(payoffs), "downside_contribution": mean(downside),
             "worst_leave_one_period_mean": worst_leave_one}
 
@@ -107,9 +108,9 @@ def rank_fixture(cohorts: dict[str, Cohort], *, as_of: date, minimum_periods: in
     """Exercise ordering only on fixtures. Real evidence needs independent validation."""
     if any(cohort.source != "FIXTURE_COUNTERFACTUAL" for cohort in cohorts.values()):
         raise ValueError("Economic ranking is fixture-only")
-    if len({(cohort.protocol, cohort.model_version, frozenset(day for _, day in cohort.eligible))
+    if len({(cohort.protocol, cohort.model_version, frozenset(cohort.eligible))
             for cohort in cohorts.values()}) > 1:
-        raise ValueError("Ranking requires a common execution protocol and formation periods")
+        raise ValueError("Ranking requires a common execution protocol and frozen eligible denominator")
     reports = [(key, estimate(cohort, as_of=as_of, minimum_periods=minimum_periods,
                               cash_hurdle=cash_hurdle)) for key, cohort in cohorts.items()]
     return sorted(reports, key=lambda item: (-item[1].get("worst_leave_one_period_mean", float("-inf")), item[0]))
