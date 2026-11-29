@@ -6,7 +6,7 @@ look.** No outcome after day0+1 of any event has been computed. The runner
 `authorization.json` bound to the protocol hash, refuses reserved-period
 input, and claims the single look atomically before computing anything.
 
-Protocol + runner source SHA-256: **`29f8c9d79fa50e2411a3ffc4f2748123c7cec8c4fea7e6adebb314b7e56cf717`**
+Protocol + runner source SHA-256: **`800cac257c5b6e1dcbadd08d780b37cd8c8e0d21031cad95335fb5360bc10dcf`**
 (printed by `python -c "from research.events import ear_study as e; print(e.protocol_sha256())"`).
 Any code change produces a new hash and voids an authorization for the old one.
 A real-data `preflight()` (no EARs, no outcomes, no claim) passed on 29 Nov:
@@ -112,9 +112,18 @@ non-information noise.
 strictly earlier; opening buys cannot dilute an overnight loss; exits are
 charged at their close; market-wide missing sessions do not freeze positions;
 reserved input and second or concurrent looks are refused; dividend days
-match an identical basket; untradeable holdings are never sold; fees follow
-executed notional. Two independent reviews: QT-01…QT-09 and EAR-10…EAR-17,
-every finding reproduced as a failing test and fixed (22 tests).
+match an identical basket; untradeable holdings are never sold; fees and
+equal-weight targets are solved jointly on executed notional; a missing exit
+session keeps its date; panels too short to evaluate are refused before the
+claim. Three independent review rounds — QT-01…09, EAR-10…17, EAR-18…22 —
+every finding reproduced as a failing test and fixed (27 tests).
+
+**Residual risk, stated plainly.** Each round found fewer and smaller defects
+(9 → 8 → 5; the last round's P0 concerns an exit landing exactly on one of five
+missing sessions). I stopped the loop by decision: another round would likely
+find further rare edge cases, not systematic bias. The real-data preflight
+bounds the input side; the remaining exposure is an undiscovered accounting
+edge case affecting a small number of positions.
 
 ## What authorization means
 

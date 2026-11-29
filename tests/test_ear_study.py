@@ -217,7 +217,7 @@ def test_fees_on_executed_notional_at_open_and_close():
     syms = [f"S{i}" for i in range(12)]                                 # QT-06 / EAR-15
     days, zero, status = _frames(30, syms)
     d = ear.simulate(_pos(syms, [5] * 12, [14] * 12), zero, zero, zero, status, pd.Series(0.0, index=days), 0.0016)
-    assert d["cost"].iloc[5] == pytest.approx(0.0016)
+    assert d["cost"].iloc[5] == pytest.approx(0.0016 / 1.0016)   # buys funded net of their own fee (EAR-21)
     assert d["cost"].iloc[14] == pytest.approx(0.0016)       # sale of the full book at the exit close
     one, z1, s1 = _frames(2, ["A"])
     intra = z1.copy()
@@ -302,3 +302,75 @@ def test_preflight_runs_every_input_check_without_claiming_or_computing_outcomes
     bad.loc[bad.index[5000], "ret"] += 0.01                 # a return that its legs cannot explain
     with pytest.raises(ValueError, match="reconcile"):
         ear.preflight(bad, bars, events)
+
+
+# ------------------------------------------- final narrow review (EAR-18..22) --
+def test_missing_exit_session_keeps_its_scheduled_date(tmp_path):
+    days, rets, bars, events = _review_panel()                          # EAR-18
+    missing, resume = days[[301, 302]]
+    rets = rets.loc[rets["date"].ne(missing)].copy()
+    bars = bars.loc[bars["date"].ne(missing)]
+    rets.loc[rets["date"].eq(resume), ["ret", "gap_ret"]] = np.nan
+    rets.loc[rets["date"].eq(resume), "status"] = ear.MARKET_GAP
+    _authorize(tmp_path)
+    res = ear.run(tmp_path, returns=rets, bars=bars, events=events)
+    assert res["selected_entered"] == 1
+    assert res["exit_unavailable_minus_30pct"] < res["base"]["mean_monthly_net_excess"]
+
+
+def test_same_issuer_resumption_marks_through_a_missing_bar(tmp_path, monkeypatch):
+    days, rets, bars, events = _review_panel()                          # EAR-19
+    missing, resume = days[[260, 261]]
+    rets = rets.loc[~(rets["symbol"].eq("S0500") & rets["date"].eq(missing))].copy()
+    bars = bars.loc[~(bars["symbol"].eq("S0500") & bars["date"].eq(missing))].copy()
+    rets.loc[rets["symbol"].eq("S0500") & rets["date"].eq(resume), ["ret", "gap_ret"]] = 0.10
+    bars.loc[bars["symbol"].eq("S0500") & bars["date"].ge(resume), ["open", "close"]] *= 1.10
+    simulate, seen = ear.simulate, []
+
+    def capture(positions, *args, **kwargs):
+        daily = simulate(positions, *args, **kwargs)
+        if positions["symbol"].tolist() == ["S0500"] and args[-1] == 0.0:
+            seen.append(daily.loc[resume, "net"])
+        return daily
+
+    monkeypatch.setattr(ear, "simulate", capture)
+    _authorize(tmp_path)
+    ear.run(tmp_path, returns=rets, bars=bars, events=events)
+    assert seen and seen[0] == pytest.approx(0.10)
+
+
+def test_basket_intraday_fallback_requires_a_market_gap():
+    days = pd.bdate_range("2023-01-02", periods=62)                      # EAR-20
+    changes = np.zeros((len(days), 1))
+    changes[-1, 0] = 0.10
+    rets, bars = _long(changes, days, ["S001"])
+    last = rets["date"].eq(days[-1])
+    rets.loc[last, ["ret", "gap_ret"]] = np.nan
+    rets.loc[last, "status"] = "UNRESOLVED_ACTION"
+    R, G, I, S, _, _, T, _, _, _, eq, PG, DY, opened, closed, _, gap_day = ear._prepare(rets, bars)
+    basket, _, gap, _ = ear.basket_returns(R, ear.eligibility(R, eq, T), G, I, gap_day)
+    daily = ear.simulate(_pos(["S001"], [60], [61]), PG, I, DY, S, basket, 0.0,
+                         basket_gap=gap, open_ok=opened, close_ok=closed)
+    assert daily["net"].iloc[-1] == 0.0
+    assert pd.isna(basket.iloc[-1])
+
+
+def test_close_rebalance_charges_fees_on_the_funded_purchase():
+    days, zero, status = _frames(3, ["A", "B"])                         # EAR-21
+    c = 0.0016
+    daily = ear.simulate(_pos(["A", "B"], [0, 0], [2, 1]), zero, zero, zero, status, pd.Series(0.0, index=days), c)
+    purchase = 0.5 * (1 - c) / (1 + c)
+    expected_fee = c * (0.5 + purchase)
+    assert daily.loc[days[1], "cost"] == pytest.approx(expected_fee)
+    assert daily.loc[days[1], "net"] == pytest.approx(-expected_fee)
+
+
+def test_short_panel_is_rejected_before_claim(tmp_path):
+    days = pd.bdate_range("2023-01-02", periods=250)                     # EAR-22
+    rets, bars = _long(np.zeros((len(days), 1)), days, ["S001"])
+    events = pd.DataFrame([{"isin": bars["isin"].iloc[0], "trading_symbol": "S001",
+                            "day0": days[100], "release_bucket": "PRE_OPEN"}])
+    _authorize(tmp_path)
+    with pytest.raises(ValueError, match="burn-in"):
+        ear.run(tmp_path, returns=rets, bars=bars, events=events)
+    assert not (tmp_path / "claim.lock").exists()
