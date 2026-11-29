@@ -438,7 +438,8 @@ def seen(path: str | Path, scope: str, observation_key: str) -> bool:
             conn.close()
 
 
-def distinct_sessions(path: str | Path, scope: str) -> int:
+def distinct_sessions(path: str | Path, scope: str, *, applying_key: str = "") -> int:
+    """Count committed sessions and the observation currently being applied."""
     target = Path(path)
     if not target.exists():
         return 0
@@ -446,8 +447,9 @@ def distinct_sessions(path: str | Path, scope: str) -> int:
         conn = _connect(target)
         try:
             row = conn.execute(
-                "SELECT COUNT(DISTINCT session) FROM observations WHERE scope=? AND session<>''",
-                (str(scope),),
+                "SELECT COUNT(DISTINCT session) FROM observations WHERE scope=? AND session<>'' "
+                "AND (state<>? OR observation_key=?)",
+                (str(scope), CLAIMED, applying_key),
             ).fetchone()
             return int(row[0] or 0)
         finally:

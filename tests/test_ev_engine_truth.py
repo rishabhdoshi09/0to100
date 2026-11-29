@@ -100,7 +100,7 @@ def test_stale_ev_card_says_unproven_not_negative():
     assert label == "Unproven" and "2026-07-23" in detail
     assert _ev_method(row)["status"] == "unknown"
     fresh = dict(row, ev_stale=False)
-    assert expected_payoff(fresh)[0] == "Negative"
+    assert expected_payoff(fresh)[0] == "Unproven"
     assert _ev_method(fresh)["status"] == "fail"
 
 

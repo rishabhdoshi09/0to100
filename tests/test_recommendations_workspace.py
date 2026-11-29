@@ -480,7 +480,8 @@ def test_buy_zone_requires_real_entry_and_uses_atr_when_present():
     assert label == "Unproven"
     assert "30" in detail
     assert expected_payoff({"ev_n": 80, "ev_lb_pct": 1.4, "ev_conf": "HIGH"})[0] == "Positive"
-    assert expected_payoff({"ev_n": 80, "ev_lb_pct": -0.8, "ev_conf": "MEDIUM"})[0] == "Negative"
+    label, detail = expected_payoff({"ev_n": 80, "ev_lb_pct": -0.8, "ev_pct": 1.2, "ev_conf": "MEDIUM"})
+    assert label == "Unproven" and "-0.8%" in detail
     assert expected_payoff({"ev_n": 12, "ev_lb_pct": 9.9, "ev_conf": "HIGH"})[0] == "Unproven"
     assert evidence_strength({"ev_n": 80, "ev_conf": "HIGH"}) == "Strong"
     assert evidence_strength({"ev_n": 80, "ev_conf": "MEDIUM"}) == "Moderate"

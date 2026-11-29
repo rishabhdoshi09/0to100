@@ -131,12 +131,7 @@ def _status_for(
     # source classification broad so a renamed historical lane (for example
     # historical_replay or decision_simulation) cannot accidentally promote
     # merely by accumulating samples.
-    source_key = str(source or "").strip().lower()
-    historical_only = any(
-        token in source_key
-        for token in ("backtest", "historical", "replay", "simulation")
-    )
-    if historical_only:
+    if is_historical_source(source):
         if n >= n_eli:
             return EXPERIMENTAL
         return OBSERVING
@@ -151,6 +146,30 @@ def _status_for(
     if status == ELIGIBLE and covered < s_eli:
         status = EXPERIMENTAL
     return status
+
+
+def is_historical_source(source: Any) -> bool:
+    source_key = str(source or "").strip().lower()
+    return any(token in source_key for token in ("backtest", "historical", "replay", "simulation"))
+
+
+def _policy_source_conflict(existing: Mapping[str, Any] | None, source: str) -> bool:
+    if existing is None:
+        return False
+    previous = existing.get("evidence_source")
+    return (
+        is_historical_source(previous) != is_historical_source(source)
+        or (previous == HISTORICAL_COMPARISON_SOURCE) != (source == HISTORICAL_COMPARISON_SOURCE)
+    )
+
+
+def is_reproduced_historical_prior(row: Mapping[str, Any]) -> bool:
+    return (
+        row.get("evidence_source") == "backtest_reproduced"
+        and str(row.get("policy_id") or "").startswith("HIST_SETUP::")
+        and row.get("production_status") == ELIGIBLE
+        and row.get("historical_reproduced_positive") is True
+    )
 
 
 def upsert_policy(
@@ -182,6 +201,8 @@ def upsert_policy(
         sessions=sessions,
     )
     existing = next((p for p in policies if p.get("policy_id") == policy_id), None)
+    if _policy_source_conflict(existing, source):
+        raise ValueError("Incompatible evidence sources cannot share a policy")
     version = int((existing or {}).get("version") or 0) + 1
     first_seen = str((existing or {}).get("first_seen") or datetime.now(timezone.utc).isoformat())
     regimes = list((existing or {}).get("regimes_tested") or [])
@@ -189,8 +210,6 @@ def upsert_policy(
     if regime and regime not in regimes:
         regimes.append(regime)
     affects = extra_payload.pop("affects_selection", True)
-    if source == HISTORICAL_COMPARISON_SOURCE:
-        affects = False
     row = {
         "policy_id": policy_id,
         "version": version,
@@ -220,6 +239,9 @@ def upsert_policy(
         "live_locked": True,
         **extra_payload,
     }
+    row.update(policy_id=policy_id, evidence_source=source, live_locked=True)
+    if is_historical_source(source) and not is_reproduced_historical_prior(row):
+        row.update(affects_selection=False, production_status=status, confidence="INSUFFICIENT_EVIDENCE")
     policies = [p for p in policies if p.get("policy_id") != policy_id]
     policies.append(row)
     store["policies"] = sorted(policies, key=lambda p: str(p.get("policy_id") or ""))
@@ -269,6 +291,10 @@ def record_measured_outcome(
     # replays; it no longer silently becomes a permanent duplicate.
     with LO.writer_lock(ledger):
         _recover_locked(path, floors, ledger)
+        existing = next((p for p in (load_policies(path).get("policies") or [])
+                         if isinstance(p, Mapping) and p.get("policy_id") == policy_id), None)
+        if _policy_source_conflict(existing, source):
+            raise ValueError("Incompatible evidence sources cannot share a policy")
         if not LO.claim(ledger, policy_id, key, session_day, payload=args):
             store = load_policies(path)
             existing = next((dict(p) for p in (store.get("policies") or [])
@@ -299,7 +325,10 @@ def locked_upsert_policy(**kwargs) -> dict[str, Any]:
     """upsert_policy under the learning writer lock, for writers outside record_measured_outcome (L-04)."""
     from product import learning_observations as LO
 
-    with LO.writer_lock(LO.ledger_path_for(policy_path(kwargs.get("path")))):
+    path = kwargs.get("path")
+    ledger = LO.ledger_path_for(policy_path(path))
+    with LO.writer_lock(ledger):
+        _recover_locked(path, kwargs.get("floors"), ledger)
         return upsert_policy(**kwargs)
 
 
@@ -349,6 +378,9 @@ def _recover_locked(path, floors, ledger) -> dict[str, int]:
         store = load_policies(path)
         existing = next((dict(p) for p in (store.get("policies") or [])
                          if p.get("policy_id") == row["scope"]), None)
+        if _policy_source_conflict(existing, payload["source"]):
+            out["corrupt"] += 1
+            continue
         if existing and str(existing.get("last_observation_key") or "") == str(row["observation_key"]):
             out["confirmed"] += 1              # the apply landed before the crash
         else:
@@ -370,7 +402,7 @@ def _apply_measured(*, path, floors, ledger, observation_key: str, policy_id: st
         (dict(p) for p in (store.get("policies") or []) if p.get("policy_id") == policy_id),
         None,
     )
-    sessions = LO.distinct_sessions(ledger, policy_id)
+    sessions = LO.distinct_sessions(ledger, policy_id, applying_key=observation_key)
     n_old = int((existing or {}).get("sample_size") or 0)
     mean_old = float((existing or {}).get("expectancy_R") or 0.0)
     n = n_old + 1

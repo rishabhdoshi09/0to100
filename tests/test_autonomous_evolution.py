@@ -24,6 +24,7 @@ def _buy(setup: str, r_value: float) -> dict:
 def _historical_policy(setup: str = "VCP", score: float = 72.0) -> dict:
     return {
         "policy_id": f"HIST_SETUP::{setup}",
+        "evidence_source": "backtest_reproduced",
         "dimension": "setup",
         "bucket": setup,
         "sample_size": 30,

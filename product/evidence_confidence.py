@@ -10,6 +10,8 @@ from __future__ import annotations
 import math
 from typing import Any, Mapping, Sequence
 
+from product.learning_policy_store import is_reproduced_historical_prior
+
 
 def _setup(candidate: Mapping[str, Any]) -> str:
     return str(
@@ -41,7 +43,7 @@ def confidence_from_policies(
         not generation_fingerprint
         or (hist_generation and hist_generation == generation_fingerprint)
     )
-    hist_ready = bool(hist.get("historical_reproduced_positive") and generation_match)
+    hist_ready = bool(is_reproduced_historical_prior(hist) and generation_match)
     hist_score = float(hist.get("historical_confidence_score") or 0.0)
 
     source = str(raw_forward.get("evidence_source") or "")

@@ -101,7 +101,7 @@ def buy_zone(row: Mapping[str, Any]) -> tuple[float | None, float | None]:
 
 
 def expected_payoff(row: Mapping[str, Any]) -> tuple[str, str]:
-    """Positive / Negative / Unproven from conservative EV only."""
+    """Report whether the historical lower bound supports positive modeled payoff."""
     n = row.get("ev_n")
     lb = row.get("ev_lb_pct")
     try:
@@ -125,9 +125,7 @@ def expected_payoff(row: Mapping[str, Any]) -> tuple[str, str]:
         )
     if lb_f > 0:
         return "Positive", detail
-    if lb_f < 0:
-        return "Negative", detail
-    return "Unproven", detail + " — bound sits at zero."
+    return "Unproven", detail + ". Positive payoff is unproven."
 
 
 def evidence_strength(row: Mapping[str, Any]) -> str:

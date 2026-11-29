@@ -28,6 +28,8 @@ from product.learning_policy_store import (
     ELIGIBLE,
     EXPERIMENTAL,
     HISTORICAL_COMPARISON_SOURCE,
+    is_historical_source,
+    is_reproduced_historical_prior,
     load_policies,
 )
 
@@ -227,15 +229,11 @@ def evaluate_policies(
         if status not in {ACTIVE, ELIGIBLE, EXPERIMENTAL}:
             continue
         source = str(policy.get("evidence_source") or "")
-        if source == HISTORICAL_COMPARISON_SOURCE and not (
+        allowed_comparison = source == HISTORICAL_COMPARISON_SOURCE and (
             isolated_historical_comparison and injected and not enforce_history
-        ):
+        )
+        if is_historical_source(source) and not (allowed_comparison or is_reproduced_historical_prior(policy)):
             continue
-        # Backtest never self-activates. Reproduced history may be ELIGIBLE for
-        # paper exploration but remains live-locked.
-        if source.startswith("backtest") and status == ACTIVE:
-            status = ELIGIBLE
-            policy = {**policy, "production_status": status, "note": "backtest cannot self-activate"}
         dimension = str(policy.get("dimension") or "")
         bucket = str(policy.get("bucket") or "")
         if not dimension or not bucket:
