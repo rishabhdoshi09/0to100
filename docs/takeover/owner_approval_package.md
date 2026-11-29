@@ -1,5 +1,43 @@
 # Owner approval package — 29 Nov 2026
 
+## Cycle 3 status (read this first)
+
+**Decided earlier:**
+- H-EAR-01 look: authorized, spent, INCONCLUSIVE.
+- Collector: activated, then upgraded to `2804934b` with exact-SHA CI and
+  Product Acceptance both green.
+- 2010–2019 backfill: approved and done; 4 missing sessions completed from the
+  same archive.
+- H-INS-01 look: authorized, spent, INCONCLUSIVE.
+- Backup destination: you chose "decide later".
+
+**Nothing new is requested tonight.** Two items will come to you, each once:
+
+**A · Collector redeploy (coming, not yet).** It covers three things:
+- the daily SEBI-PIT log;
+- a restructure that runs the optional exchange logs **after** every freeze,
+  under a wall-clock budget, which also closes a latent freeze risk in today's
+  Integrated Filing log;
+- the stricter `verify`.
+
+It is reviewed independently, with 9 findings, all reproduced and fixed with
+tests. My recommendation: keep `2804934b` running through the first unattended
+freeze (Mon), h=1 maturation (Tue) and the 5-session soak (Fri). Then request
+the redeploy with exact-SHA CI plus a disposable-root rehearsal, so the first
+prospective evidence comes from one unchanged, verified build. Note that NSE's
+insider endpoint has been silent since 2 May 2026. Until a successor is
+verified, the PIT half only records that outage.
+
+**B · H-INS-02 historical look (later).** This is a persistence test of
+insider purchases on the untouched 2015–2019 sample. It needs the 2014–2019
+panel admitted under its own gate, a reviewed runner and a frozen hash first.
+
+**Still yours whenever convenient:** item 3 (Kite login and quote check), item 4
+(backup destination), item 5 (power).
+
+---
+
+
 Everything below needs your words. I did none of it. Each item is independent:
 approve any subset. Reply with the item number and **"approve"** (or edits).
 Nothing here touches live money; the live interlock stays HARD-LOCKED.
