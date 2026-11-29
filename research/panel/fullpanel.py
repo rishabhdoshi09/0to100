@@ -445,9 +445,11 @@ def daily_returns(panel: pd.DataFrame, actions: dict[str, pd.DataFrame],
 
 
 def panel_digest(sessions: list[ArchiveSession], action_payload_digests: list[str],
-                 identity_digests: list[str]) -> str:
-    """One identity for every input byte the panel was built from."""
+                 identity_digests: list[str], supplement_digests: list[str] | None = None) -> str:
+    """One identity for every input byte the panel was built from (supplements included)."""
     h = hashlib.sha256()
+    for d in sorted(supplement_digests or []):
+        h.update(f"supplement:{d}\n".encode())
     for s in sessions:
         h.update(f"{s.session}:{s.sha256}\n".encode())
     for d in sorted(action_payload_digests):
@@ -456,3 +458,117 @@ def panel_digest(sessions: list[ArchiveSession], action_payload_digests: list[st
         h.update(f"id:{d}\n".encode())
     h.update(f"reserve:{RESERVE_BOUNDARY}\n".encode())
     return h.hexdigest()
+
+
+# ------------------------------------------------- legacy CM bhavcopy era ---
+def _read_cm_rows(path) -> tuple[date, pd.DataFrame]:
+    """Content date and ordinary-series rows of an official CM bhavcopy ZIP (legacy or UDiFF)."""
+    with zipfile.ZipFile(path) as archive:
+        (name,) = archive.namelist()
+        frame = pd.read_csv(io.BytesIO(archive.read(name)), dtype=str)
+    frame.columns = [c.strip() for c in frame.columns]
+    if "TckrSymb" in frame.columns:               # UDiFF
+        m = {"TckrSymb": "symbol", "SctySrs": "series", "PrvsClsgPric": "prev_close", "OpnPric": "open",
+             "HghPric": "high", "LwPric": "low", "ClsPric": "close", "TtlTradgVol": "volume",
+             "TtlTrfVal": "value", "TtlNbOfTxsExctd": "trades", "ISIN": "isin", "TradDt": "stamp"}
+        fmt = "%Y-%m-%d"
+    else:                                          # legacy
+        m = {"SYMBOL": "symbol", "SERIES": "series", "PREVCLOSE": "prev_close", "OPEN": "open", "HIGH": "high",
+             "LOW": "low", "CLOSE": "close", "TOTTRDQTY": "volume", "TOTTRDVAL": "value",
+             "TOTALTRADES": "trades", "ISIN": "isin", "TIMESTAMP": "stamp"}
+        fmt = "%d-%b-%Y"
+    frame = frame[[c for c in m if c in frame.columns]].rename(columns=m)
+    for col in ("symbol", "series", "stamp"):
+        frame[col] = frame[col].str.strip()
+    stamps = set(frame["stamp"].dropna())
+    if len(stamps) != 1:
+        raise PanelIntegrityError(f"{Path(path).name}: {len(stamps)} content dates")
+    day = datetime.strptime(stamps.pop().title(), fmt).date()
+    frame = frame[frame["series"].isin(ORDINARY_SERIES)].copy()
+    for col in ("prev_close", "open", "high", "low", "close", "volume", "value", "trades"):
+        frame[col] = pd.to_numeric(frame[col], errors="coerce") if col in frame.columns else np.nan
+    frame["turnover_lacs"] = frame["value"] / 1e5
+    frame["deliv_qty"] = np.nan
+    frame["deliv_pct"] = np.nan
+    if "isin" not in frame.columns:
+        frame["isin"] = None
+    keep = ["symbol", "series", "prev_close", "open", "high", "low", "close", "volume", "turnover_lacs", "trades",
+            "deliv_qty", "deliv_pct", "isin"]
+    return day, frame[keep]
+
+
+def index_cm_archives(directory, *, start: date, end: date) -> list[ArchiveSession]:
+    """Content-date official CM ZIPs; byte-identical replays collapse; conflicting payloads raise."""
+    _guard_reserve(end)
+    by_day: dict[date, list] = {}
+    for path in sorted(Path(directory).glob("*.zip")):
+        raw = path.read_bytes()
+        try:
+            day, _ = _read_cm_rows(path)
+        except (zipfile.BadZipFile, ValueError, KeyError):
+            continue
+        if start <= day <= end:
+            by_day.setdefault(day, []).append((hashlib.sha256(raw).hexdigest(), path.name, path))
+    out = []
+    for day in sorted(by_day):
+        rows = sorted(by_day[day], key=lambda r: r[1])
+        if len({r[0] for r in rows}) != 1:
+            raise PanelIntegrityError(f"{day}: different CM payloads claim this session")
+        out.append(ArchiveSession(day, rows[0][2], rows[0][0], tuple(r[1] for r in rows[1:])))
+    return out
+
+
+def load_cm_panel(sessions: list[ArchiveSession]) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Panel rows (sec schema, no delivery) and SAME-DAY identity from CM archives."""
+    frames, ident = [], []
+    for item in sessions:
+        day, frame = _read_cm_rows(item.path)
+        if frame["symbol"].duplicated().any():
+            raise PanelIntegrityError(f"{day}: one symbol in two ordinary series")
+        frame.insert(0, "date", pd.Timestamp(day))
+        frames.append(frame.drop(columns=["isin"]))
+        ident.append(frame[["date", "symbol", "isin"]].dropna(subset=["isin"]).rename(columns={"date": "as_of"}))
+    panel = pd.concat(frames, ignore_index=True).sort_values(["symbol", "date"], kind="mergesort")
+    identity = pd.concat(ident, ignore_index=True) if ident else pd.DataFrame(columns=["as_of", "symbol", "isin"])
+    return panel.reset_index(drop=True), identity.reset_index(drop=True)
+
+
+def supplement_from_cm(panel: pd.DataFrame, cm_paths) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Recover symbol-days that NSE's sec_bhavdata_full omitted but its CM bhavcopy carries.
+
+    A candidate row (ordinary series, symbol absent from the panel that day) is
+    admitted only when BOTH chains corroborate it: its PREV_CLOSE equals the
+    symbol's previous panel close, and the symbol's next panel PREV_CLOSE equals
+    its close.  Admitted rows have no delivery data and are tagged
+    ``source=CM_SUPPLEMENT``.  The input archives are never modified.
+    """
+    days = sorted(panel["date"].unique())
+    present = set(zip(panel["symbol"], panel["date"]))
+    by_sym = {s: g for s, g in panel[["symbol", "date", "close", "prev_close"]].groupby("symbol", sort=False)}
+    admitted, report = [], []
+    for path in cm_paths:
+        day, frame = _read_cm_rows(path)
+        ts = pd.Timestamp(day)
+        if ts not in set(days):
+            report.append({"file": Path(path).name, "date": str(day), "status": "DATE_NOT_IN_PANEL"})
+            continue
+        n_ok = n_rej = 0
+        for r in frame.itertuples(index=False):
+            if (r.symbol, ts) in present or r.symbol not in by_sym:
+                continue
+            g = by_sym[r.symbol]
+            before, after = g[g["date"] < ts], g[g["date"] > ts]
+            ok = (len(before) and len(after)
+                  and abs(before["close"].iloc[-1] - r.prev_close) <= PRICE_TOL
+                  and abs(after["prev_close"].iloc[0] - r.close) <= PRICE_TOL)
+            if ok:
+                admitted.append({"date": ts, **{k: getattr(r, k) for k in frame.columns if k != "isin"}})
+                n_ok += 1
+            else:
+                n_rej += 1
+        report.append({"file": Path(path).name, "date": str(day), "admitted": n_ok, "rejected": n_rej})
+    if not admitted:
+        return panel.assign(source="SEC"), pd.DataFrame(report)
+    add = pd.DataFrame(admitted).assign(source="CM_SUPPLEMENT")
+    out = pd.concat([panel.assign(source="SEC"), add], ignore_index=True)
+    return out.sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True), pd.DataFrame(report)

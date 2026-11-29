@@ -14,7 +14,31 @@ import json
 from datetime import date
 from pathlib import Path
 
+import pandas as pd
+
 from research.panel import fullpanel as fp
+
+
+def _by_year(panel, rets, nonadj) -> dict:
+    """Completeness evidence per year: what an older period must show before admission."""
+    m = rets.merge(panel[["date", "symbol", "turnover_lacs"]], on=["date", "symbol"], how="left")
+    m["year"] = m["date"].dt.year
+    liquid = m["turnover_lacs"] >= 1000
+    out = {}
+    for y, g in m.groupby("year"):
+        lq = g[liquid.loc[g.index]]
+        names = lq["symbol"].nunique()
+        payers = lq.loc[lq["dividend"] > 0, "symbol"].nunique()
+        out[str(y)] = {"sessions": int(g["date"].nunique()), "symbols": int(g["symbol"].nunique()),
+                       "liquid_symbols": int(names),
+                       "non_adjacent_pairs": int((nonadj["date"].dt.year == y).sum()),
+                       "liquid_suspect_moves": int((lq["status"] == "SUSPECT_UNEXPLAINED_MOVE").sum()),
+                       "liquid_unresolved_actions": int((lq["status"] == "UNRESOLVED_ACTION").sum()),
+                       "factors_applied": int((g["factor"] != 1.0).sum()),
+                       "dividends_applied": int((g["dividend"] > 0).sum()),
+                       "liquid_dividend_payer_share": round(payers / names, 4) if names else None,
+                       "ok_share": round(float((g["status"] == "OK").mean()), 5)}
+    return out
 
 
 def main(argv=None) -> int:
@@ -25,13 +49,23 @@ def main(argv=None) -> int:
     ap.add_argument("--out", required=True)
     ap.add_argument("--start", default="2019-10-01")
     ap.add_argument("--end", default="2025-10-31")
+    ap.add_argument("--supplement-cm", help="official CM ZIPs used to recover symbol-days NSE's sec files omit")
+    ap.add_argument("--legacy-cm", help="build the panel from official CM ZIPs instead of sec archives (pre-2019 era)")
     a = ap.parse_args(argv)
     start, end = date.fromisoformat(a.start), date.fromisoformat(a.end)
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
 
-    sessions = fp.index_archives(a.archives, start=start, end=end)
-    panel = fp.load_panel(sessions)
+    supplement_report = None
+    if a.legacy_cm:
+        sessions = fp.index_cm_archives(a.legacy_cm, start=start, end=end)
+        panel, daily_identity = fp.load_cm_panel(sessions)
+    else:
+        sessions = fp.index_archives(a.archives, start=start, end=end)
+        panel = fp.load_panel(sessions)
+        daily_identity = None
+        if a.supplement_cm:
+            panel, supplement_report = fp.supplement_from_cm(panel, sorted(Path(a.supplement_cm).glob("cm_*.zip")))
     adjacency = fp.verify_adjacency(panel)
 
     ca_files = sorted(Path(a.actions).glob("ca_*.json"))
@@ -45,6 +79,10 @@ def main(argv=None) -> int:
     id_files = sorted(Path(a.identity).glob("cm_*.zip"))
     id_digests = [hashlib.sha256(f.read_bytes()).hexdigest() for f in id_files]
     identity = fp.read_identity(id_files)
+    if daily_identity is not None and len(daily_identity):
+        identity = (pd.concat([identity, daily_identity], ignore_index=True)
+                    .drop_duplicates(["as_of", "symbol"]).sort_values(["as_of", "symbol"]).reset_index(drop=True))
+        identity = identity.drop_duplicates(["as_of", "isin"])
     actions = fp.resolve_action_symbols(actions, identity)
     bars = fp.attach_identity(panel, identity)
     rets = fp.daily_returns(panel, actions, adjacency)
@@ -56,7 +94,10 @@ def main(argv=None) -> int:
 
     nonadj = adjacency[~adjacency["adjacent"]]
     report = {
-        "panel_sha256": fp.panel_digest(sessions, ca_digests, id_digests),
+        "panel_sha256": fp.panel_digest(sessions, ca_digests, id_digests,
+                                        [hashlib.sha256(f.read_bytes()).hexdigest()
+                                         for f in sorted(Path(a.supplement_cm).glob("cm_*.zip"))]
+                                        if a.supplement_cm and not a.legacy_cm else None),
         "reserve_boundary": str(fp.RESERVE_BOUNDARY),
         "sessions": len(sessions), "first": str(sessions[0].session), "last": str(sessions[-1].session),
         "replayed_filenames_collapsed": sum(len(s.replays) for s in sessions),
@@ -76,6 +117,9 @@ def main(argv=None) -> int:
                                               & (v["ex_date"] >= str(sessions[0].session))).sum())
                                       for k, v in actions.items()},
         "return_status": {k: int(v) for k, v in rets["status"].value_counts().items()},
+        "source": "LEGACY_CM" if a.legacy_cm else "SEC_BHAVDATA_FULL",
+        "supplement": supplement_report.to_dict("records") if supplement_report is not None else None,
+        "by_year": _by_year(panel, rets, nonadj),
     }
     (out / "integrity.json").write_text(json.dumps(report, indent=1))
     print(json.dumps({k: v for k, v in report.items() if k != "non_adjacent_pairs"}, indent=1))

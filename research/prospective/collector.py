@@ -564,7 +564,7 @@ def acquire(store: Store, d: date, source, now: datetime, cv: dict | None = None
                            calendar=calendar_says(d, cv or calendar_view()),
                            cm={"url": cm.url, "http": cm.status, "sha256": _sha(cm.body) if cm_ok else None,
                                "fetched_at": cm.fetched_at, "last_modified": cm.last_modified})
-            _acquire_events(store, d, source, receipt)
+            _acquire_events(store, d, source, receipt, now)
             return receipt
         if cd is not None and cd < d:
             verdict = calendar_says(d, cv or calendar_view())
@@ -581,7 +581,7 @@ def acquire(store: Store, d: date, source, now: datetime, cv: dict | None = None
     return receipt
 
 
-def _acquire_events(store: Store, d: date, source, receipt: dict) -> None:
+def _acquire_events(store: Store, d: date, source, receipt: dict, now: datetime) -> None:
     ca = source.api(CA_URL, {"index": "equities", "from_date": (d - timedelta(days=10)).strftime("%d-%m-%Y"),
                              "to_date": (d + timedelta(days=10)).strftime("%d-%m-%Y")})
     fr = source.api(FR_URL, {"index": "equities", "period": "Quarterly",
@@ -593,52 +593,92 @@ def _acquire_events(store: Store, d: date, source, receipt: dict) -> None:
             write_once(store.p("raw", sub, f"{d}.json.gz"), gzip.compress(item.body, mtime=0))
         receipt[key] = {"url": item.url, "http": item.status, "sha256": _sha(item.body) if ok else None,
                         "fetched_at": item.fetched_at}
-    receipt["if"] = _acquire_integrated(store, d, source)
+    if now >= freeze_deadline(d, store.cv) - timedelta(minutes=30):
+        receipt["if"] = {"deferred": "NEAR_FREEZE_DEADLINE"}      # the next window re-covers [d-3, d]
+        return
+    try:
+        receipt["if"] = _acquire_integrated(store, d, source)
+    except Exception as exc:                                       # results log must never cost a freeze
+        receipt["if"] = {"error": f"{type(exc).__name__}: {str(exc)[:160]}", "complete": False}
+
+
+def _filing_key(row: dict) -> str | None:
+    """One identity per filing document: exchange sequence id, else the XBRL document link."""
+    for k in ("seq_Id", "xbrl"):
+        v = row.get(k)
+        if isinstance(v, (str, int)) and str(v).strip():
+            return f"{k}:{str(v).strip()}"
+    return None
 
 
 def _acquire_integrated(store: Store, d: date, source) -> dict:
     """Every page of SEBI Integrated Filing results broadcast in [d-3, d], raw and write-once.
 
     The legacy results endpoint went almost silent once Integrated Filing began
-    (Mar-2025 quarter), so this is now the primary results clock.  Accounting:
-    each page's status, ``totalCount`` and digest are kept; ``complete`` is true
-    only when every page succeeded and the unique filings seen reach the largest
-    ``totalCount`` reported.  Overlapping 4-day windows mean the next session
-    re-covers a day whose pages failed.  This is an exchange record of when
-    results were broadcast; refetching it later never turns a missed freeze into
-    prospective evidence.
+    (Mar-2025 quarter), so this is now the primary results clock.  ``complete``
+    is claimed only when: every page parsed; ``totalCount`` is a real integer and
+    identical on every page; unique filing keys reach it; the page cap was not hit;
+    and a re-read of page 1 at the end matches the first read (the listing did not
+    shift while paging).  Page files are content-addressed so an interrupted and
+    retried acquisition never collides with earlier bytes.  Overlapping 4-day
+    windows re-cover any day left incomplete.  This is an exchange record of when
+    results were broadcast; refetching it never turns a missed freeze into
+    prospective evidence.  Failures here never block the freeze.
     """
-    pages, seen, totals = [], set(), []
+    pages, keys, totals, problems = [], set(), [], []
     window = {"from_date": (d - timedelta(days=3)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
-    for page in range(1, IF_MAX_PAGES + 1):
+
+    def fetch(page):
         item = source.api(IF_URL, {"index": "equities", "period_ended": "all", "type": IF_TYPE,
                                    **window, "page": page, "size": IF_PAGE_SIZE})
-        rec = {"page": page, "http": item.status, "fetched_at": item.fetched_at, "sha256": None, "rows": None,
-               "total": None}
+        rec = {"page": page, "http": item.status, "fetched_at": item.fetched_at}
         try:
             body = json.loads(item.body) if item.status == 200 else None
         except ValueError:
             body = None
         if not isinstance(body, dict) or not isinstance(body.get("data"), list):
-            rec["error"] = "UNREADABLE_PAGE"
-            pages.append(rec)
-            break
-        write_once(store.p("raw", "if", f"{d}-p{page:03d}.json.gz"), gzip.compress(item.body, mtime=0))
-        rows = body["data"]
+            return {**rec, "error": "UNREADABLE_PAGE"}, None, None
+        rows = [r for r in body["data"] if isinstance(r, dict)]
+        if len(rows) != len(body["data"]):
+            problems.append(f"NON_OBJECT_ROWS_PAGE_{page}")
         total = body.get("totalCount")
-        rec.update(sha256=_sha(item.body), rows=len(rows), total=total)
+        total = total if type(total) is int and total >= 0 else None
+        digest = _sha(item.body)
+        name = f"{d}-p{page:03d}-{digest[:12]}.json.gz"
+        write_once(store.p("raw", "if", name), gzip.compress(item.body, mtime=0))
+        page_keys = [_filing_key(r) for r in rows]
+        if any(k is None for k in page_keys):
+            problems.append(f"FILING_WITHOUT_ID_PAGE_{page}")
+        return {**rec, "file": name, "sha256": digest, "rows": len(rows), "total": total}, rows, page_keys
+
+    first_keys = None
+    for page in range(1, IF_MAX_PAGES + 1):
+        rec, rows, page_keys = fetch(page)
         pages.append(rec)
-        if isinstance(total, int):
-            totals.append(total)
-        for r in rows:
-            seen.add(str(r.get("seq_Id") or r.get("xbrl") or json.dumps(r, sort_keys=True)))
-        if not rows or (isinstance(total, int) and page * IF_PAGE_SIZE >= total):
+        if rows is None:
             break
+        if page == 1:
+            first_keys = page_keys
+        totals.append(rec["total"])
+        keys.update(k for k in page_keys if k)
+        if not rows or (rec["total"] is not None and page * IF_PAGE_SIZE >= rec["total"]):
+            break
+    truncated = len(pages) == IF_MAX_PAGES
+    stable = None
+    if pages and pages[0].get("error") is None and len(pages) > 1:
+        rec, rows, again = fetch(1)                # did the listing shift while we paged?
+        pages.append({**rec, "recheck": True})
+        stable = rows is not None and again == first_keys and rec.get("total") == totals[0]
+        if not stable:
+            problems.append("LISTING_CHANGED_DURING_PAGING")
     ok_pages = all(pg.get("error") is None for pg in pages)
-    expected = max(totals) if totals else None
-    return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(seen),
-            "expected": expected, "complete": bool(ok_pages and expected is not None and len(seen) >= expected),
-            "truncated_at_max_pages": len(pages) == IF_MAX_PAGES}
+    expected = totals[0] if totals and all(t == totals[0] for t in totals) else None
+    if totals and expected is None:
+        problems.append("TOTALCOUNT_CHANGED_OR_MISSING")
+    complete = bool(ok_pages and expected is not None and len(keys) >= expected and not truncated
+                    and stable is not False and not any(p.startswith("FILING_WITHOUT_ID") for p in problems))
+    return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(keys), "expected": expected,
+            "complete": complete, "truncated_at_max_pages": truncated, "problems": problems}
 
 
 def finalize_pending(store: Store, d: date, now: datetime, cv: dict | None = None) -> dict | None:
@@ -966,6 +1006,31 @@ def verify(root) -> dict:
         for f in store.p(sub).glob("*.json"):
             if (kind, f.name[:10]) not in seen:
                 problems.append(f"unchained record {sub}/{f.name}")
+    # every freeze binds its source receipt; every receipt binds its raw evidence
+    for f in store.p("freezes").glob("*.json"):
+        fz = json.loads(f.read_bytes())
+        rf = store.p("receipts", "source", f"{fz['session']}.json")
+        if not rf.exists() or _sha(rf.read_bytes()) != fz.get("source_receipt_sha256"):
+            problems.append(f"freeze {fz['session']} not bound to its source receipt")
+    for rf in store.p("receipts", "source").glob("*.json"):
+        rec = json.loads(rf.read_bytes())
+        if rec.get("status") != "SESSION":
+            continue
+        d = rec["date"]
+        checks = [("sec", store.p("raw", "sec", f"{d}.csv.gz"), True), ("cm", store.p("raw", "cm", f"{d}.zip"), False),
+                  ("ca", store.p("raw", "ca", f"{d}.json.gz"), True), ("fr", store.p("raw", "fr", f"{d}.json.gz"), True)]
+        for key, path, gz in checks:
+            want = (rec.get(key) or {}).get("sha256")
+            if want is None:
+                continue
+            got = _sha(gzip.decompress(path.read_bytes()) if gz else path.read_bytes()) if path.exists() else None
+            if got != want:
+                problems.append(f"raw {key} for {d} does not match its receipt")
+        for pg in (rec.get("if") or {}).get("pages", []):
+            if pg.get("file"):
+                path = store.p("raw", "if", pg["file"])
+                if not path.exists() or _sha(gzip.decompress(path.read_bytes())) != pg.get("sha256"):
+                    problems.append(f"raw integrated page {pg['file']} does not match its receipt")
     for f in store.p("outcomes").glob("*/*.json"):
         obj = json.loads(f.read_bytes())
         fz = store.p("freezes", f"{obj['session']}.json")

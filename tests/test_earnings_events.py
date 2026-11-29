@@ -76,3 +76,13 @@ def test_future_identity_cannot_remap_a_historical_event():
     event = pd.DataFrame({"isin": [isin], "symbol": ["REPORTED"], "day0": pd.to_datetime(["2025-10-30"])})
     out = e.map_symbol(event, identity).iloc[0]
     assert out["trading_symbol"] is None and out["identity_mapping"] == "UNMAPPED"
+
+
+def test_loader_keeps_amendments_and_collapses_only_identical_documents(tmp_path):
+    base = {"symbol": "AAA", "qe_Date": "30-SEP-2026", "type": "Integrated Filing- Financials",
+            "consolidated": "Consolidated", "seq_Id": "7", "broadcast_Date": "02-Nov-2026 18:05:00", "xbrl": "a.xml"}
+    amended = {**base, "xbrl": "a_rev.xml", "broadcast_Date": "05-Nov-2026 11:00:00", "revised_Date": "05-Nov-2026"}
+    for name, rows in (("w1.json", [base]), ("w2.json", [base, amended])):    # overlapping windows
+        (tmp_path / name).write_text(json.dumps({"data": rows}))
+    df = e.load_integrated(sorted(tmp_path.glob("w*.json")))
+    assert len(df) == 2 and set(df["doc"]) == {"a.xml", "a_rev.xml"}

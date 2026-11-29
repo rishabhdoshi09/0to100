@@ -299,12 +299,19 @@ def test_torn_chain_tail_is_repaired_before_recovery(tmp_path):
     (tmp_path / "log").mkdir()
     store = c.Store(tmp_path)
     d0, d1 = map(str, SESSIONS[:2])
-    first = c._enc({"prev_sha256": None})
+
+    def receipt(d):      # every real freeze binds a source receipt (verify checks it, RC-01)
+        body = c._enc({"date": d, "status": "NOT_A_SESSION"})
+        c.write_once(store.p("receipts", "source", f"{d}.json"), body)
+        return c._sha(body)
+
+    first = c._enc({"prev_sha256": None, "session": d0, "source_receipt_sha256": receipt(d0)})
     c.write_once(store.p("freezes", f"{d0}.json"), first)
     store.chain_append("FREEZE", d0, first)
     chain = store.p("chain.jsonl")
     chain.write_bytes(chain.read_bytes().removesuffix(b"\n"))      # complete object, no newline
-    c.write_once(store.p("freezes", f"{d1}.json"), c._enc({"prev_sha256": c._sha(first)}))
+    c.write_once(store.p("freezes", f"{d1}.json"), c._enc({"prev_sha256": c._sha(first), "session": d1,
+                                                         "source_receipt_sha256": receipt(d1)}))
     store.recover_chain()
     assert c.verify(tmp_path)["ok"]
     chain.write_bytes(chain.read_bytes() + b'{"seq": 2, "kin')          # half-written entry
@@ -326,8 +333,10 @@ def test_integrated_filing_results_are_paged_completely_and_accounted(tmp_path):
     c.tick(root, source=FakeSource(clock, integrated=_if_rows(230)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
     rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
     assert rec["complete"] and rec["unique_filings"] == 230 and rec["expected"] == 230
-    assert [pg["rows"] for pg in rec["pages"]] == [100, 100, 30]
-    assert sorted(x.name for x in (root / "raw/if").iterdir()) == [f"{SESSIONS[0]}-p00{i}.json.gz" for i in (1, 2, 3)]
+    assert [pg["rows"] for pg in rec["pages"] if not pg.get("recheck")] == [100, 100, 30]
+    assert rec["pages"][-1]["recheck"] and not rec["problems"]          # page 1 re-read: listing stable
+    names = sorted(x.name for x in (root / "raw/if").iterdir())          # content-addressed; re-read dedups
+    assert [n.split("-p")[1][:3] for n in names] == ["001", "002", "003"]
     from research.events import earnings
     loaded = earnings.load_integrated(sorted((root / "raw/if").iterdir()))
     assert len(loaded) == 230 and loaded["broadcast"].notna().all()
@@ -343,6 +352,101 @@ def test_a_failed_integrated_page_is_recorded_as_incomplete(tmp_path):
                  ephemeral_test=True, min_free_bytes=0)
     assert rep["frozen"]                                    # results-log gaps never block the freeze
     rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
-    assert not rec["complete"] and rec["pages"][-1] == {**rec["pages"][-1], "page": 2, "http": 503,
-                                                         "error": "UNREADABLE_PAGE"}
+    failed = [pg for pg in rec["pages"] if pg["page"] == 2]
+    assert not rec["complete"] and failed == [{**failed[0], "http": 503, "error": "UNREADABLE_PAGE"}]
     assert rec["unique_filings"] == 100
+
+
+class ShiftingSource(FakeSource):
+    """Integrated listing changes between page reads (RC-02)."""
+    def __init__(self, clock, pages_by_call):
+        super().__init__(clock)
+        self.pages_by_call, self.n = pages_by_call, 0
+
+    def api(self, url, params):
+        if url != c.IF_URL:
+            return super().api(url, params)
+        rows, total = self.pages_by_call[min(self.n, len(self.pages_by_call) - 1)]
+        self.n += 1
+        page, size = int(params["page"]), int(params["size"])
+        return self._f(url, 200, json.dumps({"data": rows[(page - 1) * size: page * size], "totalCount": total}).encode())
+
+
+def _store(tmp_path):
+    import types
+    return types.SimpleNamespace(p=lambda *a: tmp_path.joinpath(*a))
+
+
+def test_listing_shift_during_paging_is_never_certified_complete(tmp_path):
+    clock = Clock(evening(SESSIONS[0]))
+    first = _if_rows(101)
+    shifted = [r for r in _if_rows(103) if r["seq_Id"] != "99"]          # 99 removed, 101/102 added
+    rec = c._acquire_integrated(_store(tmp_path), SESSIONS[0], ShiftingSource(clock, [(first, 101), (shifted, 102),
+                                                                                    (shifted, 102)]))
+    assert not rec["complete"] and "LISTING_CHANGED_DURING_PAGING" in rec["problems"]
+
+
+def test_bad_totals_missing_ids_and_page_cap_are_not_complete(tmp_path, monkeypatch):
+    clock = Clock(evening(SESSIONS[0]))
+    st = _store(tmp_path)
+    src = ShiftingSource(clock, [([], False)])                         # totalCount false is not an int
+    assert c._acquire_integrated(st, SESSIONS[0], src)["complete"] is False
+    noid = [{"symbol": "S000"}, {"symbol": "S001"}]
+    rec = c._acquire_integrated(st, SESSIONS[1], ShiftingSource(clock, [(noid, 2)]))
+    assert not rec["complete"] and any(p.startswith("FILING_WITHOUT_ID") for p in rec["problems"])
+    monkeypatch.setattr(c, "IF_MAX_PAGES", 2)
+    rec = c._acquire_integrated(st, SESSIONS[2], ShiftingSource(clock, [(_if_rows(250), 200)]))
+    assert rec["truncated_at_max_pages"] and not rec["complete"]
+
+
+def test_malformed_rows_and_retries_never_crash_or_block_the_freeze(tmp_path):
+    clock = Clock(evening(SESSIONS[0]))
+    st = _store(tmp_path)
+    rec = c._acquire_integrated(st, SESSIONS[0], ShiftingSource(clock, [([None, _if_rows(1)[0]], 2)]))
+    assert "NON_OBJECT_ROWS_PAGE_1" in rec["problems"] and not rec["complete"]
+    c._acquire_integrated(st, SESSIONS[1], ShiftingSource(clock, [(_if_rows(3), 3)]))
+    c._acquire_integrated(st, SESSIONS[1], ShiftingSource(clock, [(_if_rows(4), 4)]))   # retry, new bytes
+    assert len(list((tmp_path / "raw/if").glob(f"{SESSIONS[1]}-p001-*.json.gz"))) == 2
+    hist = _history_dir(tmp_path / "h" if (tmp_path / "h").mkdir() is None else tmp_path)
+    root = tmp_path / "root"
+    _init(root, hist, SESSIONS[0], clock)
+
+    class Boom(FakeSource):
+        def api(self, url, params):
+            if url == c.IF_URL:
+                raise RuntimeError("endpoint exploded")
+            return super().api(url, params)
+
+    clock.t = evening(SESSIONS[0])
+    rep = c.tick(root, source=Boom(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["frozen"] and "error" in json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+
+
+def test_results_log_is_deferred_near_the_freeze_deadline(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    clock.t = datetime(2026, 11, 3, 8, 30, tzinfo=IST)               # 30 min before Nov 2's deadline
+    rep = c.tick(root, source=FakeSource(clock, integrated=_if_rows(5)), now=clock.t, ephemeral_test=True,
+                 min_free_bytes=0)
+    assert rep["frozen"]
+    assert json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"] == {
+        "deferred": "NEAR_FREEZE_DEADLINE"}
+
+
+def test_verify_detects_rewritten_raw_evidence_and_receipts(tmp_path):
+    import gzip
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:2], clock, integrated=_if_rows(5))
+    assert c.verify(root)["ok"]
+    page = sorted((root / "raw/if").iterdir())[0]
+    page.write_bytes(gzip.compress(b'{"data": [], "totalCount": 0}'))     # RC-01: substituted filing evidence
+    v = c.verify(root)
+    assert not v["ok"] and any("integrated page" in p for p in v["problems"])
+    rf = root / "receipts/source" / f"{SESSIONS[1]}.json"
+    rf.write_bytes(rf.read_bytes().replace(b'"SESSION"', b'"SESSION" ', 1))  # edited receipt
+    assert any("not bound to its source receipt" in p for p in c.verify(root)["problems"])

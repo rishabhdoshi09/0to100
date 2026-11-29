@@ -221,3 +221,56 @@ def test_future_identity_cannot_remap_a_historical_action():
                                          "subject": "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"}])
     f = fp.resolve_action_symbols(acts2, identity2)["factors"].iloc[0]
     assert f["symbol"] == "AAA" and f["mapping"] == "FORWARD_SAME_ISSUER"
+
+
+def _cm_zip(path, day, rows, isin=True, udiff=False):
+    import zipfile
+    if udiff:
+        head = "TradDt,TckrSymb,SctySrs,ISIN,OpnPric,HghPric,LwPric,ClsPric,PrvsClsgPric,TtlTradgVol,TtlTrfVal,TtlNbOfTxsExctd\n"
+        body = "".join(f"{day:%Y-%m-%d},{s},EQ,INE{i:03d}A01011,{o},{o},{o},{c},{p},10,1000000,5\n"
+                       for i, (s, p, o, c) in enumerate(rows))
+    else:
+        head = "SYMBOL,SERIES,OPEN,HIGH,LOW,CLOSE,LAST,PREVCLOSE,TOTTRDQTY,TOTTRDVAL,TIMESTAMP" + (",TOTALTRADES,ISIN\n" if isin else ",\n")
+        body = "".join(f"{s},EQ,{o},{o},{o},{c},{c},{p},10,1000000,{day:%d-%b-%Y}".upper()
+                       + (f",5,INE{i:03d}A01011\n" if isin else ",\n") for i, (s, p, o, c) in enumerate(rows))
+    with zipfile.ZipFile(path, "w") as z:
+        z.writestr("x.csv", head + body)
+    return path
+
+
+def test_cm_reader_handles_legacy_with_and_without_isin_and_udiff(tmp_path):
+    d = date(2012, 6, 15)
+    for kw in ({"isin": True}, {"isin": False}, {"udiff": True}):
+        day, f = fp._read_cm_rows(_cm_zip(tmp_path / "a.zip", d, [("AAA", 10, 10.5, 11)], **kw))
+        assert day == d and f.iloc[0]["close"] == 11 and f.iloc[0]["turnover_lacs"] == 10.0
+        assert (f.iloc[0]["isin"] is None) == (kw == {"isin": False})
+
+
+def test_cm_replays_collapse_and_identity_is_same_day(tmp_path):
+    d1, d2 = date(2012, 6, 14), date(2012, 6, 15)
+    _cm_zip(tmp_path / "cm_a.zip", d1, [("AAA", 10, 10, 10)])
+    _cm_zip(tmp_path / "cm_b.zip", d2, [("AAA", 10, 10, 11)])
+    (tmp_path / "cm_c.zip").write_bytes((tmp_path / "cm_b.zip").read_bytes())     # replay
+    sessions = fp.index_cm_archives(tmp_path, start=date(2012, 1, 1), end=date(2012, 12, 31))
+    assert [s.session for s in sessions] == [d1, d2] and sessions[1].replays == ("cm_c.zip",)
+    panel, ident = fp.load_cm_panel(sessions)
+    assert len(panel) == 2 and set(ident["as_of"]) == {pd.Timestamp(d1), pd.Timestamp(d2)}
+
+
+def test_supplement_admits_only_double_chain_corroborated_rows(tmp_path):
+    days = [date(2022, 3, 4), date(2022, 3, 7), date(2022, 3, 8)]
+    panel = pd.DataFrame({"date": pd.to_datetime([days[0], days[2], days[0], days[2]]),
+                          "symbol": ["GOOD", "GOOD", "BAD", "BAD"], "series": "EQ",
+                          "prev_close": [9.0, 12.0, 9.0, 12.0], "open": 10.0, "high": 10.0, "low": 10.0,
+                          "close": [10.0, 12.5, 10.0, 12.5], "volume": 1.0, "turnover_lacs": 1.0, "trades": 1.0,
+                          "deliv_qty": 1.0, "deliv_pct": 1.0})
+    filler = pd.DataFrame([{"date": pd.Timestamp(d), "symbol": f"F{i}", "series": "EQ", "prev_close": 1.0,
+                            "open": 1.0, "high": 1.0, "low": 1.0, "close": 1.0, "volume": 1.0, "turnover_lacs": 1.0,
+                            "trades": 1.0, "deliv_qty": 1.0, "deliv_pct": 1.0} for d in days for i in range(3)])
+    panel = pd.concat([panel, filler], ignore_index=True)    # the session exists; two names are missing
+    other = [(f"F{i}", 1, 1, 1) for i in range(3)]
+    z = _cm_zip(tmp_path / "cm.zip", days[1], [("GOOD", 10.0, 11, 12.0), ("BAD", 10.0, 11, 11.0)] + other)
+    out, rep = fp.supplement_from_cm(panel, [z])
+    added = out[out["source"] == "CM_SUPPLEMENT"]
+    assert list(added["symbol"]) == ["GOOD"]                 # BAD's close 11 != next PREV_CLOSE 12
+    assert rep.iloc[0]["admitted"] == 1 and rep.iloc[0]["rejected"] == 1
