@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import hashlib
 import json
 from datetime import date
@@ -19,9 +20,18 @@ import pandas as pd
 from research.panel import fullpanel as fp
 
 
+def _file_sha256(path) -> str:
+    h = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for block in iter(lambda: fh.read(1 << 20), b""):
+            h.update(block)
+    return h.hexdigest()
+
+
 def _by_year(panel, rets, nonadj) -> dict:
     """Completeness evidence per year: what an older period must show before admission."""
-    m = rets.merge(panel[["date", "symbol", "turnover_lacs"]], on=["date", "symbol"], how="left")
+    m = rets[["date", "symbol", "status", "factor", "dividend"]].merge(
+        panel[["date", "symbol", "turnover_lacs"]], on=["date", "symbol"], how="left")
     m["year"] = m["date"].dt.year
     liquid = m["turnover_lacs"] >= 1000
     out = {}
@@ -85,6 +95,8 @@ def main(argv=None) -> int:
         identity = identity.drop_duplicates(["as_of", "isin"])
     actions = fp.resolve_action_symbols(actions, identity)
     bars = fp.attach_identity(panel, identity)
+    del identity, daily_identity, raw_rows          # not needed below; keeps the build under the host's swap floor
+    gc.collect()
     rets = fp.daily_returns(panel, actions, adjacency)
 
     bars.to_parquet(out / "bars.parquet", index=False)
@@ -94,13 +106,19 @@ def main(argv=None) -> int:
 
     nonadj = adjacency[~adjacency["adjacent"]]
     written = sorted(out.glob("*.parquet"))
+    # Bounded memory: the report needs only scalars from ``bars``; free it
+    # before the by-year merge (the 2014-2019 build hit the host's swap floor here).
+    ordinary_rows = int(bars["ordinary"].sum())
+    del bars
+    gc.collect()
+    by_year = _by_year(panel, rets, nonadj)
     report = {
         # panel_sha256 identifies the INPUT bytes only (kept for continuity with
         # earlier bindings).  The same inputs built by a different parser give a
         # different panel, so the builder source and the written bytes are bound
         # separately; a protocol must bind all three.
         "builder_sha256": fp.builder_digest(),
-        "content_sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in written},
+        "content_sha256": {f.name: _file_sha256(f) for f in written},
         "panel_sha256": fp.panel_digest(sessions, ca_digests, id_digests,
                                         [hashlib.sha256(f.read_bytes()).hexdigest()
                                          for f in sorted(Path(a.supplement_cm).glob("cm_*.zip"))]
@@ -113,7 +131,7 @@ def main(argv=None) -> int:
                                 "share": round(float(r.share), 4), "continuing": int(r.continuing)}
                                for r in nonadj.itertuples()],
         "rows": int(len(panel)), "symbols": int(panel["symbol"].nunique()),
-        "ordinary_rows": int(bars["ordinary"].sum()),
+        "ordinary_rows": ordinary_rows,
         "identity_files": len(id_files), "action_payloads": len(ca_files),
         "actions": {k: int(len(v)) for k, v in actions.items()},
         "actions_resolved_to_historical_symbol": {
@@ -126,7 +144,7 @@ def main(argv=None) -> int:
         "return_status": {k: int(v) for k, v in rets["status"].value_counts().items()},
         "source": "LEGACY_CM" if a.legacy_cm else "SEC_BHAVDATA_FULL",
         "supplement": supplement_report.to_dict("records") if supplement_report is not None else None,
-        "by_year": _by_year(panel, rets, nonadj),
+        "by_year": by_year,
     }
     (out / "integrity.json").write_text(json.dumps(report, indent=1))
     print(json.dumps({k: v for k, v in report.items() if k != "non_adjacent_pairs"}, indent=1))

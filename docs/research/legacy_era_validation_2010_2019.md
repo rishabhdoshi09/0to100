@@ -55,3 +55,67 @@ returns**: 195 once-liquid names stop trading inside 2019–2025 (bank mergers o
 April 2020, renames such as TATAGLOBAL→TATACONSUM and NIITTECH→COFORGE, schemes).
 Their terminal value is the last close, not verified merger proceeds or bridged
 rename continuity.
+
+## Admission work, 29 Nov (cycle 3): 2014-01 → 2019-09
+
+**(a) Liquid suspect moves (10), adjudicated against the raw official CA payloads.**
+
+| Date | Symbol | Close ratio | Finding |
+| --- | --- | ---: | --- |
+| 2014-11-20 | SBIN | 0.102 | split 10→1 in the payload as "Face Value Split Rs.10/- To Re.1/- Per Share" — **parser miss** |
+| 2015-03-23 | GRANULES | 0.104 | split 10→1 ("Face Value Split Rs 10 To Rs 1") — parser miss |
+| 2016-11-11 | ICIL | 0.188 | split 10→2 ("Fv Splt Frm Rs 10 To Rs 2") — parser miss |
+| 2017-01-04 | JSWSTEEL | 0.099 | split 10→1 ("Fv Splt Frm Rs 10 To Re 1") — parser miss |
+| 2017-02-07 | DAAWAT | 0.108 | split 10→1, listed under today's ticker LTFOODS — parser miss |
+| 2016-03-16 | TIDEWATER | 0.243 | **no CA row in the official payload** (source gap). Stays SUSPECT and withheld |
+| 2018-09-21 | DHFL | 0.574 | genuine (no action) |
+| 2018-09-28 | INFIBEAM | 0.292 | genuine (no action) |
+| 2019-06-18 / 06-20 | JETAIRWAYS | 0.592 / 1.899 | genuine (no action) |
+
+The canonical parser could not read 2014–2017 spellings ("Fv Splt Frm", "Face
+Value Split Rs X To Re Y", "Bonus Issue 1 : 1", "Bonus - 1:2"). It is fixed in
+`research/panel/fullpanel.py::parse_share_count_subject` (commit `abb5af49`,
+verbatim-subject tests). Effect on the raw payloads:
+- legacy era: +39 factors, of which 22 fall in 2014–2019;
+- compound and non-equity bonus subjects are now withheld;
+- the same spelling family hit the **frozen 2020–2025 panel once**:
+  AJANTPHARM 22-Jun-2022 "Bonus- 1:2", a phantom −34.0% on a day marked OK.
+
+That defect sits below the 1.6× suspect threshold, so no check caught it. Bound
+on the spent looks, without re-running anything: at most one of H-EAR-01's
+~76 positions for one day, so ≤ 0.0074 pp/month on the mean against a bound gap
+of 0.27. H-INS-01 had no AJANTPHARM event; as one of ten controls the effect is
+≤ 0.001 pp/month. **Both verdicts stand.**
+
+**(b) Missing sessions.** 4 in 2014–2019, all from the backfill script. It skipped
+weekends (special sessions 22-Mar-2014, Budget 28-Feb-2015, Muhurat 30-Oct-2016)
+and never logged or retried one transport failure (27-Jul-2017). All four were
+fetched from the same official archive. Each chains to both neighbours with
+100% PREV_CLOSE agreement.
+
+**(c) Share-count completeness tests** (`completeness.py`, counts only):
+- **ISIN-change test.** A same-issuer ISIN change without a factor within 10
+  days was a missing-split candidate: 2014: 2, 2015: 2, **2016: 13**, 2017: 4,
+  2018: 2, 2019: 0. These counts are on the old-parser panel. The 2016 cluster
+  is the "Fv Splt Frm" spelling.
+- **Bonus-ratio test.** No-action moves within 2% of 1/(1 + a/b). The 0.80
+  ratio is excluded because it is NSE's 20% lower circuit, which price alone
+  cannot tell apart from a 1:4 bonus. Rate per 10k liquid symbol-days:
+  2014–2019 ran 1.4–6.0, against 1.0–1.8 in calm 2021–2025 and 9.7 in 2020.
+  Of the 166 candidates with ≥ ₹10 cr turnover, the only share-count event
+  found was MOTHERSUMI's 1:2 bonus (fixed). The rest fall on known stress days:
+  24 Aug 2015, 9 Nov 2016, the Sep–Oct 2018 NBFC crisis, and Feb 2019 in the
+  ADAG group. **They were not individually verified against news.**
+- **Limitation:** a missing 1:4 bonus is undetectable from prices.
+
+**(d) Dividends.** One probe of BSE's official CA API returned **403 Access
+Denied**, and it was not retried, so no independent official source is
+reachable from this host. As a substitute I used within-era continuity among
+regular payers (issuers paying in ≥ 4 of the era's last 5 full years): 2014–2018
+95.4–98.6% vs 2021–2025 96.4–99.1%. That is **no sign of systematic omission**.
+It is not an independent cross-check, and the liquid payer-share gap is still
+unexplained. Any admission is therefore **conditional on dividends**: studies
+must report a dividend-omission sensitivity.
+
+**(e) Still open:** terminal values and mergers for exits (D4), and the rebuilt
+panel with the fixed parser plus the four sessions (memory-bounded build, below).

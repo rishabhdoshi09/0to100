@@ -33,3 +33,25 @@ release `537e2290` is untouched.
 A verified independent copy of the **current** production image, then the 22 Nov
 runbook stages, each with your words. Index repair stays index-only on a
 disposable copy first.
+
+## Cycle 3 addendum: RPEL decision lineage found (same disposable copy, read-only)
+
+`logs/product/paper_autopilot_journal.json`, cycle 17, `as_of` 2026-11-11, cycle id
+`2026-11-11:9088d25b0ee90a5b:…`, live lock verified LOCKED:
+
+| Field | Value |
+| --- | --- |
+| Decision | `ENTER_NOW`, reason `ELIGIBLE`, **lane `EXPLORATION`**, evidence mode `EXPLORATORY_EMPIRICAL_CONFLICT` |
+| Same cycle, selection authority | `BLOCK`, `HISTORICAL_EVIDENCE_PENDING` (history-first gate). The position came from the exploration lane, not the main selection |
+| Entry / fill | 1,935.00 / **1,935.5805** (matches the PaperBook row exactly) |
+| Stop / target / qty | **1,744.50 / 2,316.10 / 2** |
+| freeze_id | `dec_8d443a9076afd3c6a8d2b139` (= the book row's decision) |
+| positions_opened | `["QT_RECO_ENSEMBLE", "RPEL"]` |
+
+Consequence: the current position's protection **has a source record**, so it
+can be reconstructed with provenance (`RECONSTRUCTED_FROM_DECISION_JOURNAL`,
+journal path and cycle id) and never inferred from the August plans. The OMS
+order and fill records are still absent and must not be manufactured. A
+reconciliation entry would state "book + journal agree; OMS lineage missing".
+All of this is a production-ledger mutation and still waits for a verified
+current production copy and your words per the 22 Nov runbook.
