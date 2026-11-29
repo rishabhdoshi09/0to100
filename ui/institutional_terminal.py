@@ -190,35 +190,6 @@ def _fetch_chart(symbol: str, timeframe: str) -> pd.DataFrame | None:
     return None
 
 
-@st.cache_data(ttl=600, show_spinner=False)
-def _auto_verdict(symbol: str, archetype: str, tier: str, ev_r: float,
-                  win_rate: float, regime: str) -> str:
-    """Quick DeepSeek verdict — called automatically, no button needed."""
-    from config import settings
-    if not settings.deepseek_api_key:
-        return ""
-    import requests
-    prompt = (
-        f"In exactly 2 sentences: Should a retail trader take this setup?\n"
-        f"Stock: {symbol} | Pattern: {archetype} | Tier: {tier} | "
-        f"EV: {ev_r:+.1f}R | Win rate: {win_rate*100:.0f}% | Regime: {regime}\n"
-        f"Sentence 1: Verdict (BUY AT PIVOT / WAIT / SKIP). Sentence 2: The single biggest reason."
-    )
-    try:
-        resp = requests.post(
-            f"{settings.deepseek_base_url}/chat/completions",
-            headers={"Authorization": f"Bearer {settings.deepseek_api_key}"},
-            json={"model": settings.deepseek_model, "messages": [
-                {"role": "user", "content": prompt}
-            ], "temperature": 0.0, "max_tokens": 80},
-            timeout=10,
-        )
-        data = resp.json()
-        return data["choices"][0]["message"]["content"].strip() if "choices" in data else ""
-    except Exception:
-        return ""
-
-
 @st.cache_data(ttl=1800, show_spinner=False)
 def _deepseek_analyse(symbol: str, setup: dict | None, regime: dict) -> str:
     import os, requests
@@ -258,8 +229,8 @@ def _deepseek_analyse(symbol: str, setup: dict | None, regime: dict) -> str:
         f"• [secondary risk]\n\n"
         f"EXPECTANCY:\n"
         f"[one sentence on EV and best-case scenario]\n\n"
-        f"VERDICT: [BUY AT PIVOT / WAIT FOR CONFIRMATION / SKIP] — [specific trigger]\n\n"
-        f"Max 150 words total. Probabilistic language. No retail commentary."
+        f"EVIDENCE: [what would support or invalidate this unproven setup]\n\n"
+        f"Max 150 words total. Use measured evidence and state uncertainty."
     )
 
     try:
@@ -434,7 +405,7 @@ def _render_hero_card(best: dict, regime: dict) -> None:
         f"</div>"
         f"</div>"
         f"<div style='text-align:right'>"
-        f"<div style='color:#4a5568;font-size:.6rem;text-transform:uppercase;letter-spacing:.1em'>Confidence</div>"
+        f"<div style='color:#4a5568;font-size:.6rem;text-transform:uppercase;letter-spacing:.1em'>Pattern score</div>"
         f"<div style='color:{border_col};font-size:1.8rem;font-weight:900;"
         f"font-family:JetBrains Mono,monospace;line-height:1.1'>{score:.0f}"
         f"<span style='font-size:.9rem;color:#4a5568'>/100</span></div>"
@@ -465,7 +436,7 @@ def _render_hero_card(best: dict, regime: dict) -> None:
         f"</div>"
 
         f"<div style='background:#0d1117;border:1px solid #1e1a10;border-radius:8px;padding:10px;text-align:center'>"
-        f"<div style='font-size:.58rem;color:#4a5568;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px'>Win Rate</div>"
+        f"<div style='font-size:.58rem;color:#4a5568;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px'>Pattern win-rate baseline</div>"
         f"<div style='font-size:1rem;color:#a78bfa;font-weight:800;font-family:JetBrains Mono,monospace'>{win_rate:.0f}%</div>"
         f"</div>"
 
@@ -485,59 +456,7 @@ def _render_hero_card(best: dict, regime: dict) -> None:
         unsafe_allow_html=True,
     )
 
-    # ── AUTO-VERDICT ──────────────────────────────────────────────────────────
-    verdict = _auto_verdict(
-        symbol=symbol,
-        archetype=best["archetype"],
-        tier=best["tier"],
-        ev_r=best["ev_r"],
-        win_rate=best["win_rate"],
-        regime=regime.get("market", ""),
-    )
-    if verdict:
-        verdict_upper = verdict.upper()
-        if verdict_upper.startswith("BUY"):
-            verdict_bg     = "#001a0e"
-            verdict_border = "#00d4a0"
-            verdict_col    = "#00d4a0"
-        elif verdict_upper.startswith("WAIT"):
-            verdict_bg     = "#1f1500"
-            verdict_border = "#f59e0b"
-            verdict_col    = "#f59e0b"
-        else:  # SKIP or anything else
-            verdict_bg     = "#1a0505"
-            verdict_border = "#ff4b4b"
-            verdict_col    = "#ff4b4b"
-
-        st.markdown(
-            f"<div style='background:{verdict_bg};border:1px solid {verdict_border}55;"
-            f"border-radius:10px;padding:10px 16px;margin-bottom:10px'>"
-            f"<div style='font-size:.58rem;color:#4a5568;text-transform:uppercase;"
-            f"letter-spacing:.1em;margin-bottom:4px'>AUTO-VERDICT</div>"
-            f"<div style='font-size:.78rem;color:{verdict_col};font-weight:700;"
-            f"line-height:1.6'>{verdict}</div>"
-            f"</div>",
-            unsafe_allow_html=True,
-        )
-
-        # Personal edge note below the verdict
-        try:
-            from core.learning_loop import get_personal_edge
-            edge = get_personal_edge()
-            archetype_edge = edge.get(best["archetype"], {})
-            if archetype_edge.get("trades", 0) >= 5:
-                personal_wr = archetype_edge["win_rate"] * 100
-                vs_base     = archetype_edge["vs_baseline"] * 100
-                color       = "#00d4a0" if vs_base > 0 else "#ff4b4b"
-                arch_label  = best["archetype"].replace("_", " ")
-                st.markdown(
-                    f"<span style='color:{color};font-size:.65rem'>"
-                    f"Your personal edge in {arch_label}: {personal_wr:.0f}% WR "
-                    f"({vs_base:+.0f}% vs baseline)</span>",
-                    unsafe_allow_html=True,
-                )
-        except Exception:
-            pass
+    st.caption("Research candidate · Unproven · Probability unmeasured")
 
     # Action buttons
     b1, b2, b3, b4 = st.columns([2, 2, 2, 2])
@@ -546,11 +465,11 @@ def _render_hero_card(best: dict, regime: dict) -> None:
             ev_str = f"+{best['ev_r']:.1f}R" if best['ev_r'] >= 0 else f"{best['ev_r']:.1f}R"
             st.session_state["jarvis_prefill"] = (
                 f"Institutional setup for {symbol}: {archetype} ({tier_plain}). "
-                f"Confidence {score:.0f}/100. "
-                f"Expected value {ev_str}. "
-                f"Win rate {win_rate:.0f}%. "
+                f"Pattern score {score:.0f}/100. "
+                f"Pattern payoff baseline {ev_str}. "
+                f"Pattern win-rate baseline {win_rate:.0f}%. "
                 f"Entry ₹{pivot:,.0f}, Stop ₹{stop:,.0f}. "
-                f"Should I take this trade?"
+                f"What evidence would support or invalidate this unproven setup?"
             )
             st.session_state["_nav_pending"] = "🤖  JARVIS"
             st.rerun()
@@ -640,9 +559,9 @@ def _render_market_pulse(setups: list[dict], regime: dict) -> None:
     )
     _card(
         c2, "🎯", "Your Edge Today",
-        f"{avg_wr:.0f}% win rate",
+        f"{avg_wr:.0f}% pattern win-rate baseline",
         "#f59e0b" if avg_wr >= 55 else "#8892a4",
-        f"Avg expected profit: +{avg_ev:.1f}× risk · {len(top_tiers)} elite setups",
+        f"Average pattern payoff baseline: {avg_ev:+.1f}× risk · {len(top_tiers)} elite setups",
         "#f59e0b",
     )
     _card(
@@ -665,9 +584,9 @@ def _render_setup_list(setups: list[dict], universe_key: str) -> None:
     fc1, fc2, fc3 = st.columns([3, 2, 1])
     with fc1:
         min_score = st.slider(
-            "Min confidence", 40, 90, 55, 5,
+            "Min pattern score", 40, 90, 55, 5,
             key="iq2_min", label_visibility="collapsed",
-            help="Minimum confidence score to show"
+            help="Minimum pattern score to show"
         )
     with fc2:
         only_elite = st.toggle("Elite only", key="iq2_elite")
@@ -688,7 +607,7 @@ def _render_setup_list(setups: list[dict], universe_key: str) -> None:
         st.markdown(
             "<div style='text-align:center;padding:2rem 1rem;background:#0d1117;"
             "border:1px solid #1e293b;border-radius:10px;color:#4a5568;font-size:.82rem'>"
-            "No setups match filters — try lowering the minimum confidence score."
+            "No setups match filters — try lowering the minimum pattern score."
             "</div>",
             unsafe_allow_html=True,
         )
@@ -702,8 +621,8 @@ def _render_setup_list(setups: list[dict], universe_key: str) -> None:
         "font-weight:700'>"
         "<span>#</span><span>Symbol</span><span>Pattern</span>"
         "<span style='text-align:right'>Price</span>"
-        "<span style='text-align:center'>Confidence</span>"
-        "<span style='text-align:center'>Expected Profit</span>"
+        "<span style='text-align:center'>Pattern score</span>"
+        "<span style='text-align:center'>Pattern payoff baseline</span>"
         "<span style='text-align:center'>Action</span>"
         "</div>",
         unsafe_allow_html=True,
@@ -965,12 +884,12 @@ def _render_intelligence_panel(symbol: str, setup: dict | None, regime: dict) ->
             f"<div style='display:grid;grid-template-columns:1fr 1fr;gap:6px;margin-bottom:6px'>"
 
             f"<div style='background:#0d1117;border-radius:5px;padding:6px 8px'>"
-            f"<div style='font-size:.55rem;color:#4a5568'>Expected Profit</div>"
+            f"<div style='font-size:.55rem;color:#4a5568'>Pattern payoff baseline</div>"
             f"<div style='font-size:.85rem;color:{ev_col};font-weight:800'>{ev_str}</div>"
             f"</div>"
 
             f"<div style='background:#0d1117;border-radius:5px;padding:6px 8px'>"
-            f"<div style='font-size:.55rem;color:#4a5568'>Win Rate</div>"
+            f"<div style='font-size:.55rem;color:#4a5568'>Pattern win-rate baseline</div>"
             f"<div style='font-size:.85rem;color:#f59e0b;font-weight:800'>{wr_pct:.0f}%</div>"
             f"</div>"
 
@@ -1071,9 +990,9 @@ def _render_intelligence_panel(symbol: str, setup: dict | None, regime: dict) ->
                 ev_s     = f"+{ev_r_val:.1f}R" if ev_r_val >= 0 else f"{ev_r_val:.1f}R"
                 jarvis_q = (
                     f"Institutional setup for {symbol}: {arch_v} ({tier_v}). "
-                    f"Expected value {ev_s}. "
-                    f"Win rate {wr_val:.0f}%. "
-                    f"Should I take this trade?"
+                    f"Pattern payoff baseline {ev_s}. "
+                    f"Pattern win-rate baseline {wr_val:.0f}%. "
+                    f"What evidence would support or invalidate this unproven setup?"
                 )
             else:
                 jarvis_q = f"Analyse {symbol} for me. Is it a good trade right now?"

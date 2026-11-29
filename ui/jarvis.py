@@ -191,7 +191,7 @@ def _render_opportunity_score() -> None:
         c1, c2, c3, c4, c5 = st.columns(5)
         c1.metric("Opportunity", f"{opp.total:.0f}/100", opp.grade)
         c2.metric("Regime Score", f"{getattr(regime, 'regime_score', 0):.0f}/100")
-        c3.metric("Confidence", f"{confidence:.0f}%", confidence_label)
+        c3.metric("Regime confidence score", f"{confidence:.0f}/100", confidence_label)
         c4.metric("Max Positions", str(rules.max_positions))
         c5.metric("Size", rules.display_size())
 

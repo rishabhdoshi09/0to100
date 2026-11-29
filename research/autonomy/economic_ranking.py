@@ -114,3 +114,19 @@ def rank_fixture(cohorts: dict[str, Cohort], *, as_of: date, minimum_periods: in
     reports = [(key, estimate(cohort, as_of=as_of, minimum_periods=minimum_periods,
                               cash_hurdle=cash_hurdle)) for key, cohort in cohorts.items()]
     return sorted(reports, key=lambda item: (-item[1].get("worst_leave_one_period_mean", float("-inf")), item[0]))
+
+
+def fit_fixture(cohort: Cohort, *, as_of: date, minimum_periods: int) -> dict:
+    """Fit a group mean and add-one Bernoulli reference models on matured fixtures."""
+    if cohort.source != "FIXTURE_COUNTERFACTUAL":
+        raise ValueError("Market model fitting requires an authorized research protocol")
+    report = estimate(cohort, as_of=as_of, minimum_periods=minimum_periods)
+    if report["status"] != "DESCRIPTIVE_ONLY":
+        return report
+    wins = sum(o.state == "FILLED" and o.gross > o.cost for o in cohort.outcomes)
+    # Unit Dirichlet prior on no entry, nonpositive fill and positive fill.
+    return {**report, "entry_probability": (report["filled"] + 2) / (report["eligible"] + 3),
+            "positive_given_entry": (wins + 1) / (report["filled"] + 2),
+            "positive_opportunity": (wins + 1) / (report["eligible"] + 3),
+            "payoff_given_entry": (report["net_payoff_above_cash"] / report["entry_frequency"]
+                                   if report["filled"] else None)}

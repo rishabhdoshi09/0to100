@@ -149,9 +149,15 @@ def run(root):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("run", "status"))
+    parser.add_argument("mode", choices=("run", "status", "model-fixture"))
     parser.add_argument("--root", required=True, type=Path, help="Dedicated existing scratch directory under /tmp")
+    parser.add_argument("--regime", choices=("persistent", "reversing", "noisy", "contradictory"), default="persistent")
     args = parser.parse_args(argv)
+    if args.mode == "model-fixture":
+        from research.autonomy.prospective_model_fixture import run_model_fixture
+
+        print(json.dumps(run_model_fixture(args.root, args.regime), sort_keys=True, allow_nan=False))
+        return 0
     result = run(args.root) if args.mode == "run" else _report(args.root)
     print(json.dumps(result, sort_keys=True, allow_nan=False))
     return 0 if result["status"] == "COMPLETE" else 1

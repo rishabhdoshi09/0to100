@@ -208,24 +208,19 @@ def _run_command_scan(universe_key: str) -> list[dict]:
 
 
 def _signal_badge(archetype: str, tier: str) -> tuple[str, str]:
-    """Return (label, color) for the signal badge. Gated on `tier` (which
-    reflects the scanner's own verdict) alone — a loose substring match on
-    the archetype text used to false-positive: the PRE_BREAKOUT label
-    ("Breakout ke kareeb") contains "BREAKOUT", so a WATCH-only setup
-    whose only signal was an unconfirmed pre-breakout watch got badged
-    "⚡ Buy Setup" anyway."""
+    """Display scanner setup strength without claiming recommendation authority."""
     t = tier.upper()
     if t in ("ELITE_A_PLUS", "A"):
-        return "⚡ Buy Setup", "#00d4a0"
+        return "Research candidate", "#00d4a0"
     if t == "AVOID":
         return "✗ Avoid", "#ff4b4b"
-    return "👁 Watch", "#f59e0b"
+    return "Unproven · Watch", "#f59e0b"
 
 
 def _render_setup_card(setup: dict) -> None:
     """
     Plain Moneycontrol-style stock card:
-      WIPRO                          ⚡ Buy Setup
+      WIPRO                          Research candidate
       ₹203.40  ▲ +1.2%
       Entry ₹211 · Stop ₹186 · Target ₹261 · 2.5×
       [View Analysis →]
