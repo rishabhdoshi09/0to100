@@ -93,7 +93,14 @@ def main(argv=None) -> int:
         frame.to_parquet(out / f"actions_{name}.parquet", index=False)
 
     nonadj = adjacency[~adjacency["adjacent"]]
+    written = sorted(out.glob("*.parquet"))
     report = {
+        # panel_sha256 identifies the INPUT bytes only (kept for continuity with
+        # earlier bindings).  The same inputs built by a different parser give a
+        # different panel, so the builder source and the written bytes are bound
+        # separately; a protocol must bind all three.
+        "builder_sha256": fp.builder_digest(),
+        "content_sha256": {f.name: hashlib.sha256(f.read_bytes()).hexdigest() for f in written},
         "panel_sha256": fp.panel_digest(sessions, ca_digests, id_digests,
                                         [hashlib.sha256(f.read_bytes()).hexdigest()
                                          for f in sorted(Path(a.supplement_cm).glob("cm_*.zip"))]

@@ -521,6 +521,18 @@ def panel_digest(sessions: list[ArchiveSession], action_payload_digests: list[st
     return h.hexdigest()
 
 
+def builder_digest() -> str:
+    """SHA-256 of the source that turns inputs into a panel (this module and the
+    shared share-count parser)."""
+    from pathlib import Path as _P
+    import data.corporate_actions as _ca
+
+    h = hashlib.sha256()
+    for path in (_P(__file__), _P(_ca.__file__)):
+        h.update(path.name.encode() + b"\n" + path.read_bytes())
+    return h.hexdigest()
+
+
 # ------------------------------------------------- legacy CM bhavcopy era ---
 def _read_cm_rows(path) -> tuple[date, pd.DataFrame]:
     """Content date and ordinary-series rows of an official CM bhavcopy ZIP (legacy or UDiFF)."""

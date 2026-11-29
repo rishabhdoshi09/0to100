@@ -317,3 +317,13 @@ def test_compound_and_non_equity_bonus_are_withheld_not_applied():
     assert acts["factors"][["symbol", "factor"]].values.tolist() == [["SBIN", 10.0]]
     kinds = dict(zip(acts["unresolved"]["symbol"], acts["unresolved"]["kind"]))
     assert kinds == {"STLTECH": "compound_share_count", "ZEEL": "value_unknown"}
+
+
+def test_builder_digest_changes_with_the_parser_source(monkeypatch, tmp_path):
+    first = fp.builder_digest()
+    assert len(first) == 64 and first == fp.builder_digest()
+    import data.corporate_actions as ca
+    fake = tmp_path / "corporate_actions.py"
+    fake.write_text("# different parser\n")
+    monkeypatch.setattr(ca, "__file__", str(fake))
+    assert fp.builder_digest() != first
