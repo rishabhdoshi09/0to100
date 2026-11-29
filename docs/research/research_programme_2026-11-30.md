@@ -125,6 +125,25 @@ trailing ₹10 cr median turnover:
 - **Daily-redrawn noise, h = 20, 20 seeds:** naive and HAC t agree (median
   ratio 0.96). False positives: naive 1/20, HAC 2/20, bootstrap 2/20,
   non-overlapping 1/20, all consistent with the nominal 5%.
-- **Persistent noise:** see `null_persistent.json` (§4b, filled in when the run
-  completes).
+- **Persistent noise.** Each stock's score is an AR(1) process in rank space,
+  independent of prices, like a slow factor. False-positive rate at |t| > 1.96,
+  20 seeds each:
+
+  | Daily persistence ρ | h | naive | HAC (lag ≥ h−1) | block bootstrap | non-overlapping | naive t ÷ HAC t |
+  | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+  | 0 | 5 | 0% | 0% | 10% | 5% | 0.98 |
+  | 0 | 20 | 10% | 10% | 10% | 5% | 0.99 |
+  | 0.95 | 5 | **40%** | 20% | 20% | 10% | 1.76 |
+  | 0.95 | 20 | **65%** | 15% | 15% | 5% | 3.00 |
+  | 0.995 | 5 | **50%** | 5% | 5% | 5% | 1.85 |
+  | 0.995 | 20 | **50%** | 10% | 5% | 10% | 3.41 |
+
+  **Naive daily-IC t-tests, the Alphalens and Qlib default, declare a
+  persistent information-free score "significant" 40–65% of the time.** HAC
+  at lag h−1 still over-rejects (up to 20%). The non-overlapping subsample is
+  best calibrated. That is why the factor evaluator's primary gate is
+  QuantTerm's existing overlap-robust test (offset subsamples plus residual
+  widening), which earlier QuantTerm studies already used
+  (`scan/signal_backtest.py`, `research/autonomy/discovery_programme.py`).
+  Those earlier results were not built on naive inference.
 - **No-skill executable books:** see §1.
