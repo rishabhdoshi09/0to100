@@ -58,9 +58,11 @@ def cm_zip(day):
 
 
 class FakeSource:
-    def __init__(self, clock, *, skew_s=0, missing=(), drop=None, no_identity=()):
+    def __init__(self, clock, *, skew_s=0, missing=(), drop=None, no_identity=(), integrated=None, fail_if_page=None):
         self.clock, self.skew_s, self.missing, self.drop, self.calls = clock, skew_s, set(missing), drop or {}, []
         self.no_identity = set(no_identity)
+        self.integrated = integrated or []          # rows served by the paginated Integrated Filing endpoint
+        self.fail_if_page = fail_if_page
 
     def _f(self, url, status, body):
         now = self.clock()
@@ -84,6 +86,13 @@ class FakeSource:
         return self._f(url, 404, b"")
 
     def api(self, url, params):
+        if url == c.IF_URL:
+            page, size = int(params["page"]), int(params["size"])
+            if page == self.fail_if_page:
+                return self._f(url, 503, b"")
+            rows = self.integrated[(page - 1) * size: page * size]
+            return self._f(url, 200, json.dumps({"data": rows, "totalCount": len(self.integrated),
+                                                 "page": page, "size": size}).encode())
         return self._f(url, 200, b"[]")
 
 
@@ -301,3 +310,39 @@ def test_torn_chain_tail_is_repaired_before_recovery(tmp_path):
     chain.write_bytes(chain.read_bytes() + b'{"seq": 2, "kin')          # half-written entry
     store.recover_chain()
     assert c.verify(tmp_path)["ok"] and len(store.chain()) == 2
+
+
+def _if_rows(n):
+    return [{"seq_Id": str(i), "symbol": f"S{i % N:03d}", "qe_Date": "30-SEP-2026", "type": c.IF_TYPE,
+             "broadcast_Date": "02-Nov-2026 18:05:00", "consolidated": "Consolidated"} for i in range(n)]
+
+
+def test_integrated_filing_results_are_paged_completely_and_accounted(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    clock.t = evening(SESSIONS[0])
+    c.tick(root, source=FakeSource(clock, integrated=_if_rows(230)), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    assert rec["complete"] and rec["unique_filings"] == 230 and rec["expected"] == 230
+    assert [pg["rows"] for pg in rec["pages"]] == [100, 100, 30]
+    assert sorted(x.name for x in (root / "raw/if").iterdir()) == [f"{SESSIONS[0]}-p00{i}.json.gz" for i in (1, 2, 3)]
+    from research.events import earnings
+    loaded = earnings.load_integrated(sorted((root / "raw/if").iterdir()))
+    assert len(loaded) == 230 and loaded["broadcast"].notna().all()
+
+
+def test_a_failed_integrated_page_is_recorded_as_incomplete(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    clock.t = evening(SESSIONS[0])
+    rep = c.tick(root, source=FakeSource(clock, integrated=_if_rows(230), fail_if_page=2), now=clock.t,
+                 ephemeral_test=True, min_free_bytes=0)
+    assert rep["frozen"]                                    # results-log gaps never block the freeze
+    rec = json.loads((root / "receipts/source" / f"{SESSIONS[0]}.json").read_text())["if"]
+    assert not rec["complete"] and rec["pages"][-1] == {**rec["pages"][-1], "page": 2, "http": 503,
+                                                         "error": "UNREADABLE_PAGE"}
+    assert rec["unique_filings"] == 100

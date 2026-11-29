@@ -65,6 +65,11 @@ SEC_URL = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_{
 CM_URL = "https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_{d:%Y%m%d}_F_0000.csv.zip"
 CA_URL = "https://www.nseindia.com/api/corporates-corporateActions"
 FR_URL = "https://www.nseindia.com/api/corporates-financial-results"
+# SEBI Integrated Filing (results from the Mar-2025 quarter onward); paginated.
+IF_URL = "https://www.nseindia.com/api/integrated-filing-results"
+IF_TYPE = "Integrated Filing- Financials"
+IF_PAGE_SIZE = 100
+IF_MAX_PAGES = 40
 _ARCHIVE_HEADERS = {
     "User-Agent": ("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
                    "(KHTML, like Gecko) Chrome/120.0 Safari/537.36"),
@@ -96,6 +101,7 @@ def _clean(x):
 
 def write_once(path: Path, payload: bytes) -> bool:
     """Immutable write: create durably, or verify byte-identical. True if newly written."""
+    path.parent.mkdir(parents=True, exist_ok=True)     # also migrates roots created before raw/if existed
     if path.exists():
         if path.read_bytes() != payload:
             raise CollectorIntegrityError(f"Immutable receipt would change: {path}")
@@ -399,7 +405,7 @@ def init(root, *, start: date, history_dir: str | None, ephemeral_test=False, so
               "evaluation_rule": ("A hypothesis registered at time T may be evaluated only on freezes whose "
                                   "session is strictly after T; outcomes never feed back into the freeze.")}
     config_bytes = json.dumps(config, indent=1, sort_keys=True).encode()
-    for sub in ("raw/sec", "raw/cm", "raw/ca", "raw/fr", "receipts/source", "receipts/backfill", "freezes",
+    for sub in ("raw/sec", "raw/cm", "raw/ca", "raw/fr", "raw/if", "receipts/source", "receipts/backfill", "freezes",
                 "missed", "outcomes", "log"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     write_once(root / "CONFIG.json", config_bytes)
@@ -587,6 +593,52 @@ def _acquire_events(store: Store, d: date, source, receipt: dict) -> None:
             write_once(store.p("raw", sub, f"{d}.json.gz"), gzip.compress(item.body, mtime=0))
         receipt[key] = {"url": item.url, "http": item.status, "sha256": _sha(item.body) if ok else None,
                         "fetched_at": item.fetched_at}
+    receipt["if"] = _acquire_integrated(store, d, source)
+
+
+def _acquire_integrated(store: Store, d: date, source) -> dict:
+    """Every page of SEBI Integrated Filing results broadcast in [d-3, d], raw and write-once.
+
+    The legacy results endpoint went almost silent once Integrated Filing began
+    (Mar-2025 quarter), so this is now the primary results clock.  Accounting:
+    each page's status, ``totalCount`` and digest are kept; ``complete`` is true
+    only when every page succeeded and the unique filings seen reach the largest
+    ``totalCount`` reported.  Overlapping 4-day windows mean the next session
+    re-covers a day whose pages failed.  This is an exchange record of when
+    results were broadcast; refetching it later never turns a missed freeze into
+    prospective evidence.
+    """
+    pages, seen, totals = [], set(), []
+    window = {"from_date": (d - timedelta(days=3)).strftime("%d-%m-%Y"), "to_date": d.strftime("%d-%m-%Y")}
+    for page in range(1, IF_MAX_PAGES + 1):
+        item = source.api(IF_URL, {"index": "equities", "period_ended": "all", "type": IF_TYPE,
+                                   **window, "page": page, "size": IF_PAGE_SIZE})
+        rec = {"page": page, "http": item.status, "fetched_at": item.fetched_at, "sha256": None, "rows": None,
+               "total": None}
+        try:
+            body = json.loads(item.body) if item.status == 200 else None
+        except ValueError:
+            body = None
+        if not isinstance(body, dict) or not isinstance(body.get("data"), list):
+            rec["error"] = "UNREADABLE_PAGE"
+            pages.append(rec)
+            break
+        write_once(store.p("raw", "if", f"{d}-p{page:03d}.json.gz"), gzip.compress(item.body, mtime=0))
+        rows = body["data"]
+        total = body.get("totalCount")
+        rec.update(sha256=_sha(item.body), rows=len(rows), total=total)
+        pages.append(rec)
+        if isinstance(total, int):
+            totals.append(total)
+        for r in rows:
+            seen.add(str(r.get("seq_Id") or r.get("xbrl") or json.dumps(r, sort_keys=True)))
+        if not rows or (isinstance(total, int) and page * IF_PAGE_SIZE >= total):
+            break
+    ok_pages = all(pg.get("error") is None for pg in pages)
+    expected = max(totals) if totals else None
+    return {"url": IF_URL, "window": window, "pages": pages, "unique_filings": len(seen),
+            "expected": expected, "complete": bool(ok_pages and expected is not None and len(seen) >= expected),
+            "truncated_at_max_pages": len(pages) == IF_MAX_PAGES}
 
 
 def finalize_pending(store: Store, d: date, now: datetime, cv: dict | None = None) -> dict | None:

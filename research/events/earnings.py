@@ -28,10 +28,18 @@ OPEN = time(9, 15)
 CLOSE = time(15, 30)
 
 
+def _read_json(path):
+    raw = Path(path).read_bytes()
+    if str(path).endswith(".gz"):
+        import gzip
+        raw = gzip.decompress(raw)
+    return json.loads(raw)
+
+
 def load_legacy(paths) -> pd.DataFrame:
     rows = []
     for p in paths:
-        payload = json.loads(Path(p).read_bytes())
+        payload = _read_json(p)
         for r in payload if isinstance(payload, list) else []:
             rows.append({"symbol": str(r.get("symbol") or "").strip().upper(), "isin": str(r.get("isin") or "").strip(),
                          "quarter_end": r.get("toDate"), "broadcast": r.get("broadCastDate"),
@@ -47,7 +55,7 @@ def load_legacy(paths) -> pd.DataFrame:
 def load_integrated(paths) -> pd.DataFrame:
     rows = []
     for p in paths:
-        payload = json.loads(Path(p).read_bytes())
+        payload = _read_json(p)
         for r in (payload.get("data") or []) if isinstance(payload, dict) else []:
             if r.get("type") != "Integrated Filing- Financials":
                 continue
@@ -57,6 +65,7 @@ def load_integrated(paths) -> pd.DataFrame:
                          "source": "integrated-filing-results", "seq": str(r.get("seq_Id") or "")})
     df = pd.DataFrame(rows)
     if len(df):
+        df = df.drop_duplicates(subset=["seq"]) if df["seq"].astype(bool).all() else df.drop_duplicates()
         df["quarter_end"] = pd.to_datetime(df["quarter_end"].str.title(), format="%d-%b-%Y", errors="coerce")
         df["broadcast"] = pd.to_datetime(df["broadcast"], format="%d-%b-%Y %H:%M:%S", errors="coerce")
     return df
