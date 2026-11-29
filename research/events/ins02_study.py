@@ -114,11 +114,16 @@ def index_legs(index_dir, dates):
             continue
         x = x[x["Index Name"].astype(str).str.strip().str.lower().isin([a.lower() for a in FUND_INDEX_ALIASES])]
         if len(x):
-            rows.append(pd.DataFrame({"date": pd.to_datetime(x["Index Date"], format="%d-%m-%Y", errors="coerce"),
+            # The NSE file name (DDMMYYYY.csv) is authoritative: three 2023 files carry month-day content
+            # dates (06042023 -> "04-06-2023"), which put April data on Oct 4 and dropped Apr 6/10/11.
+            named = pd.to_datetime(Path(f).name[:8], format="%d%m%Y", errors="coerce")
+            content = pd.to_datetime(x["Index Date"], format="%d-%m-%Y", errors="coerce")
+            rows.append(pd.DataFrame({"date": content if pd.isna(named) else pd.Series(named, index=x.index),
                                       "open": pd.to_numeric(x["Open Index Value"], errors="coerce"),
                                       "close": pd.to_numeric(x["Closing Index Value"], errors="coerce"),
                                       "dy": pd.to_numeric(x.get("Div Yield"), errors="coerce")}))
     ix = pd.concat(rows).dropna(subset=["date"])
+    ix = ix[ix["date"].isin(pd.DatetimeIndex(dates))]                 # judge only the dates this study uses
     dup = ix[ix.duplicated("date", keep=False)].groupby("date")["close"].nunique()
     if (dup > 1).any():
         raise ValueError("two index names disagree on a date's close; refusing the funding leg")

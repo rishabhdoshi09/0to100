@@ -62,3 +62,26 @@ over an executable product. The pre-registered 16 bp one-way stock cost is also
 below the ₹10k-slot statutory + DP round-trip floor (37.6 bp). See
 [practical_executability_2026-11-29.md](practical_executability_2026-11-29.md).
 The verdict (INCONCLUSIVE, NO VALIDATED EDGE) and `result.json` are untouched.
+
+## Post-result note 2 (30 Nov): funding-index date defect (result unchanged)
+
+Three NSE index files carry month-day content dates: `06042023`, `10042023` and
+`11042023` (for example "04-10-2023" inside the 10 Apr 2023 file). `ins_study.index_legs`
+read `Index Date`, so two things went wrong:
+- the Nifty MidSmallcap 400 leg lost 6, 10 and 11 April 2023, which were set to
+  zero;
+- 4 Oct 2023 took April's level, a phantom −25.0% overnight move on 4 Oct and
+  +32.4% on 5 Oct.
+
+The information criterion (event minus matched controls) never uses the index,
+so **the verdict is unaffected**. The economics leg is affected:
+- **Estimate:** about 33% of the book in the fund, with static weights. That
+  inflated October 2023's monthly overlay excess by about +2.3 pp, roughly
+  +0.04 pp/month on the 61-month mean.
+- **Base economics:** reported +0.48 (lower bound +0.15), roughly +0.44 after
+  correction, still positive.
+- **Stress economics:** roughly +0.40.
+- The look is not re-run.
+- The same defect slightly overstates the cycle-2 basket-vs-MidSmallcap TE
+  (1.26 pp/month). New code takes the date from the file name
+  (`research/events/ins02_study.py::index_legs`, tested).

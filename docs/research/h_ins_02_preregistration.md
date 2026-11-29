@@ -118,3 +118,29 @@ pre-registered here and needs its own authorization when due.
 One historical look per family set, on the bound hash and panel. The result is
 immutable, and it grants no paper, live or promotion authority. H-INS-01,
 H-EAR-01, H-EAR-02 and PIVOT-02 are untouched.
+
+## Preflight on the real inputs (30 Nov; counts only, no outcome, no claim)
+
+Inputs:
+- the runner `research/events/ins02_study.py` (draft protocol hash `c985a0b1…`;
+  it changes with any review fix);
+- the admitted panel `legacy-cm-752d5067-2014`;
+- 225 PIT windows from 2015–2019;
+- NSE index files.
+
+Results:
+- 1,417 sessions (2014-01-01 → 2019-09-30).
+- **Funding-index coverage 99.1%.** The Nifty 500 leg is assembled across the
+  Nov-2015 CNX → Nifty rename and takes its date from the file name.
+
+| Family | Events | Scheduled | Per year (2015/16/17/18/19) | ≈ concurrent slots |
+| --- | ---: | ---: | --- | ---: |
+| A all insiders | 5,820 | **480** | 23 / 111 / 143 / 175 / 28 | **49** |
+| B director/KMP only | 695 | **130** | 4 / 27 / 43 / 50 / 6 | **13** |
+
+Unscheduled events: 2,486 were ineligible at day −1, 1,683 were repeats, 668
+fell outside the window and 503 were not in the panel (ticker not resolved).
+
+Power:
+- Family A: MDE ≈ 0.5 pp/month, comparable to H-INS-01.
+- Family B: clears the 10-slot floor, but its MDE is about 1 pp/month.

@@ -140,3 +140,17 @@ def test_funding_index_survives_the_2015_rename(tmp_path):
     clash.to_csv(tmp_path / "c.csv", index=False)
     with pytest.raises(ValueError, match="disagree"):
         s2.index_legs(tmp_path, dates)
+
+
+def test_file_name_date_beats_a_month_day_content_date(tmp_path):
+    # the real defect: 10042023.csv (10 Apr 2023) labels its rows "04-10-2023"
+    april = pd.DataFrame({"Index Name": "Nifty 500", "Index Date": ["04-10-2023"], "Open Index Value": [14700.0],
+                          "Closing Index Value": [14790.55], "Div Yield": 1.3})
+    october = pd.DataFrame({"Index Name": "Nifty 500", "Index Date": ["04-10-2023"], "Open Index Value": [17050.0],
+                            "Closing Index Value": [17123.10], "Div Yield": 1.3})
+    april.to_csv(tmp_path / "10042023.csv", index=False)
+    october.to_csv(tmp_path / "04102023.csv", index=False)
+    dates = pd.DatetimeIndex(["2023-04-10", "2023-10-04"])
+    gap, intra, div = s2.index_legs(tmp_path, dates)
+    assert intra[0] == pytest.approx(14790.55 / 14700.0 - 1 - s2.FUND_EXPENSE_PER_DAY)
+    assert intra[1] == pytest.approx(17123.10 / 17050.0 - 1 - s2.FUND_EXPENSE_PER_DAY)
