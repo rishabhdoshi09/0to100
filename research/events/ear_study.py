@@ -41,12 +41,16 @@ PROTOCOL = {
                "market-wide missing session both basket and positions earn only the intraday leg"),
     "selection": {"quantile": 0.80, "reference_window_sessions": 250, "min_reference_events": 500,
                   "reference": "EARs measured strictly before the candidate's measurement close"},
-    "entry": "open of day0+2 (bar-simulated); no trade that day = NO_ENTRY, excluded and counted",
+    "entry": ("open of the session after day0+1 on the official grid (bar-simulated); a valid open is required "
+              "(a missing close is a valuation matter); a missing scheduled entry session, an invalid open or an "
+              "issuer mismatch is NO_ENTRY, excluded and counted"),
     "holding_sessions": 50,
     "secondary_holding_sessions": [20],
-    "weighting": ("equal weight; incumbents earn the overnight leg on prior-close weights, entrants are bought "
-                  "at the open, exits sold at their last close; re-equalised only when composition changes; "
-                  "turnover measured on executable weights at each trade"),
+    "weighting": ("value-based equal weight: holdings move by the price-only overnight gap; entrants are funded "
+                  "at the open from tradeable capital only (locked holdings keep their marks); intraday applies "
+                  "to stock value; cash dividends on prior-close value are reinvested at the close; exits are "
+                  "sold at their mark on the scheduled official-session close; fees on executed notional"),
+    "issuer_continuity": "dated ISIN issuer must match on day -1, day0, day0+1 and entry; a later break freezes the holding",
     "no_positions": "capital in the basket that day (excess 0); days below 10 positions are reported",
     "costs_bps_one_way": {"base": 16, "stress": 26},
     "unresolved_path": "position stops earning at the last valid mark; -100% sensitivity reported",
@@ -119,7 +123,7 @@ def measure_ears(events, R, elig, basket, isin=None):
             rec["reason"] = "NOT_IN_PANEL"
         elif k0 < 1 or k0 + 1 >= len(R.index):
             rec["reason"] = "OUTSIDE_SAMPLE"
-        elif Iv is not None and str(Iv[k0 - 1, j])[:7] != str(ev.isin)[:7]:
+        elif Iv is not None and any(str(Iv[k, j])[:7] != str(ev.isin)[:7] for k in (k0 - 1, k0, k0 + 1)):
             rec["reason"] = "ISSUER_MISMATCH"
         elif not Ev[k0 - 1, j]:
             rec["reason"] = "INELIGIBLE_AT_DAY_MINUS_1"
@@ -182,104 +186,139 @@ def momentum_monthly_excess(R, elig, basket):
 MARKET_GAP = "NONADJACENT_SESSION"
 
 
-def simulate(positions, G, I, S, basket, H, cost_one_way, *, basket_gap=None,
-             unresolved_value=None, exit_missing_value=None):
-    """Calendar-time equal-weight portfolio with trades at the open and the close.
+def simulate(positions, PG, ID, DY, S, basket, cost_one_way, *, basket_gap=None, open_ok=None,
+             close_ok=None, unresolved_value=None, exit_missing_value=None):
+    """Value-based calendar-time equal-weight portfolio; NAV is renormalised to 1 at each close.
 
-    Day t:  incumbents (held from the prior close) earn their overnight total
-    return ``G`` (gap, with ex-date actions) on their close weights; entrants
-    are bought at the open; everyone earns intraday ``I``; positions whose last
-    holding day is t are sold at that close.  The book is re-equalised only
-    when its composition changes (an open with entrants, a close with exits).
-    Turnover is measured on executable weights at each trade and charged at
-    ``cost_one_way``.  With no position the capital is in the basket: that day
-    (or overnight leg, ``basket_gap``) earns the basket and excess is zero.
+    ``positions`` rows: ``Index_id``, ``symbol``, ``k_entry`` (row of the open
+    buy), ``k_exit`` (row of the scheduled closing sale), ``k_break`` (first
+    row where issuer continuity breaks; >= T when none).
 
-    ``S`` statuses: a withheld status freezes the position at its last mark;
-    ``unresolved_value`` (sensitivity) is applied once at the freeze.  A
-    market-wide missing session has an unknown overnight leg for every name
-    and the basket alike, so it contributes zero and positions continue.
-    ``exit_missing_value`` (sensitivity) applies when the name did not trade
-    on its scheduled exit day.
+    Day t, in order:
+      1. Overnight: each held value moves by the PRICE-only gap ``PG`` (share
+         factor included).  An unknown leg (no trade, market-wide missing
+         session) leaves the mark unchanged.  A withheld status or an issuer
+         break freezes the holding at its mark (``unresolved_value`` applies
+         once at the freeze, sensitivity only).
+      2. Open: if entrants exist, the capital of TRADEABLE incumbents (valid
+         open, not frozen) plus any cash is re-equalised with the entrants;
+         locked holdings keep their marks.  Fees on executed notional.
+      3. Intraday ``ID`` on stock value only.
+      4. Close: cash dividends ``DY`` x prior-close value are credited and
+         reinvested in the paying stock (the basket's convention).  Scheduled
+         exits are sold at their mark; proceeds re-equalise the remaining
+         tradeable holdings, else stay in cash (earning nothing).
+    ``exit_missing_value`` (sensitivity) applies when the scheduled exit day has
+    no valid close.  With no holdings and no entrants the capital is in the
+    basket for the day.  NAV reaching zero is an absorbing -100%.
     """
-    T = len(G.index)
-    cols = {s: j for j, s in enumerate(G.columns)}
-    Gv, Iv, Sv = G.to_numpy(), I.to_numpy(), S.to_numpy()
-    bgap = basket_gap.to_numpy() if basket_gap is not None else np.zeros(T)
+    T = len(PG.index)
+    cols = {s: j for j, s in enumerate(PG.columns)}
+    PGv, IDv, DYv, Sv = PG.to_numpy(), ID.to_numpy(), DY.to_numpy(), S.to_numpy()
+    OOK = open_ok.to_numpy() if open_ok is not None else np.isfinite(IDv)
+    COK = close_ok.to_numpy() if close_ok is not None else np.isfinite(IDv)
     bas = basket.to_numpy()
-    live_on: dict[int, list[int]] = {}
-    meta = {}
+    bgap = basket_gap.to_numpy() if basket_gap is not None else np.zeros(T)
+    starts: dict[int, list] = {}
     for p in positions.itertuples(index=False):
         j = cols.get(p.symbol)
-        k = int(p.k_entry)
-        if j is None or k >= T:
+        if j is None or int(p.k_entry) >= T:
             continue
-        pid = int(p.Index_id)
-        meta[pid] = (j, k, k + H - 1)
-        for t in range(k, min(k + H, T)):
-            live_on.setdefault(t, []).append(pid)
-    frozen: set[int] = set()
-    w_close: dict[int, float] = {}          # weights after the prior close
+        starts.setdefault(int(p.k_entry), []).append(
+            (int(p.Index_id), j, int(p.k_exit), int(getattr(p, "k_break", T))))
+    held: dict[int, list] = {}            # pid -> [value, j, k_exit, k_break, frozen]
+    cash = 0.0
+    c = cost_one_way
     rows = []
-
-    def leg(pid, t, kind):
-        j, k, last = meta[pid]
-        if pid in frozen:
-            return 0.0
-        st = Sv[t, j]
-        val = (Gv if kind == "gap" else Iv)[t, j]
-        if np.isfinite(val):
-            return float(val)
-        if st == MARKET_GAP:
-            return 0.0
-        if isinstance(st, str) and st != "OK" and kind == "gap":
-            frozen.add(pid)
-            return float(unresolved_value) if unresolved_value is not None else 0.0
-        if kind == "intra" and t == last and exit_missing_value is not None and not isinstance(st, str):
-            return float(exit_missing_value)   # no trade on the exit day
-        return 0.0                              # did not trade: marked at its last close
-
     for t in range(T):
         b = float(bas[t]) if np.isfinite(bas[t]) else 0.0
-        live = live_on.get(t, [])
-        if not live:
-            rows.append({"date": G.index[t], "gross": b, "net": b, "basket": b, "n": 0, "cost": 0.0})
-            w_close = {}
+        entrants = starts.get(t, [])
+        if not held and not entrants:
+            rows.append({"date": PG.index[t], "net": b, "basket": b, "n": 0, "cost": 0.0})
+            cash = 0.0
             continue
-        incumbents = [pid for pid in live if pid in w_close]
-        entrants = [pid for pid in live if pid not in w_close]
-        if incumbents:
-            grow = {pid: w_close[pid] * (1 + leg(pid, t, "gap")) for pid in incumbents}
-            overnight = sum(grow.values())
-            w_open = {pid: v / overnight for pid, v in grow.items()} if overnight > 0 else {}
-        else:
+        fee = 0.0
+        if held:
+            nav_prev = sum(h[0] for h in held.values()) + cash
+        else:                               # capital arrives from the basket overnight
             g = float(bgap[t]) if np.isfinite(bgap[t]) else 0.0
-            overnight, w_open = 1 + g, {}        # capital came from the basket overnight
-        turnover = 0.0
+            nav_prev, cash = 1.0, 1.0 + g
+        prior = {pid: h[0] for pid, h in held.items()}
+        # 1. overnight
+        for h in held.values():
+            if h[4]:
+                continue
+            if t >= h[3]:
+                h[4] = True                                  # issuer continuity broke
+                continue
+            g, st = PGv[t, h[1]], Sv[t, h[1]]
+            if np.isfinite(g):
+                h[0] *= 1 + g
+            elif isinstance(st, str) and st not in ("OK", MARKET_GAP):
+                h[4] = True
+                if unresolved_value is not None:
+                    h[0] *= 1 + unresolved_value
+        # 2. open: fund entrants from tradeable capital only
         if entrants:
-            target = {pid: 1.0 / len(live) for pid in live}
-            turnover += sum(abs(target[pid] - w_open.get(pid, 0.0)) for pid in live)
-            w_open = target
-        intra = {pid: 1 + leg(pid, t, "intra") for pid in live}
-        growth = sum(w_open[pid] * intra[pid] for pid in live)
-        gross = overnight * growth - 1
-        w_drift = {pid: w_open[pid] * intra[pid] / growth for pid in live} if growth > 0 else {}
-        exits = [pid for pid in live if meta[pid][2] == t or t == T - 1]
-        remaining = [pid for pid in live if pid not in exits]
-        if exits:
-            turnover += sum(w_drift.get(pid, 0.0) for pid in exits)
-            if remaining:
-                tgt = 1.0 / len(remaining)
-                turnover += sum(abs(tgt - w_drift.get(pid, 0.0)) for pid in remaining)
-                w_close = {pid: tgt for pid in remaining}
-            else:
-                w_close = {}
-        else:
-            w_close = w_drift
-        cost = turnover * cost_one_way
-        rows.append({"date": G.index[t], "gross": gross, "net": gross - cost, "basket": b, "n": len(live),
-                     "cost": cost})
-    return pd.DataFrame(rows).set_index("date")
+            tradeable = [pid for pid, h in held.items() if not h[4] and OOK[t, h[1]]]
+            capital = sum(held[pid][0] for pid in tradeable) + cash
+            if capital > 0:
+                n_names = len(tradeable) + len(entrants)
+                target = capital / n_names
+                traded = sum(abs(target - held[pid][0]) for pid in tradeable) + target * len(entrants)
+                fee += traded * c
+                target = (capital - traded * c) / n_names
+                for pid in tradeable:
+                    held[pid][0] = target
+                for pid, j, k_exit, k_break in entrants:
+                    held[pid] = [target, j, k_exit, k_break, False]
+                cash = 0.0
+        # 3. intraday
+        for h in held.values():
+            if not h[4]:
+                r = IDv[t, h[1]]
+                if np.isfinite(r):
+                    h[0] *= 1 + r
+        # 4. close
+        for pid, base in prior.items():
+            h = held[pid]
+            d = DYv[t, h[1]]
+            if not h[4] and np.isfinite(d) and d:
+                h[0] += base * d
+        exits = [pid for pid, h in held.items() if h[2] == t or t == T - 1]
+        for pid in exits:
+            h = held.pop(pid)
+            val = h[0]
+            if exit_missing_value is not None and not COK[t, h[1]]:
+                val *= 1 + exit_missing_value
+            fee += val * c
+            cash += val * (1 - c)
+        if exits and held and cash > 0:
+            tradeable = [pid for pid, h in held.items() if not h[4] and COK[t, h[1]]]
+            if tradeable:
+                pool = sum(held[pid][0] for pid in tradeable) + cash
+                tgt = pool / len(tradeable)
+                traded = sum(abs(tgt - held[pid][0]) for pid in tradeable)
+                fee += traded * c
+                tgt = (pool - traded * c) / len(tradeable)
+                for pid in tradeable:
+                    held[pid][0] = tgt
+                cash = 0.0
+        nav = sum(h[0] for h in held.values()) + cash
+        n = len(held) + len(exits)
+        if nav <= 0:
+            rows.append({"date": PG.index[t], "net": -1.0, "basket": b, "n": n, "cost": fee / nav_prev})
+            held, cash = {}, 0.0
+            continue
+        rows.append({"date": PG.index[t], "net": nav / nav_prev - 1, "basket": b, "n": n, "cost": fee / nav_prev})
+        for h in held.values():
+            h[0] /= nav
+        cash /= nav
+        if not held:
+            cash = 0.0                       # fully in cash at the close: rejoins the basket tomorrow
+    out = pd.DataFrame(rows).set_index("date")
+    out["gross"] = out["net"]                # callers pass cost 0 for gross series
+    return out
 
 
 def monthly(daily, col):
@@ -305,6 +344,59 @@ def newey_west_t(x, lag=3):
 
 
 # ------------------------------------------------------------------- run ----
+def _check_inputs(returns, bars, events):
+    from research.panel.fullpanel import RESERVE_BOUNDARY
+    for name, frame in (("returns", returns), ("bars", bars)):
+        if pd.to_datetime(frame["date"]).max() >= pd.Timestamp(RESERVE_BOUNDARY):
+            raise ValueError(f"{name} contains reserved-period rows (>= {RESERVE_BOUNDARY}); refusing")
+    if pd.to_datetime(events["day0"]).max() >= pd.Timestamp(RESERVE_BOUNDARY):
+        raise ValueError("events contain reserved-period dates; refusing")
+
+
+def _prepare(returns, bars):
+    """Outcome-free matrix construction shared by run() and preflight()."""
+    last_exit = pd.Timestamp(PROTOCOL["sample"]["last_exit_on_or_before"])
+    R = returns.pivot(index="date", columns="symbol", values="ret")
+    R = R.loc[:last_exit]
+    piv = lambda frame, col: frame.pivot(index="date", columns="symbol", values=col).reindex_like(R)
+    G, I, S = piv(returns, "gap_ret"), piv(returns, "intraday"), piv(returns, "status")
+    F, D = piv(returns, "factor"), piv(returns, "dividend")
+    T = piv(bars, "turnover_lacs")
+    ISIN = piv(bars, "isin") if "isin" in bars else None
+    O, C = piv(bars, "open"), piv(bars, "close")
+    ordeq = (bars.assign(v=bars["ordinary"] & (bars["series"] == "EQ"))
+             .pivot(index="date", columns="symbol", values="v").reindex_like(R).fillna(False).astype(bool))
+    # price-only overnight leg and dividend yield, both on the symbol's last traded close
+    last_close = C.ffill().shift(1).where(C.notna() | O.notna())
+    ok = S == "OK"
+    PG = (F * O / last_close - 1).where(ok)
+    DY = (D / last_close).where(ok)
+    check = ((1 + PG) * (1 + I) + DY - (1 + R)).abs()
+    if np.nanmax(check.to_numpy(), initial=0.0) > 1e-6:
+        raise ValueError("gap/intraday/dividend legs do not reconcile with the panel's total return")
+    open_ok, close_ok = (O > 0), (C > 0)
+    # official session grid: each market-wide missing session shifts the count by one
+    gap_day = (S == MARKET_GAP).sum(axis=1) > 0.5 * S.notna().sum(axis=1)
+    official = np.arange(len(R.index)) + np.cumsum(gap_day.to_numpy().astype(int))
+    return R, G, I, S, F, D, T, ISIN, O, C, ordeq, PG, DY, open_ok, close_ok, official
+
+
+def preflight(returns, bars, events):
+    """Run every input check of the look WITHOUT computing EARs, selections or outcomes.
+
+    Writes nothing and claims nothing, so a data problem cannot burn the
+    authorized look.  Returns counts only.
+    """
+    _check_inputs(returns, bars, events)
+    R, G, I, S, F, D, T, ISIN, O, C, ordeq, PG, DY, open_ok, close_ok, official = _prepare(returns, bars)
+    gaps = int(official[-1] - (len(R.index) - 1))
+    mapped = events["trading_symbol"].isin(R.columns).sum()
+    in_window = events["day0"].between(R.index[0], R.index[-1]).sum()
+    return {"sessions": int(len(R.index)), "symbols": int(R.shape[1]), "market_gaps": gaps,
+            "events": int(len(events)), "events_mapped_to_panel": int(mapped), "events_in_window": int(in_window),
+            "leg_reconciliation": "OK", "protocol_sha256": protocol_sha256()}
+
+
 def run(out_dir, *, returns, bars, events):
     """Execute the single authorized look.  Refuses without a matching authorization,
     refuses reserved-period input, and claims the look atomically before computing."""
@@ -317,12 +409,7 @@ def run(out_dir, *, returns, bars, events):
     digest = protocol_sha256()
     if not auth.exists() or json.loads(auth.read_text()).get("protocol_sha256") != digest:
         raise PermissionError(f"H-EAR-01 is not authorized for protocol {digest}")
-    last_exit = pd.Timestamp(PROTOCOL["sample"]["last_exit_on_or_before"])
-    for name, frame in (("returns", returns), ("bars", bars)):
-        if pd.to_datetime(frame["date"]).max() >= pd.Timestamp(RESERVE_BOUNDARY):
-            raise ValueError(f"{name} contains reserved-period rows (>= {RESERVE_BOUNDARY}); refusing")
-    if pd.to_datetime(events["day0"]).max() >= pd.Timestamp(RESERVE_BOUNDARY):
-        raise ValueError("events contain reserved-period dates; refusing")
+    _check_inputs(returns, bars, events)
     try:   # atomic, exclusive claim of the single look
         fd = os.open(out / "claim.lock", os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o444)
     except FileExistsError:
@@ -331,40 +418,64 @@ def run(out_dir, *, returns, bars, events):
     os.close(fd)
     from research.harness import block_bootstrap_mean_ci, effective_sample_size
 
-    R = returns.pivot(index="date", columns="symbol", values="ret")
-    R = R.loc[:last_exit]
-    G = returns.pivot(index="date", columns="symbol", values="gap_ret").reindex_like(R)
-    I = returns.pivot(index="date", columns="symbol", values="intraday").reindex_like(R)
-    S = returns.pivot(index="date", columns="symbol", values="status").reindex_like(R)
-    T = bars.pivot(index="date", columns="symbol", values="turnover_lacs").reindex_like(R)
-    ISIN = bars.pivot(index="date", columns="symbol", values="isin").reindex_like(R) if "isin" in bars else None
-    ordeq = (bars.assign(v=bars["ordinary"] & (bars["series"] == "EQ"))
-             .pivot(index="date", columns="symbol", values="v").reindex_like(R).fillna(False).astype(bool))
+    R, G, I, S, F, D, T, ISIN, O, C, ordeq, PG, DY, open_ok, close_ok, official = _prepare(returns, bars)
     elig = eligibility(R, ordeq, T)
     basket, coverage, bgap, bintra = basket_returns(R, elig, G, I)
     ears = measure_ears(events, R, elig, basket, ISIN)
     sel = select(ears)
     H = PROTOCOL["holding_sessions"]
     burn = PROTOCOL["sample"]["first_entry_after_burn_in_sessions"]
-    sel["k_entry"] = sel["k_measured"] + 1
-    ok_window = (sel["k_entry"] >= burn) & (sel["k_entry"] + H - 1 < len(R.index))
-    j = {s: i for i, s in enumerate(R.columns)}
-    Iv = I.to_numpy()
-    traded = np.array([np.isfinite(Iv[int(k), j[s]]) if k < len(R.index) and s in j else False
-                       for k, s in zip(sel["k_entry"], sel["symbol"])])
-    sel["entry_status"] = np.where(~ok_window, "OUTSIDE_WINDOW", np.where(traded, "ENTERED", "NO_ENTRY"))
+    n_rows = len(R.index)
+    col = {s: i for i, s in enumerate(R.columns)}
+    Ov, Iv_isin = open_ok.to_numpy(), (ISIN.to_numpy() if ISIN is not None else None)
+
+    def schedule(k_measured, symbol, isin, h):
+        k_entry = k_measured + 1
+        if k_entry >= n_rows:
+            return None, None, None, "OUTSIDE_WINDOW"
+        if official[k_entry] != official[k_measured] + 1:
+            return None, None, None, "ENTRY_SESSION_MISSING"
+        target = official[k_entry] + h - 1
+        k_exit = int(np.searchsorted(official, target, side="right") - 1)
+        if k_entry < burn or official[-1] < target:
+            return None, None, None, "OUTSIDE_WINDOW"
+        j = col[symbol]
+        if Iv_isin is not None and str(Iv_isin[k_entry, j])[:7] != str(isin)[:7]:
+            return None, None, None, "ISSUER_MISMATCH_AT_ENTRY"
+        if not Ov[k_entry, j]:
+            return None, None, None, "NO_ENTRY"
+        k_break = n_rows
+        if Iv_isin is not None:
+            for k in range(k_entry + 1, k_exit + 1):
+                if str(Iv_isin[k, j])[:7] != str(isin)[:7]:
+                    k_break = k
+                    break
+        return k_entry, k_exit, k_break, "ENTERED"
+
+    def book(frame, h):
+        rows = []
+        for r in frame.itertuples(index=False):
+            k_entry, k_exit, k_break, status = schedule(int(r.k_measured), r.symbol, r.isin, h)
+            rows.append((k_entry, k_exit, k_break, status))
+        out = frame.copy()
+        out["k_entry"], out["k_exit"], out["k_break"], out["entry_status"] = zip(*rows) if rows else ([],) * 4
+        return out
+
+    sel = book(sel, H)
     sel["Index_id"] = np.arange(len(sel))
-    chosen = sel[sel["selected"] & (sel["entry_status"] == "ENTERED")]
-    allev = sel[sel["reference_ok"] & (sel["entry_status"] == "ENTERED")]
-    sim = lambda pos, h, c, **kw: simulate(pos, G, I, S, basket, h, c, basket_gap=bgap, **kw).loc[R.index[burn]:]
+    entered = sel[sel["entry_status"] == "ENTERED"]
+    chosen = entered[entered["selected"]]
+    allev = entered                       # every measured, executable event (EAR-14)
+    sim = lambda pos, c, **kw: simulate(pos, PG, I, DY, S, basket, c, basket_gap=bgap, open_ok=open_ok,
+                                        close_ok=close_ok, **kw).loc[R.index[burn]:]
     res = {"protocol_sha256": digest, "events": int(len(ears)),
            "unmeasured": ears["reason"].value_counts().to_dict(), "measured": int(ears["ear"].notna().sum()),
            "selected_entered": int(len(chosen)), "all_events_entered": int(len(allev)),
-           "no_entry": int((sel["selected"] & (sel["entry_status"] == "NO_ENTRY")).sum()),
+           "selected_entry_status": sel.loc[sel["selected"], "entry_status"].value_counts().to_dict(),
            "basket_mean_coverage": float(coverage.mean())}
     for label, cost in (("base", PROTOCOL["costs_bps_one_way"]["base"]),
                         ("stress", PROTOCOL["costs_bps_one_way"]["stress"])):
-        d = sim(chosen, H, cost / 1e4)
+        d = sim(chosen, cost / 1e4)
         m = monthly(d, "net")
         boot = block_bootstrap_mean_ci(m.to_numpy(), n_boot=PROTOCOL["inference"]["n_boot"],
                                        alpha=2 * PROTOCOL["inference"]["alpha_one_sided"],
@@ -377,19 +488,21 @@ def run(out_dir, *, returns, bars, events):
                       "days_below_10_positions": int((d["n"] < 10).sum()),
                       "mean_monthly_cost": float(d.groupby([d.index.year, d.index.month])["cost"].sum().mean()),
                       "yearly": {str(k): float(v) for k, v in m.groupby(level=0).mean().items()}}
-    g_sel = monthly(sim(chosen, H, 0.0), "gross")
-    g_all = monthly(sim(allev, H, 0.0), "gross")
+    g_sel = monthly(sim(chosen, 0.0), "gross")
+    g_all = monthly(sim(allev, 0.0), "gross")
     res["selected_minus_all_events_gross"] = float((g_sel - g_all).mean())
-    bottom = sel[sel["bottom"] & (sel["entry_status"] == "ENTERED")]
-    res["bottom_quintile_gross_excess"] = float(monthly(sim(bottom, H, 0.0), "gross").mean())
+    bottom = entered[entered["bottom"]]
+    res["bottom_quintile_gross_excess"] = float(monthly(sim(bottom, 0.0), "gross").mean())
     res["by_release_bucket_gross_excess"] = {
-        b: float(monthly(sim(chosen[chosen["bucket"] == b], H, 0.0), "gross").mean())
+        b: float(monthly(sim(chosen[chosen["bucket"] == b], 0.0), "gross").mean())
         for b in sorted(chosen["bucket"].dropna().unique())}
     base = PROTOCOL["costs_bps_one_way"]["base"] / 1e4
     for h2 in PROTOCOL["secondary_holding_sessions"]:
-        res[f"secondary_h{h2}_net_excess"] = float(monthly(sim(chosen, h2, base), "net").mean())
-    res["unresolved_minus_100pct"] = float(monthly(sim(chosen, H, base, unresolved_value=-1.0), "net").mean())
-    res["exit_unavailable_minus_30pct"] = float(monthly(sim(chosen, H, base, exit_missing_value=-0.30), "net").mean())
+        alt = book(sel.drop(columns=["k_entry", "k_exit", "k_break", "entry_status"]), h2)
+        alt = alt[(alt["entry_status"] == "ENTERED") & alt["selected"]]
+        res[f"secondary_h{h2}_net_excess"] = float(monthly(sim(alt, base), "net").mean())
+    res["unresolved_minus_100pct"] = float(monthly(sim(chosen, base, unresolved_value=-1.0), "net").mean())
+    res["exit_unavailable_minus_30pct"] = float(monthly(sim(chosen, base, exit_missing_value=-0.30), "net").mean())
     mom = momentum_monthly_excess(R, elig, basket)
     both = pd.concat([g_sel.rename("ear"), mom.rename("mom")], axis=1).dropna()
     res["corr_with_momentum_monthly"] = float(both.corr().iloc[0, 1]) if len(both) > 6 else None

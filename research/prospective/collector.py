@@ -125,7 +125,8 @@ def check_root(root: Path, *, ephemeral_test: bool) -> Path:
         purged = [tmp, Path("/tmp").resolve(), Path("/private/var/folders"), Path("/var/folders").resolve()]
         if any(root.is_relative_to(x) for x in purged):
             raise CollectorIntegrityError("Live root under a temporary directory is deleted by macOS periodic cleanup")
-        if str(root).startswith("/Volumes/"):
+        from core.live_volume import on_live_volume
+        if on_live_volume(root):   # canonical guard: firmlink, case and identity spellings
             raise CollectorIntegrityError("Live transactional root must be internal native storage")
     root.mkdir(parents=True, exist_ok=True)
     st = os.statvfs(root)

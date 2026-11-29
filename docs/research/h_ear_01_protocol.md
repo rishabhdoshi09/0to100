@@ -6,10 +6,12 @@ look.** No outcome after day0+1 of any event has been computed. The runner
 `authorization.json` bound to the protocol hash, refuses reserved-period
 input, and claims the single look atomically before computing anything.
 
-Protocol + runner source SHA-256 at freeze: recorded in
-`docs/takeover/backlog.json` (`H-EAR-01.protocol_sha256`) and printed by
-`python -c "from research.events import ear_study as e; print(e.protocol_sha256())"`.
+Protocol + runner source SHA-256: **`29f8c9d79fa50e2411a3ffc4f2748123c7cec8c4fea7e6adebb314b7e56cf717`**
+(printed by `python -c "from research.events import ear_study as e; print(e.protocol_sha256())"`).
 Any code change produces a new hash and voids an authorization for the old one.
+A real-data `preflight()` (no EARs, no outcomes, no claim) passed on 29 Nov:
+1,507 sessions, 3,173 symbols, 5 market gaps on the official grid, 43,863
+events mapped, gap/intraday/dividend legs reconcile with every total return.
 
 ## Question
 
@@ -63,9 +65,13 @@ finding drift).
   within the last 250 sessions (≥500 reference events).
 - **Entry** open of day +2 (bar-simulated; no trade = NO_ENTRY, counted).
   **Hold** 50 sessions; secondary 20 (reported only).
-- **Portfolio**: equal weight; overnight leg on prior-close weights, entrants
-  at the open, exits at their last close; turnover on executable weights;
-  16 bp one-way base, 26 bp stress.
+- **Portfolio** (value-based): holdings move by the price-only overnight gap;
+  entrants are funded at the open from tradeable capital only (locked holdings
+  keep their marks); intraday on stock value; cash dividends on prior-close
+  value reinvested at the close (the basket's convention); exits sold at
+  their mark on the official-session schedule; fees on executed notional,
+  16 bp one-way base, 26 bp stress. Issuer continuity is required on day −1,
+  day 0, day +1 and entry; a later break freezes the holding.
 - **Benchmark**: equal-weight eligible basket (available case).
 - **Sample**: entries after a 250-session burn-in; last exit ≤ 2025-10-31.
 - **Statistic**: mean monthly net excess vs basket; one-sided 95% lower bound
@@ -105,8 +111,10 @@ non-information noise.
 48-month gate and is not advanced; pre-event drift cannot leak; references are
 strictly earlier; opening buys cannot dilute an overnight loss; exits are
 charged at their close; market-wide missing sessions do not freeze positions;
-reserved input and second or concurrent looks are refused. Two independent
-reviews (QT-01…QT-09 fixed; a narrow re-review of the rewritten simulator).
+reserved input and second or concurrent looks are refused; dividend days
+match an identical basket; untradeable holdings are never sold; fees follow
+executed notional. Two independent reviews: QT-01…QT-09 and EAR-10…EAR-17,
+every finding reproduced as a failing test and fixed (22 tests).
 
 ## What authorization means
 
