@@ -23,8 +23,11 @@ Deliberate differences from those libraries:
 2. Nothing is dropped silently.  Every factor row is either evaluated or
    counted under a reason; there is no tolerated ``max_loss``.
 3. Inference is dependence-aware.  h-session labels overlap, so the daily IC
-   series is autocorrelated: Newey-West with lag >= h-1, a stationary block
-   bootstrap with mean block >= h, and a non-overlapping subsample.
+   series is autocorrelated.  The primary gate is QuantTerm's overlap-robust
+   test (``research.overlap_inference``).  Newey-West with lag >= h-1, a
+   stationary block bootstrap and a non-overlapping subsample are reported as
+   diagnostics: on real NSE returns, HAC at lag h-1 still over-rejected (15-20%)
+   for very persistent information-free scores.
 4. Costs are charged on measured turnover, at a slot-size-aware round trip
    (``docs/research/practical_executability_2026-11-29.md``).
 5. Outcome windows may not reach the reserve boundary.
@@ -104,6 +107,22 @@ def forward_returns(returns: pd.DataFrame, horizon: int) -> pd.DataFrame:
                         "fwd_status": reason.ravel()})
     present = r[["date", "symbol"]]
     return out.merge(present, on=["date", "symbol"], how="inner")
+
+
+def overlap_robust(series: pd.Series, ordinal: dict, horizon: int) -> dict:
+    """QuantTerm's overlap-robust test (research.overlap_inference) on a date-indexed statistic.
+
+    The primary gate: offset subsamples h sessions apart plus a Minkowski bound
+    and residual-dependence widening.  On real 2021-25 NSE returns with
+    persistent information-free scores, naive daily-IC t-tests rejected 40-65%
+    of the time at a nominal 5%; this test is the conservative choice.
+    """
+    from research.overlap_inference import cells_from_pairs, overlap_robust_test
+
+    pairs = [(ordinal[d], float(v)) for d, v in series.items() if d in ordinal and np.isfinite(v)]
+    rep = overlap_robust_test(cells_from_pairs(pairs), horizon)
+    keep = ("status", "reason", "mean", "se", "df", "t", "p_two_sided", "lower_95_one_sided", "independent_sessions")
+    return {k: rep.get(k) for k in keep}
 
 
 def _series_stats(x: np.ndarray, lag: int, block: float, n_boot: int, seed: int) -> dict:
@@ -202,7 +221,13 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
         return _series_stats(np.asarray(x, dtype=float), lag if overlapping else 0,
                              block if overlapping else float(max(1, round(len(x) ** (1 / 3)))), n_boot, seed)
 
+    sessions = sorted(pd.to_datetime(returns["date"]).astype("datetime64[ns]").unique())
+    ordinal = {pd.Timestamp(d): i for i, d in enumerate(sessions)}
+    ric.index = pd.to_datetime(ric.index)
     return {
+        "primary_gate": "rank_ic_overlap_robust (research.overlap_inference); HAC/bootstrap are secondary",
+        "rank_ic_overlap_robust": overlap_robust(ric, ordinal, horizon),
+        "top_minus_bottom_overlap_robust": overlap_robust((top - bot).rename(lambda d: pd.Timestamp(d)), ordinal, horizon),
         "horizon": horizon, "quantiles": quantiles, "first_date": str(dates[0].date()), "last_date": str(dates[-1].date()),
         "mean_names_per_date": float(n_by.mean()), "counts": counts,
         "ic": s(ic.to_numpy()), "rank_ic": s(ric.to_numpy()),

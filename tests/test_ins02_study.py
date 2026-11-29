@@ -1,0 +1,142 @@
+"""H-INS-02 runner on synthetic worlds only (no market outcome is read)."""
+from __future__ import annotations
+
+import hashlib
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from research.events import ins02_study as s2
+
+N_SYM, N_DAYS = 160, 1440
+
+
+def _world(effect=0.0, seed=5, category="Director"):
+    rng = np.random.default_rng(seed)
+    dates = pd.bdate_range("2014-01-01", periods=N_DAYS)            # ends before 2019-09-30
+    syms = [f"S{i:03d}" for i in range(N_SYM)]
+    r = rng.normal(0.0002, 0.012, size=(N_DAYS, N_SYM))
+    pit = []
+    for k in range(300, N_DAYS - 125, 4):
+        j = int(rng.integers(0, N_SYM))
+        d_pub = dates[k - 1]                                       # disseminated the evening before entry
+        pit.append({"symbol": syms[j], "date": d_pub.strftime("%d-%b-%Y") + " 19:30",
+                    "acqfromDt": (d_pub - pd.Timedelta(days=2)).strftime("%d-%b-%Y"),
+                    "acqtoDt": (d_pub - pd.Timedelta(days=2)).strftime("%d-%b-%Y"),
+                    "intimDt": d_pub.strftime("%d-%b-%Y"), "secVal": "5000000", "secAcq": "1000",
+                    "acqMode": "Market Purchase", "tdpTransactionType": "Buy", "personCategory": category,
+                    "secType": "Equity Shares", "acqName": f"P{k}", "did": str(k)})
+        r[k:k + 120, j] += effect / 120
+    close = 100 * np.cumprod(1 + r, axis=0)
+    opn = np.vstack([np.full((1, N_SYM), 100.0), close[:-1]])
+    df = pd.DataFrame({"date": np.repeat(dates, N_SYM), "symbol": np.tile(syms, N_DAYS), "ret": r.ravel(),
+                       "open": opn.ravel(), "close": close.ravel()})
+    df["intraday"] = df["close"] / df["open"] - 1
+    df["gap_ret"], df["status"], df["factor"], df["dividend"], df["span"] = 0.0, "OK", 1.0, 0.0, 1.0
+    bars = df[["date", "symbol", "open", "close"]].assign(turnover_lacs=1500.0, ordinary=True, series="EQ")
+    bars["isin"] = "INE" + bars["symbol"].str[1:] + "A01011"
+    return df.drop(columns=["open", "close"]), bars, pit, dates
+
+
+def _files(tmp_path, effect=0.0, category="Director"):
+    rets, bars, pit, dates = _world(effect, category=category)
+    panel = tmp_path / "panel"
+    panel.mkdir()
+    rets.to_parquet(panel / "returns.parquet", index=False)
+    bars.to_parquet(panel / "bars.parquet", index=False)
+    pit_path = tmp_path / "pit_2015.json"
+    pit_path.write_text(json.dumps({"data": pit}))
+    ix = tmp_path / "ix"
+    ix.mkdir()
+    lvl = 10000 * np.cumprod(np.full(len(dates), 1.0002))
+    pd.DataFrame({"Index Name": "Nifty 500", "Index Date": dates.strftime("%d-%m-%Y"), "Open Index Value": lvl,
+                  "Closing Index Value": lvl, "Div Yield": 1.2}).to_csv(ix / "idx.csv", index=False)
+    return panel, [pit_path], ix
+
+
+def _authorize(out, panel, pits):
+    sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
+    out.mkdir(exist_ok=True)
+    (out / "authorization.json").write_text(json.dumps({
+        "protocol_sha256": s2.protocol_sha256(),
+        "inputs": {"returns.parquet": sha(panel / "returns.parquet"), "bars.parquet": sha(panel / "bars.parquet"),
+                   **{f"pit/{p.name}": sha(p) for p in pits}}}))
+
+
+def test_refuses_without_authorization_on_tampered_inputs_and_spends_once(tmp_path):
+    panel, pits, ix = _files(tmp_path)
+    out = tmp_path / "out"
+    with pytest.raises(PermissionError):
+        s2.run(out.mkdir() or out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    _authorize(out, panel, pits)
+    pits[0].write_text(pits[0].read_text().replace("5000000", "6000000", 1))           # changed after authorization
+    with pytest.raises(PermissionError, match="does not match"):
+        s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    assert not (out / "claim.lock").exists()                                          # refused BEFORE the claim
+    _authorize(out, panel, pits)
+    s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    with pytest.raises(PermissionError, match="claimed or spent"):
+        s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+
+
+def test_planted_director_effect_advances_both_families_under_holm(tmp_path):
+    panel, pits, ix = _files(tmp_path, effect=0.12)
+    out = tmp_path / "out"
+    _authorize(out, panel, pits)
+    res = s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    for fam in ("A_all_insiders", "B_director_kmp_only"):
+        assert res["families"][fam]["verdict"] == "ADVANCE_TO_PROSPECTIVE_CONFIRMATION", res["families"][fam]
+    assert res["holm"] == {"A_all_insiders": True, "B_director_kmp_only": True}
+
+
+def test_null_world_does_not_advance_and_promoter_events_never_enter_family_b(tmp_path):
+    panel, pits, ix = _files(tmp_path, effect=0.0, category="Promoters")
+    out = tmp_path / "out"
+    _authorize(out, panel, pits)
+    res = s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    assert res["families"]["A_all_insiders"]["verdict"] != "ADVANCE_TO_PROSPECTIVE_CONFIRMATION"
+    assert res["families"]["B_director_kmp_only"]["verdict"] == "UNDERPOWERED"
+    assert res["families"]["B_director_kmp_only"]["evaluated_events"] == 0
+
+
+def test_preflight_counts_only_and_refuses_outcomes_past_the_window(tmp_path):
+    from research.events import insider
+    rets, bars, pit, dates = _world()
+    ix = tmp_path / "ix"
+    ix.mkdir()
+    lvl = np.full(len(dates), 10000.0)
+    pd.DataFrame({"Index Name": "Nifty 500", "Index Date": dates.strftime("%d-%m-%Y"), "Open Index Value": lvl,
+                  "Closing Index Value": lvl, "Div Yield": 1.2}).to_csv(ix / "idx.csv", index=False)
+    frame = insider._frame_from_rows(pit)
+    out = s2.preflight(rets, bars, frame, ix)
+    assert out["families"]["A_all_insiders"]["schedule"].get("SCHEDULED", 0) > 0
+    assert set(out["families"]) == {"A_all_insiders", "B_director_kmp_only"} and not list(tmp_path.glob("**/claim.lock"))
+    late = rets.assign(date=rets["date"] + pd.Timedelta(days=200))                  # would cross 2019-09-30
+    with pytest.raises(ValueError, match="past 2019-09-30"):
+        s2.preflight(late, bars.assign(date=bars["date"] + pd.Timedelta(days=200)), frame, ix)
+
+
+def test_holm_bounds():
+    assert s2.holm_bounds({"A": 0.001, "B": -0.002}, {"A": 0.002, "B": 0.0005}) == {"A": True, "B": True}
+    assert s2.holm_bounds({"A": -0.001, "B": -0.002}, {"A": 0.002, "B": 0.0005}) == {"A": False, "B": False}
+    assert s2.holm_bounds({"A": 0.001, "B": -0.002}, {"A": 0.002, "B": -0.001}) == {"A": True, "B": False}
+
+
+def test_funding_index_survives_the_2015_rename(tmp_path):
+    dates = pd.bdate_range("2015-11-02", periods=6)
+    old = pd.DataFrame({"Index Name": "CNX 500", "Index Date": dates[:3].strftime("%d-%m-%Y"),
+                        "Open Index Value": [100, 101, 102], "Closing Index Value": [101, 102, 103], "Div Yield": 1.0})
+    new = pd.DataFrame({"Index Name": "Nifty 500", "Index Date": dates[3:].strftime("%d-%m-%Y"),
+                        "Open Index Value": [104, 105, 106], "Closing Index Value": [105, 106, 107], "Div Yield": 1.0})
+    old.to_csv(tmp_path / "a.csv", index=False)
+    new.to_csv(tmp_path / "b.csv", index=False)
+    gap, intra, div = s2.index_legs(tmp_path, dates)
+    assert gap[3] == pytest.approx(104 / 103 - 1)                       # across the rename, not NaN
+    assert np.isnan(gap[0]) and np.isfinite(intra).all()
+    clash = pd.DataFrame({"Index Name": "Nifty 500", "Index Date": dates[:1].strftime("%d-%m-%Y"),
+                          "Open Index Value": [100], "Closing Index Value": [999], "Div Yield": 1.0})
+    clash.to_csv(tmp_path / "c.csv", index=False)
+    with pytest.raises(ValueError, match="disagree"):
+        s2.index_legs(tmp_path, dates)

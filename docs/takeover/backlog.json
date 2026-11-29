@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-29 (cycle 3)",
+ "updated": "2026-11-30 (cycle 4: open-source study)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -228,7 +228,7 @@
   {
    "id": "H-INS-02",
    "workstream": "A",
-   "status": "DRAFT_PREREGISTRATION",
+   "status": "DRAFT_RUNNER_WRITTEN",
    "hypothesis": "Persistence: H-INS-01 rules on the untouched 2015-11..2019-09 sample (family A all insiders; family B director/KMP-only, Holm), plus a prospective confirmation look.",
    "economic_rationale": "H-INS-01 information mean +0.25 pp/month but episodic (2020); only untouched future disclosures can separate a real effect from a crash-rebound episode.",
    "dependencies": [
@@ -237,13 +237,14 @@
     "reviewed runner + frozen hash",
     "owner authorization of one historical look"
    ],
-   "next_task": "Counts-only feasibility on the admitted panel; finalise power; build runner reusing ins_study; Codex review; freeze; add to the owner package."
+   "next_task": "Review (cycle-4 Codex), preflight on the admitted panel (counts only), freeze hash, request one look (A3).",
+   "runner": "research/events/ins02_study.py"
   },
   {
    "id": "C2-COLLECTOR-PIT-LOG",
    "workstream": "C",
-   "status": "REVIEWED_AND_FIXED_NOT_DEPLOYED",
-   "notes": "Independent review (9 findings, all reproduced and fixed with tests, 302b8a8d): optional logs now run after freezes under a wall-clock budget in their own receipts; strict JSON; bytes recorded before write; verify strict. corporates-pit is dark since 2 May 2026, so the PIT half records an outage until a successor source is verified.",
+   "status": "V2_IMPLEMENTED_NOT_DEPLOYED",
+   "notes": "Successor listing read twice + every filing XML from the official archive prefix, content-addressed, reused when held, budgeted; complete needs all XMLs; verify covers them (15006e50).",
    "next_task": "Exact-SHA CI; disposable-root rehearsal; owner approval to redeploy (the restructure also closes a latent freeze risk in the deployed Integrated Filing log)."
   },
   {
@@ -282,9 +283,61 @@
   {
    "id": "R8-PIT-SUCCESSOR-SOURCE",
    "workstream": "C",
-   "status": "OPEN",
-   "notes": "NSE corporates-pit silent after 2026-05-02 (verified with and without dates). Candidates: SDD Regulation 7 (corporate-shareholding-disclosure?type=reg7 / reg7np; empty with standard params), insider-trading archive page.",
-   "next_task": "Identify the successor endpoint from the page scripts, verify dissemination timestamps against 2025-2026 overlap, then extend C2. Blocks the H-INS-02 prospective leg only."
+   "status": "FOUND_AND_PARSED",
+   "notes": "corporates-pit-gg from 2026-05-03 (listing + per-filing XBRL, revisions via prevAppId); vocabulary mapped onto the frozen taxonomy in research/events/insider.py::load_pit_gg; collector C2 v2 logs it (not deployed).",
+   "next_task": "Deploy with A2 after the Fri soak; freeze H-INS-02 prospective leg with this mapping."
+  },
+  {
+   "id": "F1-FACTOR-EVAL",
+   "workstream": "A",
+   "status": "DONE",
+   "notes": "research/factor_eval.py: next-open forward returns, counted drops, HAC/bootstrap/non-overlap, quantiles, turnover, cost drag, reserve refusal (Alphalens/Qlib/ML4T methodology)."
+  },
+  {
+   "id": "F2-PIT-INVARIANCE",
+   "workstream": "E",
+   "status": "DONE",
+   "notes": "research/pit_invariance.py (Freqtrade lookahead/recursive); deployed collector features invariant to later sessions and a future-dated bonus."
+  },
+  {
+   "id": "F3-EXECUTION-SIM",
+   "workstream": "D",
+   "status": "DONE",
+   "notes": "research/execution_sim.py: Rs 1 lakh, 5 x 10%, whole shares, 1% at a 10% stop, gap fills, buffer + min hold, actions, costs. No-skill books 2021-25: median 8.7%/yr vs basket 26.9%, 56% cash."
+  },
+  {
+   "id": "F4-HARNESS-MULTIPLICITY",
+   "workstream": "A",
+   "status": "DONE",
+   "notes": "harness: newey_west_mean, holm_bonferroni, probability_of_backtest_overfitting (CSCV)."
+  },
+  {
+   "id": "F5-PAPER-DP-COST",
+   "workstream": "D",
+   "status": "FIXED_NOT_DEPLOYED",
+   "notes": "Paper cost model lacked the Rs 15.34 DP charge per sell (Rs 10k round trip 22 bp -> 37.6 bp). Ships with production recovery (A6)."
+  },
+  {
+   "id": "D-FUND-01",
+   "workstream": "A",
+   "status": "OWNER_DECISION",
+   "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders.",
+   "next_task": "Owner approval (A1), then paced write-once acquisition to Expansion + parser."
+  },
+  {
+   "id": "H-SUE-01",
+   "workstream": "A",
+   "status": "PROPOSAL",
+   "notes": "Accounting surprise beyond the price reaction: SUE from first-release XBRL; controls matched on liquidity, momentum AND EAR percentile; 60-session slots; Holm.",
+   "dependencies": [
+    "D-FUND-01"
+   ]
+  },
+  {
+   "id": "H-ML-01",
+   "workstream": "A",
+   "status": "PROPOSAL",
+   "notes": "Ridge/LightGBM on the 17 collector features vs best frozen single feature, 60-session, expanding walk-forward on admitted 2014-19, PBO across a fixed 4-config grid. Low prior."
   }
  ],
  "active_services": {
@@ -300,5 +353,21 @@
  },
  "release_evidence": {
   "2804934b": "CI run 46277876391 attempt 2 success; Product Acceptance run 46277876272 attempt 2 success (exact SHA, completed 29 Nov 15:57Z)"
+ },
+ "oss_pins": {
+  "microsoft/qlib": "54355232",
+  "microsoft/RD-Agent": "484776c2",
+  "stefan-jansen/machine-learning-for-trading": "bbaad90e",
+  "TauricResearch/TradingAgents": "121265d1",
+  "QuantConnect/Lean": "c1c7ef32",
+  "nautechsystems/nautilus_trader": "f6a4b064",
+  "PyPortfolio/PyPortfolioOpt": "a6638d2e",
+  "freqtrade/freqtrade": "9f0270e5",
+  "AI4Finance-Foundation/FinRL": "d08e638d",
+  "Jakeschincariol/day-trader-skill": "3d0f4ef6",
+  "kernc/backtesting.py": "ca2e2611",
+  "stefan-jansen/alphalens-reloaded": "60755d1c",
+  "zerodha/pykiteconnect": "2f67c46e",
+  "jugaad-py/jugaad-data": "0e8dc517"
  }
 }

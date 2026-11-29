@@ -145,3 +145,15 @@ def test_pbo_is_half_for_pure_noise_and_low_for_a_real_winner():
     assert out["pbo"] < 0.05 and out["median_oos_relative_rank"] > 0.9
     with pytest.raises(ValueError):
         harness.probability_of_backtest_overfitting(noise, 7)
+
+
+def test_overlap_robust_gate_is_primary_and_conservative():
+    r = _panel(T=250, N=50, seed=7)
+    fw = fe.forward_returns(r, 20)
+    base = {s: v for s, v in zip(sorted(r.symbol.unique()), np.random.default_rng(8).normal(0, 1, 50))}
+    f = fw.assign(value=fw["symbol"].map(base))[["date", "symbol", "value"]]
+    rep = fe.evaluate_factor(f, r, 20, n_boot=100)
+    orb = rep["rank_ic_overlap_robust"]
+    assert rep["primary_gate"].startswith("rank_ic_overlap_robust")
+    assert orb["mean"] == pytest.approx(rep["rank_ic"]["mean"], abs=1e-9)
+    assert abs(orb["t"]) <= abs(rep["rank_ic"]["naive_t"])          # never more confident than naive
