@@ -981,6 +981,7 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
         status = summarize(store)
         status["last_tick"] = report
         atomic_write_text(root / "status.json", json.dumps(status, indent=1, default=str))
+        (root / "log").mkdir(exist_ok=True)       # a root restored from backup has no log/ (backups skip logs)
         with open(root / "log" / f"ticks-{now:%Y-%m}.jsonl", "a") as fh:
             fh.write(json.dumps(report, default=str) + "\n")
     return report

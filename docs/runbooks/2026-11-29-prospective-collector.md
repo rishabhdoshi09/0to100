@@ -3,8 +3,16 @@
 Research-only. No broker session, no order path, no production store, no
 credential. Sources: official NSE archives (`nsearchives.nseindia.com`) and the
 NSE corporate-filings API (`www.nseindia.com/api`). Code:
-`research/prospective/collector.py`. Status: **built, live-verified, NOT
-activated** — activation is an owner decision (see the approval package).
+`research/prospective/collector.py`.
+
+**Status (29 Nov 2026, 21:00 IST): ACTIVE.** Owner-approved and loaded at
+~19:50 IST as `com.quantterm.research.prospective`, running frozen code
+`/Users/apple/QuantTermResearch/code-6c88041f`, root
+`/Users/apple/QuantTermResearch/prospective` (CONFIG `8b79945b…`), first
+session 2026-11-30. Ticks so far exit 0 with nothing due. **No unattended freeze
+has happened yet**: the first is due Mon 30 Nov after 18:30 IST (deadline Tue
+08:50). A reviewed upgrade to `702607b0` (Integrated Filing results log) awaits
+approval: `docs/runbooks/2026-11-29-collector-upgrade-702607b0.md`.
 
 ## What it does each evening
 
@@ -58,7 +66,7 @@ intake below `--min-free-gib` (3 GiB in the plist) so macOS swap keeps its
 headroom. The 12 GiB floor in earlier documents was sized for the
 Kite-depth design and is not needed by this collector.
 
-## Activation (owner approval required)
+## Activation (done 29 Nov; kept for re-creation from scratch)
 
 ```sh
 # 0. Review the exact SHA to run (example uses the reviewed takeover head)

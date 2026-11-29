@@ -496,3 +496,20 @@ def test_partial_pages_stay_bound_and_identity_is_bound_to_the_freeze(tmp_path):
     zipf = root / "raw/cm" / f"{SESSIONS[0]}.zip"
     zipf.write_bytes(zipf.read_bytes() + b" ")                                                  # QT-RC-05b
     assert any("identity file does not match" in p for p in c.verify(root)["problems"])
+
+
+def test_a_root_restored_from_backup_ticks_and_verifies(tmp_path):
+    import shutil
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:2], clock)
+    restored = tmp_path / "restored"
+    c.backup(root, restored)                               # backups skip log/, tick.lock and status.json
+    assert not (restored / "log").exists()
+    assert c.verify(restored)["ok"]
+    rep = run_days(restored, SESSIONS[2:3], clock)[0]       # disk-floor run first, then a normal tick
+    assert rep["frozen"] and c.verify(restored)["ok"]
+    floor = c.tick(restored, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=10**18)
+    assert floor["errors"] == ["DISK_FLOOR: intake stopped"]
