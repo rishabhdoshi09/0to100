@@ -125,7 +125,7 @@ def _series_stats(x: np.ndarray, lag: int, block: float, n_boot: int, seed: int)
 def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *, quantiles: int = 5,
                     eligible: pd.DataFrame | None = None, round_trip_cost: float = 0.0,
                     min_names: int = 20, n_boot: int = 2000, seed: int = 0,
-                    reserve_boundary=RESERVE_BOUNDARY) -> dict:
+                    reserve_boundary=RESERVE_BOUNDARY, forward: pd.DataFrame | None = None) -> dict:
     """Cross-sectional evaluation of a score known at the close of each date.
 
     ``factor``: ``date, symbol, value`` (decision at that date's close).
@@ -133,6 +133,8 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
     decision (point-in-time universe); other factor rows are counted, not used.
     ``round_trip_cost``: fraction per unit of turnover (e.g. 0.00456 for the
     ₹10k-slot statutory + DP + 4 bp/side scenario).
+    ``forward``: optional output of ``forward_returns(returns, horizon)`` reused
+    across many factors (it must be for the same panel and horizon).
     Returns a JSON-serialisable report; raises ``ReservedOutcomeError`` if any
     evaluated window ends on or after ``reserve_boundary``.
     """
@@ -146,7 +148,7 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
         before = len(f)
         f = f.merge(el.drop_duplicates(), on=["date", "symbol"], how="inner")
         counts["not_eligible"] = int(before - len(f))
-    fw = forward_returns(returns, horizon)
+    fw = forward_returns(returns, horizon) if forward is None else forward     # precomputed: same horizon only
     m = f.merge(fw, on=["date", "symbol"], how="left")
     counts["not_in_returns_panel"] = int(m["fwd_status"].isna().sum())
     for k, v in m["fwd_status"].value_counts().items():

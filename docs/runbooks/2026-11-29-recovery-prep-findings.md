@@ -55,3 +55,22 @@ order and fill records are still absent and must not be manufactured. A
 reconciliation entry would state "book + journal agree; OMS lineage missing".
 All of this is a production-ledger mutation and still waits for a verified
 current production copy and your words per the 22 Nov runbook.
+
+## Reconciliation rule adopted for the RPEL repair (from NautilusTrader `f6a4b064`, `docs/concepts/execution/reconciliation.md:15-40, 594-625`)
+
+1. **Authoritative state or fail closed.** For the paper account, the
+   authoritative position is the PaperBook row (RPEL, 2 sh, fill 1,935.5805).
+   The repair aligns protection to it or stops. A missing OMS record is **not**
+   evidence the position is flat.
+2. **Synthetic records are tagged, never disguised.** The protection plan is
+   written as a new record tagged `RECONCILIATION` with these fields:
+   - `source=RECONSTRUCTED_FROM_DECISION_JOURNAL`;
+   - the journal path, cycle id and freeze id `dec_8d443a…`;
+   - the stop and target exactly as journalled (1,744.50 / 2,316.10).
+
+   No OMS order or fill is invented. The order gap stays open and visible as
+   `OMS_LINEAGE_MISSING`.
+3. **The August ORPHANED plans stay untouched.** They are reconciled separately
+   as stale, never reused.
+4. **One stage at a time.** Each step runs on a disposable copy first, then
+   waits for your words on the current production copy (22 Nov runbook).
