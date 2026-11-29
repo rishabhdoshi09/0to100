@@ -119,3 +119,35 @@ must report a dividend-omission sensitivity.
 
 **(e) Still open:** terminal values and mergers for exits (D4), and the rebuilt
 panel with the fixed parser plus the four sessions (memory-bounded build, below).
+
+## Admission decision, 29 Nov 23:50 IST: **2014-01 → 2019-09 ADMITTED for research (conditional)**
+
+Panel `/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014`:
+
+| Hash | Value |
+| --- | --- |
+| `panel_sha256` (inputs) | `72b5539d1870bcc9…` |
+| `builder_sha256` | `4effdcb2cde86515…` (code `752d5067`, fixed parser) |
+| `returns.parquet` | content hash in its `integrity.json` |
+
+The build covers 1,417 sessions, 2.23 M rows and 2,155 symbols, with **0 non-adjacent session pairs**. Peak RSS was 1.4 GB, run under the memory watchdog.
+
+| Criterion | Evidence | Status |
+| --- | --- | --- |
+| (a) Every liquid suspect move adjudicated | Liquid suspect moves after the rebuild: 2014 0 · 2015 0 · 2016 1 (TIDEWATER, a source gap, withheld) · 2017 0 · 2018 2 (DHFL, INFIBEAM: genuine) · 2019 2 (JETAIRWAYS: genuine). ISIN changes with no factor within 10 days: 1, 1, 2, 1, 2, 0 per year (2016 had 13 before the parser fix) | **met** |
+| (b) Dividends cross-checked against an independent source | BSE's API returns 403, so the strict official cross-check is unavailable. Two independent substitutes, both passed. **Market-implied ex-date drop** (prices are independent of the CA table): drop per rupee of recorded dividend 0.938 (n = 747, yield ≥ 1.5%), against 0.896 (n = 1,095) for 2019–2025; median 0.86 vs 0.81; at least half the yield in 67% vs 68% of cases. **Constant-issuer continuity**: 126 issuers liquid in every year of both eras paid in 83–94% of 2014–18 years vs 78–91% of 2021–24 years | **met in substance**; strict BSE check outstanding |
+| (c) Payer-share gap explained | The earlier metric counted a payer only if the ex-date ROW itself traded ≥ ₹10 cr, and nominal turnover grew several-fold after 2019. Per issuer-year (median turnover ≥ ₹10 cr): legacy 0.78–0.88, 2021–24 0.72–0.79 | **explained**: a metric artefact, not omission |
+| Exits | 135 once-liquid names stop trading inside the window. 65 continue as the same issuer under another ticker (D4 bridge candidates); 70 are mergers or delistings valued at last close, the same treatment as the 195 exits in 2019–25. Runners must use the issuer-continuity freeze rule and report exposure | disclosed |
+
+**Conditions on use:**
+1. Every study reports a dividend-omission sensitivity.
+2. A missing 1:4 bonus is undetectable from prices.
+3. 61 dividends and 2 factors are unmapped in the panel.
+4. Mergers and delistings use last close.
+5. 2010–2013 stays quarantined.
+
+**PIVOT-02 reassessment (spec unchanged):** still power-blocked and unspent. Its
+frozen chronology trains on 2021–22 and evaluates Jan 2023 → Oct 2025, so
+2014–2019 data does not enter its specification. Even all 141 months since 2014
+would fall short of the ~217 independent months its 0.35 pp/month gate needs at
+the 1.541 pp residual SD (MDE ≈ 0.43 pp at 141 months). No change, no look.

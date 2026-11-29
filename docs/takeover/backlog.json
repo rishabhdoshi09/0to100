@@ -79,7 +79,7 @@
   {
    "id": "R5-HISTORY",
    "workstream": "A/E",
-   "status": "VALIDATION_IN_PROGRESS_2014_2019",
+   "status": "ADMITTED_CONDITIONAL_2014_2019",
    "hypothesis": "n/a (data): extend the total-return panel before 2019 with official legacy bhavcopies and the CA table.",
    "economic_rationale": "Monthly-factor tests need 10-20 years; PIVOT-02's own gate needs ~120-217 independent months.",
    "required_information": "NSE legacy cm bhavcopies (ISIN-bearing) and CA rows back to ~2010; delivery from sec files where available.",
@@ -89,8 +89,9 @@
    "dependencies": [
     "owner confirmation that bulk official-archive backfill is within data policy"
    ],
-   "next_task": "Rebuilt 2014-2019 panel with the fixed parser + 4 recovered sessions; re-run completeness; then D4 terminal values; admission stays conditional on dividends (BSE 403).",
-   "notes": "2,406 CM files + 20 CA windows archived immutably. 2010-2013 not admissible (CA/dividend coverage incomplete; 40 liquid suspects in 2010). 2014-01..2019-09 candidate (1-2 liquid suspects/yr; dividend capture ~15-25% below 2020+ baseline). docs/research/legacy_era_validation_2010_2019.md"
+   "next_task": "D4 same-issuer rename bridging (65 candidates); strict BSE dividend cross-check if access becomes possible; 2010-13 stays quarantined.",
+   "notes": "2,406 CM files + 20 CA windows archived immutably. 2010-2013 not admissible (CA/dividend coverage incomplete; 40 liquid suspects in 2010). 2014-01..2019-09 candidate (1-2 liquid suspects/yr; dividend capture ~15-25% below 2020+ baseline). docs/research/legacy_era_validation_2010_2019.md",
+   "panel": "Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014 (panel_sha256 72b5539d..., builder 4effdcb2...)"
   },
   {
    "id": "R4-DIVYIELD",
@@ -108,7 +109,7 @@
    "id": "PIVOT-02",
    "workstream": "A",
    "status": "HOLD",
-   "notes": "Specification and gate unchanged. Breadth does not help a timing rule; only more independent months (R5) can clear the gate."
+   "notes": "Reassessed 29 Nov after 2014-19 admission: still power-blocked (frozen chronology evaluates 2023-01..2025-10; even 141 months < ~217 needed). Unspent, unchanged."
   },
   {
    "id": "R7-ENTRY-AVAILABILITY",
