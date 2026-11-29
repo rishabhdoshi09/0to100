@@ -513,3 +513,26 @@ def test_a_root_restored_from_backup_ticks_and_verifies(tmp_path):
     assert rep["frozen"] and c.verify(restored)["ok"]
     floor = c.tick(restored, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=10**18)
     assert floor["errors"] == ["DISK_FLOOR: intake stopped"]
+
+
+def test_matured_evidence_feeds_the_existing_lifecycle_without_authority(tmp_path):
+    from research.autonomy import economic_ranking as economic
+    from research.prospective import learning_feed as lf
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    drop = {SESSIONS[1]: tuple(f"S{i:03d}" for i in range(3))}       # 3 eligible names do not trade next day
+    run_days(root, SESSIONS[:9], clock, drop=drop)
+    cohort, rep = lf.cohort_from_collector(root, 1)
+    assert cohort.source == "PROSPECTIVE_COUNTERFACTUAL" and cohort.protocol.horizon == 1
+    frozen = sum(json.loads((root / "freezes" / f"{d}.json").read_text())["eligible"] for d in rep["matured_sessions"])
+    assert len(cohort.eligible) == frozen and len(cohort.outcomes) == frozen   # full frozen denominator
+    assert rep["rows"]["NO_ENTRY"] == 3 and rep["immature_sessions"] == [str(SESSIONS[8])]
+    assert rep["overlap_skipped"] == [str(d) for d in SESSIONS[1:8:2]]   # h=1: every other formation
+    with pytest.raises(ValueError, match="matured"):                  # same-day maturity is not usable
+        economic.estimate(cohort, as_of=SESSIONS[7], minimum_periods=3)   # last selected maturity
+    est = economic.estimate(cohort, as_of=SESSIONS[8] + timedelta(days=1), minimum_periods=3)
+    assert isinstance(est, dict)
+    with pytest.raises(ValueError):                                   # no fitting authority for real evidence
+        economic.fit_fixture(cohort, as_of=SESSIONS[8], minimum_periods=3)
