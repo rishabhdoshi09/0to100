@@ -47,6 +47,7 @@ _WINDOW_MONTHS = 6
 _MAX_ERROR = 220
 
 _BONUS_RE = re.compile(r"\bbonus(?:\s+issue)?[^0-9]{0,30}(\d+(?:\.\d+)?)\s*:\s*(\d+(?:\.\d+)?)", re.I)
+_NON_EQUITY_BONUS_RE = re.compile(r"debenture|\bdeb\b|deb\d|preference|\bpref\b|\bdvr\b|ncrps|\bncd\b", re.I)
 _FACE_FROM_TO_RE = re.compile(
     r"from\s+(?:rs\.?|re\.?|inr)?\s*([\d.]+)(?:\s*/-)?(?:\s*per\s*share)?"
     r".{0,90}?to\s+(?:rs\.?|re\.?|inr)?\s*([\d.]+)",
@@ -159,6 +160,12 @@ def parse_share_count_action(subject: str) -> tuple[str, float] | None:
         return None
     low = text.lower()
     if any(token in low for token in ("right issue", "rights issue", "dividend", "buy back", "buyback")):
+        return None
+    # Bonus debentures / preference / DVR bonuses transfer value but do not
+    # change the ordinary share count; the regex below would read their
+    # ratios ("Bonus Debentures 1:1", "Bonus Preference Shares 21:1") as
+    # share-count factors and halve (or divide by 22) every pre-ex price.
+    if _NON_EQUITY_BONUS_RE.search(text):
         return None
 
     # Preserve compatibility with the canonical parser first.

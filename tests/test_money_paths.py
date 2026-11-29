@@ -6148,3 +6148,14 @@ def test_strict_paper_recovery_reconciles_realized_cash_with_closed_trades(defec
     with pytest.raises(ValueError, match="invalid persisted paper book"):
         reloaded.restore(snapshot, strict=True)
     assert reloaded.snapshot() == original
+
+
+def test_bonus_debenture_or_preference_ratio_never_adjusts_prices():
+    """A false share-count factor rewrites every pre-ex price (22x for a 21:1
+    preference bonus).  Only ordinary-share bonuses and face-value changes may
+    become factors."""
+    from data.corporate_actions_resilient import parse_share_count_action
+
+    assert parse_share_count_action("Bonus Preference Shares 21:1") is None
+    assert parse_share_count_action("Scheme Of Arrangement - Bonus Debentures 1:1") is None
+    assert parse_share_count_action("Bonus- 1:2") == ("bonus", 1.5)

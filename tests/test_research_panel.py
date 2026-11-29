@@ -274,3 +274,46 @@ def test_supplement_admits_only_double_chain_corroborated_rows(tmp_path):
     added = out[out["source"] == "CM_SUPPLEMENT"]
     assert list(added["symbol"]) == ["GOOD"]                 # BAD's close 11 != next PREV_CLOSE 12
     assert rep.iloc[0]["admitted"] == 1 and rep.iloc[0]["rejected"] == 1
+
+
+# Verbatim subjects from the official 2014-2022 NSE corporate-action payloads.
+@pytest.mark.parametrize("subject, expected", [
+    ("Face Value Split Rs.10/- To Re.1/- Per Share", ("split", 10.0)),        # SBIN 2014
+    ("Face Value Split Rs 10 To Rs 1", ("split", 10.0)),                      # GRANULES 2015
+    ("Fv Splt Frm Rs 10 To Rs 2", ("split", 5.0)),                            # ICIL 2016
+    ("Fv Splt Frm Rs 10 To Re 1", ("split", 10.0)),                           # JSWSTEEL 2017
+    ("Fv Split Rs.10/- To Rs.2/-", ("split", 5.0)),
+    ("Bonus- 1:2", ("bonus", 1.5)),                                           # AJANTPHARM 2022
+    ("Bonus Issue 1 : 1", ("bonus", 2.0)),                                    # GRUH 2014
+    ("Bonus Shares In The Ratio Of 1:1", ("bonus", 2.0)),
+    ("Annual General Meeting / Dividend - Rs 3/- Per Share / Bonus - 1:2", ("bonus", 1.5)),  # MOTHERSON 2015
+    ("Bon 1:1/Fv Spl Rs.5tors.2", ("compound", None)),                        # never half-applied
+    ("Scheme Of Arrangement - Bonus Debentures 1:1", None),
+    ("Sch Of Agmt- Bonus Deb1:1", None),
+    ("Bonus Preference Shares 21:1", None),                                   # ZEEL 2014
+    ("Bonus 1 Dvr : 10 Eq Share", None),
+    ("Bonus 1:1 on NCRPS", None),
+    ("Rights 1:4 @ Premium Rs 10", None),
+    ("Spl Div-Rs.80/- Per Share", None),
+    ("Capital Reduction Rs 10 To Rs 3.30 / Consolidation Rs 3.30 To Rs.10", None),  # MONNETISPA 2018
+    # the canonical parser's results are kept exactly
+    ("Bonus 1:5", ("bonus", 1.2)),
+    ("Face Value Split (Sub-Division) - From Rs 10/- To Re 1/-", ("split", 10.0)),
+    ("Consolidation of Face Value From Re 1 To Rs 10", ("consolidation", 0.1)),
+])
+def test_legacy_share_count_spellings(subject, expected):
+    assert fp.parse_share_count_subject(subject) == expected
+
+
+def test_compound_and_non_equity_bonus_are_withheld_not_applied():
+    acts = fp.parse_corporate_actions([
+        {"symbol": "STLTECH", "series": "EQ", "exDate": "09-Mar-2010", "isin": "INE089C01011",
+         "subject": "Bon 1:1/Fv Spl Rs.5tors.2"},
+        {"symbol": "ZEEL", "series": "EQ", "exDate": "03-Mar-2014", "isin": "INE256A01028",
+         "subject": "Bonus Preference Shares 21:1"},
+        {"symbol": "SBIN", "series": "EQ", "exDate": "20-Nov-2014", "isin": "INE062A01020",
+         "subject": "Face Value Split Rs.10/- To Re.1/- Per Share"},
+    ])
+    assert acts["factors"][["symbol", "factor"]].values.tolist() == [["SBIN", 10.0]]
+    kinds = dict(zip(acts["unresolved"]["symbol"], acts["unresolved"]["kind"]))
+    assert kinds == {"STLTECH": "compound_share_count", "ZEEL": "value_unknown"}

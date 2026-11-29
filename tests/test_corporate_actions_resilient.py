@@ -223,3 +223,14 @@ def test_the_pit_loader_trusts_only_bound_coverage(tmp_path, monkeypatch):
                                     "events_sha256": CAR.events_digest(events)}))
     loaded = ED.load_copy(tmp_path)
     assert loaded["coverage_binding"] == "BOUND" and ED.coverage_span(loaded["coverage"])[0] == "2025-01-01"
+
+
+def test_non_equity_bonus_ratios_are_never_share_count_factors():
+    # Verbatim official subjects: these transfer value but leave the ordinary
+    # share count unchanged; reading them as factors halves (or divides by 22)
+    # every pre-ex price.
+    for subject in ("Scheme Of Arrangement - Bonus Debentures 1:1", "Sch Of Agmt- Bonus Deb1:1",
+                    "Bonus Preference Shares 21:1", "Bonus 1 Dvr : 10 Eq Share", "Bonus 1:1 on NCRPS"):
+        assert CAR.parse_share_count_action(subject) is None, subject
+    assert CAR.parse_share_count_action("Bonus- 1:2") == ("bonus", 1.5)
+    assert CAR.parse_share_count_action("Bonus Issue 1 : 1") == ("bonus", 2.0)

@@ -198,18 +198,76 @@ def verify_adjacency(panel: pd.DataFrame) -> pd.DataFrame:
 # ---------------------------------------------------------------- actions ---
 _DIV_AMOUNT = re.compile(r"dividend[^/]*?r[se]\.?\s*-?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
 _DIV_WORD = re.compile(r"\bdividend\b", re.I)
-_UNRESOLVED = re.compile(r"demerg|right|capital reduction|arrangement|amalgam|merger|return of capital", re.I)
+_UNRESOLVED = re.compile(r"demerg|right|capital reduction|arrangement|amalgam|merger|return of capital"
+                         r"|debenture|preference|\bdvr\b", re.I)
+
+# Older NSE subjects (2010-2017) abbreviate: "Fv Splt Frm Rs 10 To Re 1",
+# "Face Value Split Rs.10/- To Re.1/-" (no "from"), "Bon 1:1", "Bonus - 1:2",
+# "Bonus Issue 1 : 1", "Bonus Shares In The Ratio Of 1:1".  The canonical parser
+# misses them, and a 1:2 bonus (-33%) is below the suspect-move threshold, so a
+# miss silently becomes a phantom return.
+_LEGACY_WORDS = ((re.compile(r"\bfv\b", re.I), "face value"), (re.compile(r"\bsplt\b", re.I), "split"),
+                 (re.compile(r"\bfrm\b", re.I), "from"), (re.compile(r"\bbon\b", re.I), "bonus"),
+                 (re.compile(r"\bface value spl\b", re.I), "face value split"))
+_NON_EQUITY_BONUS = re.compile(r"debenture|\bdeb\b|deb\d|preference|\bpref\b|\bdvr\b|ncrps|\bncd\b", re.I)
+_LEGACY_BONUS = re.compile(r"\bbonus\b(?:\s+(?:issue|shares?))?(?:\s+in\s+the\s+ratio\s+of)?\s*-?\s*"
+                           r"(\d+)\s*:\s*(\d+)\b", re.I)
+_LEGACY_FACE = re.compile(r"r[se]\.?\s*([0-9]+(?:\.[0-9]+)?)\s*(?:/-)?\s*(?:per\s+share)?\s*to\s*"
+                          r"r[se]\.?\s*([0-9]+(?:\.[0-9]+)?)", re.I)
+
+
+def parse_share_count_subject(subject: str):
+    """(kind, factor) for an unambiguous ordinary-share count event, else None.
+
+    The canonical product parser decides first, so every subject it already
+    reads keeps its exact result.  Only subjects it returns None for are read
+    with the legacy spellings above.  Bonus debentures, preference or DVR
+    bonuses are never share-count factors.  A subject that carries both a
+    bonus ratio and a face-value change returns ``("compound", None)``: it is
+    withheld rather than half-applied.
+    """
+    from data.corporate_actions import parse_action_subject
+
+    text = re.sub(r"\s+", " ", str(subject or "")).strip()
+    if not text:
+        return None
+    parsed = parse_action_subject(text)
+    if parsed is not None:
+        return parsed
+    low = text.lower()
+    # Restructurings (capital reduction + consolidation, schemes, mergers)
+    # change value as well as count: they stay value-unknown, never a factor.
+    if "right" in low or _NON_EQUITY_BONUS.search(text) or _UNRESOLVED.search(text):
+        return None
+    norm = text
+    for pattern, repl in _LEGACY_WORDS:
+        norm = pattern.sub(repl, norm)
+    nlow = norm.lower()
+    bonus = _LEGACY_BONUS.search(norm) if "bonus" in nlow else None
+    face = _LEGACY_FACE.search(norm) if re.search(r"split|sub-?\s?division|consolidat", nlow) else None
+    if bonus and face:
+        return "compound", None
+    if bonus:
+        issued, held = int(bonus.group(1)), int(bonus.group(2))
+        if issued <= 0 or held <= 0:
+            return None
+        return "bonus", 1.0 + issued / held
+    if face:
+        old_fv, new_fv = float(face.group(1)), float(face.group(2))
+        if old_fv <= 0 or new_fv <= 0 or old_fv == new_fv:
+            return None
+        return ("consolidation" if new_fv > old_fv else "split"), old_fv / new_fv
+    return None
 
 
 def parse_corporate_actions(raw_rows: list[dict]) -> dict[str, pd.DataFrame]:
     """Split official CA rows into factors, dividends and value-unknown events.
 
-    Reuses the production share-count parser so research and product agree.
-    A dividend subject whose amount cannot be read is UNRESOLVED (its ex-date
-    price drop is real but unquantified), never zero.
+    Share counts come from ``parse_share_count_subject``: the production parser
+    first, then the legacy spellings.  A dividend subject whose amount cannot
+    be read is UNRESOLVED (its ex-date price drop is real but unquantified),
+    never zero.
     """
-    from data.corporate_actions import parse_action_subject
-
     factors, dividends, unresolved = [], [], []
     seen = set()
     for raw in raw_rows:
@@ -226,8 +284,11 @@ def parse_corporate_actions(raw_rows: list[dict]) -> dict[str, pd.DataFrame]:
             continue
         seen.add(key)
         isin = str(raw.get("isin") or "").strip()
-        parsed = parse_action_subject(subject)
-        if parsed is not None:
+        parsed = parse_share_count_subject(subject)
+        if parsed is not None and parsed[0] == "compound":
+            unresolved.append({"symbol": symbol, "ex_date": ex, "kind": "compound_share_count",
+                               "isin": isin, "subject": subject})
+        elif parsed is not None:
             kind, factor = parsed
             factors.append({"symbol": symbol, "ex_date": ex, "factor": float(factor), "kind": kind,
                             "isin": isin, "subject": subject})
