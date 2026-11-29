@@ -106,7 +106,9 @@ def _gg_xml(people, symbol="AAA", isin="INE000A01011"):
         c = f"Disclosure{n}"
         for k, v in p.items():
             facts.append(f'<in-capmkt:{k} contextRef="{c}" decimals="INF">{v}</in-capmkt:{k}>')
-    return ("<xbrli:xbrl>" + "".join(facts) + "</xbrli:xbrl>").encode()
+    head = ('<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+            'xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/test/in-capmkt">')
+    return (head + "".join(facts) + "</xbrli:xbrl>").encode()
 
 
 def _person(cat="Director", mode="Market Purchase", txn="Buy", value=2_500_000, frm="2026-11-20"):
@@ -154,3 +156,22 @@ def test_successor_feed_pledges_block_deals_and_bad_rows_never_become_purchases(
     bad = insider.load_pit_gg([{"appId": "22", "exchdisstime": "not a time", "symbol": "DDD"}],
                               {"22": _gg_xml([_person("Promoter")], symbol="DDD")})
     assert bad["disseminated"].isna().all()                                     # no public time -> no event
+
+
+def test_review_revision_cannot_create_event():
+    import pandas as pd
+    from research.events import insider
+    listing = [dict(appId="11", typeOfSubmission="Original", exchdisstime="23-Nov-2026 18:00:00"),
+               dict(appId="12", typeOfSubmission="Revision", prevAppId="11", exchdisstime="24-Nov-2026 18:00:00")]
+    xml = _gg_xml([_person()])
+    frame = insider.load_pit_gg(listing, {"11": xml, "12": xml})
+    events = insider.purchase_events(frame, pd.bdate_range("2026-11-23", "2026-11-27"))
+    assert events["entry"].tolist() == [pd.Timestamp("2026-11-24")]
+
+
+def test_review_gg_comments_are_not_facts():
+    from research.events import insider
+    inner = _gg_xml([_person()]).replace(b"<xbrli:xbrl", b"<wrapped").replace(b"</xbrli:xbrl>", b"</wrapped>")
+    xml = b"<xbrl><!--" + inner + b"--></xbrl>"
+    assert insider.parse_pit_gg_xml(xml, dict(appId="11", exchdisstime="23-Nov-2026 18:00:00")) == []
+    assert insider.parse_pit_gg_xml(b"<not-closed", dict(appId="12", exchdisstime="23-Nov-2026 18:00:00")) == []

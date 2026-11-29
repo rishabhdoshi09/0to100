@@ -56,13 +56,15 @@ def _files(tmp_path, effect=0.0, category="Director"):
     return panel, [pit_path], ix
 
 
-def _authorize(out, panel, pits):
+def _authorize(out, panel, pits, ix=None):
     sha = lambda p: hashlib.sha256(p.read_bytes()).hexdigest()
     out.mkdir(exist_ok=True)
+    ix = ix if ix is not None else panel.parent / "ix"
     (out / "authorization.json").write_text(json.dumps({
         "protocol_sha256": s2.protocol_sha256(),
         "inputs": {"returns.parquet": sha(panel / "returns.parquet"), "bars.parquet": sha(panel / "bars.parquet"),
-                   **{f"pit/{p.name}": sha(p) for p in pits}}}))
+                   **{f"pit/{p.name}": sha(p) for p in pits},
+                   "index_dir_manifest_sha256": s2.index_dir_manifest_sha256(ix)}}))
 
 
 def test_refuses_without_authorization_on_tampered_inputs_and_spends_once(tmp_path):
@@ -154,3 +156,47 @@ def test_file_name_date_beats_a_month_day_content_date(tmp_path):
     gap, intra, div = s2.index_legs(tmp_path, dates)
     assert intra[0] == pytest.approx(14790.55 / 14700.0 - 1 - s2.FUND_EXPENSE_PER_DAY)
     assert intra[1] == pytest.approx(17123.10 / 17050.0 - 1 - s2.FUND_EXPENSE_PER_DAY)
+
+
+
+# ---------------------------------------------------------------- cycle-4 review (QT-04, QT-08)
+def test_review_funding_csv_is_bound_before_claim(tmp_path):
+    panel, pits, ix = _files(tmp_path)
+    out = tmp_path / "out"
+    _authorize(out, panel, pits, ix)
+    csv = ix / "idx.csv"
+    pd.read_csv(csv).assign(**{"Div Yield": 9.0}).to_csv(csv, index=False)
+    with pytest.raises(PermissionError, match="index CSVs"):
+        s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    assert not (out / "claim.lock").exists()
+    twin = tmp_path / "other"
+    twin.mkdir()
+    (twin / pits[0].name).write_text(pits[0].read_text())
+    with pytest.raises(PermissionError, match="share the key"):
+        s2.input_paths(panel, pits + [twin / pits[0].name])
+
+
+def test_review_last_slot_exit_return_reaches_bootstrap(tmp_path, monkeypatch):
+    from research import harness
+    panel, pits, ix = _files(tmp_path)
+    out = tmp_path / "out"
+    _authorize(out, panel, pits, ix)
+
+    def slot_book(positions, pg, *legs, control_returns=None):
+        book = pd.DataFrame({"ret": 0.0, "n": 0}, index=pg.index)
+        book.iloc[-2, 1] = 1
+        if control_returns is None:
+            book.iloc[-1, 0] = 0.20                 # earned on the day the last slot exits (n already 0)
+        return book
+
+    class ReachedBootstrap(Exception):
+        pass
+
+    def bootstrap(monthly, **kwargs):
+        assert monthly[-1] == pytest.approx(0.20)
+        raise ReachedBootstrap
+
+    monkeypatch.setattr(s2.ov, "slot_book", slot_book)
+    monkeypatch.setattr(harness, "block_bootstrap_mean_ci", bootstrap)
+    with pytest.raises(ReachedBootstrap):
+        s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)

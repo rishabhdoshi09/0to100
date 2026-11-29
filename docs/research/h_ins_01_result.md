@@ -85,3 +85,10 @@ so **the verdict is unaffected**. The economics leg is affected:
 - The same defect slightly overstates the cycle-2 basket-vs-MidSmallcap TE
   (1.26 pp/month). New code takes the date from the file name
   (`research/events/ins02_study.py::index_legs`, tested).
+
+**Addendum (cycle-4 review, QT-08).** `ins_study.run` zeroed the event-minus-control
+return on any day the event book's *post-exit* count was 0. That erases the
+return of a day on which the last live slot exits. With about 67 live slots on
+average, the book empties only at the sample edges, so the effect on the
+61-month information mean is negligible. The verdict is unchanged. H-INS-02
+uses the daily difference directly.

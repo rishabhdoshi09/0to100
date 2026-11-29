@@ -97,3 +97,16 @@ def test_implementation_gap_reports_shortfall_and_tracking():
     broad = pd.Series(0.0005, index=dates)
     gap = es.implementation_gap(out, broad)
     assert gap["sessions"] == 39 and gap["shortfall_annual"] > 0
+
+
+def test_review_replacement_uses_equity_after_gap_sale():
+    bars, returns, days = _market(T=3, symbols=("A", "B"))
+    scores = pd.concat([_scores(days[:1], ["A", "B"]), _scores(days[1:2], ["B", "A"])])
+    bars.loc[(bars.date == days[2]) & (bars.symbol == "A"), ["open", "low", "close"]] = [50, 49, 50]
+    rules = es.BookRules(max_positions=1, rebalance_every=1, min_hold_sessions=0, keep_rank=1,
+                         slippage_bps_per_side=0, stop_loss_pct=None)
+    result = es.simulate_book(scores, bars, returns, rules)
+    sell, buy = result.trades[result.trades.date == days[2]].itertuples(index=False)
+    assert sell.side == "SELL" and buy.side == "BUY"
+    equity = result.nav.loc[days[1], "cash"] + sell.shares * sell.price - sell.fees
+    assert buy.shares * buy.price <= 0.10 * equity

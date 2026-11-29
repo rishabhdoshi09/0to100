@@ -105,9 +105,10 @@ def purchase_events(df: pd.DataFrame, sessions, *, insiders=INSIDERS, min_value:
     equity shares, value >= ``min_value`` rupees per disclosure, no timing error.
     Multiple filers disseminated before the same entry open aggregate into one event.
     """
+    original = ~df["is_revision"].fillna(False).astype(bool) if "is_revision" in df else True
     sel = df[(df["klass"] == "OPEN_MARKET_PURCHASE") & df["personCategory"].isin(insiders)
              & (df["secType"] == "Equity Shares") & ~df["timing_error"] & df["disseminated"].notna()
-             & (df["value"] >= min_value)].copy()
+             & (df["value"] >= min_value) & original].copy()      # a Revision never creates an event (QT-02)
     sel["entry"] = entry_session(sel["disseminated"], sessions)
     sel = sel.dropna(subset=["entry"])
     sel["lag_days"] = (sel["disseminated"].dt.normalize() - sel["txn_end"]).dt.days
@@ -139,7 +140,25 @@ GG_CATEGORY = {
 }
 GG_MODE = {"Pledge Release": "Revokation of Pledge", "Pledge Invocation": "Invocation of pledge"}
 GG_INSTRUMENT = {"Equity": "Equity Shares"}
-_FACT = re.compile(r'<(?:[A-Za-z0-9_-]+:)?([A-Za-z]+)\b[^>]*contextRef="([^"]+)"[^>]*>([^<]*)<')
+
+
+def _gg_facts(xml: bytes) -> dict[str, dict]:
+    """Facts by context, read STRUCTURALLY (QT-03): only real elements carrying a
+    ``contextRef`` count; comments, processing instructions and text that merely
+    looks like a tag are ignored.  A document that does not parse yields nothing."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return {}
+    ctx: dict[str, dict] = {}
+    for el in root.iter():
+        c = el.attrib.get("contextRef")
+        if c is None or not isinstance(el.tag, str):
+            continue
+        name = el.tag.rsplit("}", 1)[-1].split(":")[-1]
+        ctx.setdefault(c, {})[name] = (el.text or "").strip()
+    return ctx
 
 
 def _gg_date(iso: str | None) -> str | None:
@@ -162,10 +181,7 @@ def parse_pit_gg_xml(xml: bytes, listing_row: dict) -> list[dict]:
     Each row keeps ``did`` = ``gg:<appId>:<n>``, the raw category/mode and the
     revision linkage, so the mapping stays auditable.
     """
-    text = xml.decode("utf-8", "replace")
-    ctx: dict[str, dict] = {}
-    for name, c, v in _FACT.findall(text):
-        ctx.setdefault(c, {})[name] = v.strip()
+    ctx = _gg_facts(xml)
     main = ctx.get("MainI", {})
     try:
         public = datetime.strptime(str(listing_row.get("exchdisstime")).strip(), "%d-%b-%Y %H:%M:%S")

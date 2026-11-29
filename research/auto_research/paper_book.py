@@ -78,6 +78,15 @@ def _cost_model_name(model) -> str:
     return ""
 
 
+def _accepts_dp(model) -> bool:
+    """True when the cost model takes the fixed depository charge as ``dp_per_sell``."""
+    import inspect
+    try:
+        return "dp_per_sell" in inspect.signature(model).parameters
+    except (TypeError, ValueError):
+        return False
+
+
 def _resolve_cost_model(name: str):
     if not name:
         return None
@@ -214,6 +223,7 @@ class PaperBook:
         session = str(date or "")[:10]
         if not session:
             return []
+        self._dp_planned = set()             # DP is charged once per scrip per sell day (QT-09)
 
         # Pre-validate every bar that can affect the existing book, including
         # those of positions already marked for this session (equity uses them).
@@ -303,10 +313,19 @@ class PaperBook:
         gross = (exit_fill - pos.entry_price) * pos.qty
         cost = 0.0
         if self.cost_model is not None:
+            # The depository charge is per scrip per SELL DAY for the account, not per position:
+            # a second close of the same scrip on the same day (another strategy's slot, or a later
+            # call that day) pays it once.  Derived from settled trades, so restore stays idempotent.
+            day = str(date or "")[:10]
+            charged = {(t.symbol, str(t.exit_date)[:10]) for t in self.closed} | getattr(self, "_dp_planned", set())
+            dp_free = (pos.symbol, day) in charged and _accepts_dp(self.cost_model)
             try:
-                cost = float(self.cost_model(pos.entry_price, exit_fill, pos.qty))
+                cost = float(self.cost_model(pos.entry_price, exit_fill, pos.qty, dp_per_sell=0.0) if dp_free
+                             else self.cost_model(pos.entry_price, exit_fill, pos.qty))
             except Exception as exc:
                 raise RuntimeError("paper transaction cost model failed") from exc
+            if not dp_free and _accepts_dp(self.cost_model):
+                self._dp_planned = getattr(self, "_dp_planned", set()) | {(pos.symbol, day)}
         if not isfinite(cost) or cost < 0:
             raise ValueError("invalid paper transaction cost")
         pnl = gross - cost

@@ -106,7 +106,14 @@ def forward_returns(returns: pd.DataFrame, horizon: int) -> pd.DataFrame:
                         "fwd": fwd.ravel(), "exit_date": np.repeat(exit_dates, N),
                         "fwd_status": reason.ravel()})
     present = r[["date", "symbol"]]
-    return out.merge(present, on=["date", "symbol"], how="inner")
+    out = out.merge(present, on=["date", "symbol"], how="inner")
+    out.attrs.update(horizon=int(horizon), calendar_sha256=_calendar_sha(dates))
+    return out
+
+
+def _calendar_sha(dates) -> str:
+    import hashlib
+    return hashlib.sha256("|".join(str(pd.Timestamp(d).date()) for d in dates).encode()).hexdigest()
 
 
 def overlap_robust(series: pd.Series, ordinal: dict, horizon: int) -> dict:
@@ -167,42 +174,58 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
         before = len(f)
         f = f.merge(el.drop_duplicates(), on=["date", "symbol"], how="inner")
         counts["not_eligible"] = int(before - len(f))
-    fw = forward_returns(returns, horizon) if forward is None else forward     # precomputed: same horizon only
+    sessions = np.array(sorted(pd.to_datetime(returns["date"]).astype("datetime64[ns]").unique()), dtype="datetime64[ns]")
+    if forward is None:
+        fw = forward_returns(returns, horizon)
+    else:                                   # QT-05: a cache must be for THIS panel calendar and horizon
+        if forward.attrs.get("horizon") != int(horizon) or forward.attrs.get("calendar_sha256") != _calendar_sha(sessions):
+            raise ValueError("forward= was not built by forward_returns for this panel and horizon")
+        fw = forward
     m = f.merge(fw, on=["date", "symbol"], how="left")
     counts["not_in_returns_panel"] = int(m["fwd_status"].isna().sum())
+    m = m[m["fwd_status"].notna()].copy()            # decision-time rows: present in the panel on the decision date
+    # QT-05: the reserve check comes from the panel calendar and the requested horizon, never from a label column
+    idx = np.searchsorted(sessions, m["date"].to_numpy(dtype="datetime64[ns]"))
+    has_exit = idx + horizon < len(sessions)
+    exits = sessions[np.minimum(idx + horizon, len(sessions) - 1)]
+    if (has_exit & (exits >= np.datetime64(pd.Timestamp(reserve_boundary)))).any():
+        raise ReservedOutcomeError(f"a forward window ends on/after the reserve boundary {reserve_boundary}")
     for k, v in m["fwd_status"].value_counts().items():
         if k != "OK":
             counts[f"forward_{k}"] = int(v)
-    m = m[m["fwd_status"] == "OK"]
-    if len(m) and pd.Timestamp(m["exit_date"].max()) >= pd.Timestamp(reserve_boundary):
-        raise ReservedOutcomeError(f"a forward window ends on/after the reserve boundary {reserve_boundary}")
-    sizes = m.groupby("date")["symbol"].transform("size")
-    counts["dates_below_min_names_rows"] = int((sizes < min_names).sum())
-    m = m[sizes >= min_names].copy()
-    counts["evaluated_rows"] = int(len(m))
+    # QT-06: portfolios are formed from decision-time scores BEFORE outcomes are known; a name whose outcome
+    # turns out unmeasurable stays in its quantile (counted), it is never replaced by the next-ranked name
+    m = m[m["fwd_status"] != "NO_FUTURE_SESSIONS"].copy()
+    n_dec = m.groupby("date")["symbol"].transform("size")
+    counts["dates_below_min_names_rows"] = int((n_dec < min_names).sum())
+    m = m[n_dec >= min_names].copy()
     if not len(m):
+        counts["evaluated_rows"] = 0
         return {"horizon": horizon, "counts": counts, "verdict_inputs": None}
-
-    g = m.groupby("date", sort=True)
-    m["rank_f"] = g["value"].rank(method="average")
-    m["rank_r"] = g["fwd"].rank(method="average")
-    n_by = g["symbol"].size()
-    m["pct"] = (m["rank_f"] - 0.5) / m["date"].map(n_by)
+    gd = m.groupby("date", sort=True)
+    m["rank_f"] = gd["value"].rank(method="average")
+    m["pct"] = (m["rank_f"] - 0.5) / gd["symbol"].transform("size")
     m["q"] = np.minimum((m["pct"] * quantiles).astype(int), quantiles - 1) + 1
-    ic = g.apply(lambda d: np.corrcoef(d["value"], d["fwd"])[0, 1] if d["value"].std() > 0 else np.nan)
-    ric = g.apply(lambda d: np.corrcoef(d["rank_f"], d["rank_r"])[0, 1] if d["rank_f"].std() > 0 else np.nan)
-    qret = m.groupby(["date", "q"])["fwd"].mean().unstack("q")
+    decision = m                                       # membership known at the decision close
+    unmeasured = decision.assign(u=decision["fwd_status"] != "OK").groupby("q")["u"].mean()
+    m = decision[decision["fwd_status"] == "OK"].copy()
+    counts["evaluated_rows"] = int(len(m))
+    g = m.groupby("date", sort=True)
+    m["rank_r"] = g["fwd"].rank(method="average")
+    n_by = decision.groupby("date")["symbol"].size()
+    ic = g.apply(lambda d: np.corrcoef(d["value"], d["fwd"])[0, 1] if len(d) > 2 and d["value"].std() > 0 else np.nan)
+    ric = g.apply(lambda d: np.corrcoef(d["pct"], d["rank_r"])[0, 1] if len(d) > 2 and d["pct"].std() > 0 else np.nan)
+    qret = m.groupby(["date", "q"])["fwd"].mean().unstack("q").reindex(columns=range(1, quantiles + 1))
     basket = g["fwd"].mean()
     top, bot = qret[quantiles], qret[1]
-
     lag = max(horizon - 1, int(math.floor(4 * (len(ric) / 100.0) ** (2.0 / 9.0))))
     block = float(max(horizon, round(len(ric) ** (1.0 / 3.0))))
     dates = list(qret.index)
     step = dates[::horizon]                                   # non-overlapping decision dates
 
     # turnover and rank persistence between decision dates h sessions apart
-    tops = m[m["q"] == quantiles].groupby("date")["symbol"].apply(set)
-    ranks = m.set_index(["date", "symbol"])["pct"]
+    tops = decision[decision["q"] == quantiles].groupby("date")["symbol"].apply(set)     # decision-time sets
+    ranks = decision.set_index(["date", "symbol"])["pct"]
     turn, ac = [], []
     for a, b in zip(step[:-1], step[1:]):
         ta, tb = tops.get(a, set()), tops.get(b, set())
@@ -221,7 +244,6 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
         return _series_stats(np.asarray(x, dtype=float), lag if overlapping else 0,
                              block if overlapping else float(max(1, round(len(x) ** (1 / 3)))), n_boot, seed)
 
-    sessions = sorted(pd.to_datetime(returns["date"]).astype("datetime64[ns]").unique())
     ordinal = {pd.Timestamp(d): i for i, d in enumerate(sessions)}
     ric.index = pd.to_datetime(ric.index)
     return {
@@ -233,6 +255,7 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
         "ic": s(ic.to_numpy()), "rank_ic": s(ric.to_numpy()),
         "rank_ic_non_overlapping": s(ric.loc[step].to_numpy(), overlapping=False),
         "quantile_mean_forward": {str(int(k)): float(v) for k, v in qret.mean().items()},
+        "unmeasured_share_by_quantile": {str(int(k)): float(v) for k, v in unmeasured.items()},
         "top_minus_bottom": s((top - bot).to_numpy()),
         "top_minus_basket_gross_non_overlapping": s(excess_top.to_numpy(), overlapping=False),
         "top_minus_basket_net_non_overlapping": s(net.to_numpy(), overlapping=False),

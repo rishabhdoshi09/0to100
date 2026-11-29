@@ -706,6 +706,8 @@ def probability_of_backtest_overfitting(performance, n_blocks: int = 16, *, metr
     T, N = P.shape
     if T < n_blocks * 2:
         raise ValueError("need at least two periods per block")
+    if not np.isfinite(P).all():
+        raise ValueError("performance must be finite on one shared set of periods (QT-10)")
     blocks = np.array_split(np.arange(T), n_blocks)
 
     def score(rows):

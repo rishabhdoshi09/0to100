@@ -6170,3 +6170,23 @@ def test_paper_round_trip_includes_the_fixed_dp_charge():
     assert C.sell_side_cost(10_000) - C.sell_side_cost(10_000, dp_per_sell=0) == pytest.approx(15.34)
     assert C.buy_side_cost(10_000) + C.sell_side_cost(10_000) == pytest.approx(C.india_cash_costs(100, 100, 100), abs=0.01)
     assert C.india_cash_costs(100, 100, 0) == 0.0
+
+
+def test_review_one_dp_charge_per_scrip_and_sell_day():
+    """Two strategies closing the same scrip on one day pay the ₹15.34 DP charge once (QT-09)."""
+    from research.auto_research import costs as C
+    from research.auto_research.paper_book import PaperBook
+
+    book = PaperBook(cost_model=C.india_cash_costs)
+    for strategy in ("one", "two"):
+        assert book.open_position(strategy, "AAA", 100, 90, 110, "2026-11-02", 10, quantity=25)
+    closed = book.mark({"AAA": (100, 111, 99, 110)}, "2026-11-03")
+    assert len(closed) == 2
+    paid = sum((t.exit_price - t.entry_price) * t.qty - t.pnl for t in closed)
+    variable = 2 * C.india_cash_costs(100, closed[0].exit_price, 25, dp_per_sell=0)
+    assert paid == pytest.approx(variable + C.DP_CHARGE_PER_SELL, abs=0.02)
+    other = PaperBook(cost_model=C.india_cash_costs)
+    assert other.open_position("one", "BBB", 100, 90, 110, "2026-11-02", 10, quantity=25)
+    t = other.mark({"BBB": (100, 111, 99, 110)}, "2026-11-03")[0]
+    assert (t.exit_price - t.entry_price) * t.qty - t.pnl == pytest.approx(
+        C.india_cash_costs(100, t.exit_price, 25), abs=0.01)              # a lone close still pays DP

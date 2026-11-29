@@ -238,13 +238,38 @@ def preflight(returns, bars, pit, index_dir) -> dict:
     return out
 
 
-def _verify_inputs(auth: dict, paths: dict) -> None:
+def index_dir_manifest_sha256(index_dir) -> str:
+    """One digest over every CSV the funding leg may read (name + content), QT-04."""
+    h = hashlib.sha256()
+    for f in sorted(Path(index_dir).glob("*.csv")):
+        h.update(f.name.encode() + b"\0" + _file_sha(f).encode() + b"\n")
+    return h.hexdigest()
+
+
+def input_paths(panel_dir, pit_paths) -> dict:
+    """Authorization keys for every consumed file; an ambiguous key is refused (QT-04)."""
+    panel = Path(panel_dir)
+    paths = {"returns.parquet": panel / "returns.parquet", "bars.parquet": panel / "bars.parquet"}
+    for p in pit_paths:
+        key = f"pit/{Path(p).name}"
+        if key in paths:
+            raise PermissionError(f"two disclosure files share the key {key}")
+        paths[key] = Path(p)
+    return paths
+
+
+def _verify_inputs(auth: dict, paths: dict, index_dir) -> None:
     want = auth.get("inputs") or {}
     for name, path in paths.items():
         if name not in want:
             raise PermissionError(f"authorization does not bind input {name}")
         if _file_sha(path) != want[name]:
             raise PermissionError(f"input {name} does not match its authorized SHA-256")
+    extra = set(k for k in want if k.startswith("pit/")) - set(paths)
+    if extra:
+        raise PermissionError(f"authorized disclosure files not supplied: {sorted(extra)[:3]}")
+    if want.get("index_dir_manifest_sha256") != index_dir_manifest_sha256(index_dir):
+        raise PermissionError("index CSVs do not match the authorized manifest")
 
 
 def run(out_dir, *, panel_dir, pit_paths, index_dir) -> dict:
@@ -257,10 +282,8 @@ def run(out_dir, *, panel_dir, pit_paths, index_dir) -> dict:
     auth = json.loads(auth_path.read_text())
     if auth.get("protocol_sha256") != digest:
         raise PermissionError(f"H-INS-02 is not authorized for protocol {digest}")
-    panel = Path(panel_dir)
-    paths = {"returns.parquet": panel / "returns.parquet", "bars.parquet": panel / "bars.parquet",
-             **{f"pit/{Path(p).name}": Path(p) for p in pit_paths}}
-    _verify_inputs(auth, paths)
+    paths = input_paths(panel_dir, pit_paths)
+    _verify_inputs(auth, paths, index_dir)
     returns, bars = pd.read_parquet(paths["returns.parquet"]), pd.read_parquet(paths["bars.parquet"])
     pit = insider.load_pit(sorted(pit_paths))
     s = _setup(returns, bars, pit, index_dir)                       # outcome-free; failures happen before the claim
@@ -297,7 +320,9 @@ def run(out_dir, *, panel_dir, pit_paths, index_dir) -> dict:
         gap = sch["Index_id"].map(gaps)
         ev_book = ov.slot_book(sch, *legs).loc[first:]
         ct_book = ov.slot_book(sch, *legs, control_returns=controls).loc[first:]
-        info_m = ins1._monthly((ev_book["ret"] - ct_book["ret"]).where(ev_book["n"] > 0, 0.0))
+        # QT-08: the daily difference as is.  Both books earn 0 when no slot is live; `n` is recorded after
+        # exits, so masking on it would erase the return of the day the last slot exits.
+        info_m = ins1._monthly(ev_book["ret"] - ct_book["ret"])
         b975 = block_bootstrap_mean_ci(info_m.to_numpy(), n_boot=inf["n_boot"], alpha=0.05, seed=inf["seed"])
         b95 = block_bootstrap_mean_ci(info_m.to_numpy(), n_boot=inf["n_boot"], alpha=0.10, seed=inf["seed"])
         lb975[fam], lb95[fam] = b975["ci_lower"], b95["ci_lower"]

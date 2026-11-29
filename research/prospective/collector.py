@@ -737,6 +737,41 @@ def _pit_key(row: dict) -> str | None:
     return None
 
 
+def _valid_pit_xml(body: bytes) -> bool:
+    """A Regulation 7 XBRL filing, structurally (QT-01): parses, is an xbrl document, carries a filing-level
+    MainI context and at least one DisclosureN context.  An HTML error page never passes."""
+    import xml.etree.ElementTree as ET
+    try:
+        root = ET.fromstring(body)
+    except ET.ParseError:
+        return False
+    if not (isinstance(root.tag, str) and root.tag.rsplit("}", 1)[-1].split(":")[-1].lower() == "xbrl"):
+        return False
+    refs = {el.attrib.get("contextRef") for el in root.iter() if "contextRef" in el.attrib}
+    return "MainI" in refs and any(str(r).startswith("Disclosure") for r in refs)
+
+
+def _held_pit_xml(store: Store, app: str, url: str) -> dict | None:
+    """A previously VERIFIED copy of this filing at this URL, re-hashed and re-validated now; else None."""
+    for rf in sorted(store.p("receipts", "pit").glob("*.json")):
+        try:
+            rec = json.loads(rf.read_bytes())
+        except ValueError:
+            continue
+        for x in rec.get("xmls") or []:
+            if (x.get("appId") == app and x.get("url") == url and x.get("error") is None and x.get("file")
+                    and x.get("sha256") and not x.get("reused")):
+                f = store.p("raw", "pit_xml", x["file"])
+                try:
+                    body = gzip.decompress(f.read_bytes())
+                except (OSError, EOFError, gzip.BadGzipFile):
+                    continue
+                if _sha(body) == x["sha256"] and _valid_pit_xml(body):
+                    return {"appId": app, "url": url, "file": x["file"], "sha256": x["sha256"], "reused": True,
+                            "from_receipt": rf.name}
+    return None
+
+
 def _safe_app_id(v) -> str | None:
     s = str(v).strip() if isinstance(v, (str, int)) and not isinstance(v, bool) else ""
     return s if s and s.isalnum() and len(s) <= 32 else None
@@ -822,10 +857,9 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
                 if not url.startswith(PIT_XML_PREFIX) or ".." in url:
                     problems.append(f"XML_URL_NOT_OFFICIAL_{app}")
                     continue
-                held = sorted(store.p("raw", "pit_xml").glob(f"{app}-*.xml.gz"))
+                held = _held_pit_xml(store, app, url)
                 if held:
-                    xmls.append({"appId": app, "file": held[-1].name, "sha256": held[-1].name[len(app) + 1:-7],
-                                 "reused": True})
+                    xmls.append(held)
                     continue
                 if fetched >= PIT_MAX_XML_PER_RUN:
                     problems.append("XML_RUN_CAP_REACHED")
@@ -835,8 +869,10 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
                 rec = {"appId": app, "url": url, "http": item.status, "fetched_at": item.fetched_at}
                 _record_raw(store, "pit_xml", f"{app}-", item, rec, xmls, suffix=".xml.gz")
                 fetched += 1
-                if item.status != 200 or not item.body.lstrip()[:1] == b"<":
+                if item.status != 200 or not _valid_pit_xml(item.body):
                     rec["error"] = "UNREADABLE_XML"
+        if clock is not None and stop_at is not None and clock() > stop_at:
+            problems.append("BUDGET_EXHAUSTED")          # QT-11: the last request finished after the deadline
     except BudgetExhausted:
         problems.append("BUDGET_EXHAUSTED")
     first = reads[0] if reads else {}
@@ -1305,6 +1341,33 @@ def verify(root) -> dict:
         for raw in store.p("raw", sub).glob(pattern):
             if raw.name not in referenced:
                 warnings.append(f"raw {label} {raw.name} is referenced by no receipt (interrupted attempt?)")
+    # QT-01: a receipt marked complete must hold a readable XML for EVERY filing in its own listing
+    for rf in store.p("receipts", "pit").glob("*.json"):
+        try:
+            obj = json.loads(rf.read_bytes())
+        except ValueError:
+            continue
+        if not obj.get("complete"):
+            continue
+        reads = [r for r in obj.get("reads") or [] if r.get("file")]
+        try:
+            listing = _strict_json(gzip.decompress(store.p("raw", "pit", reads[0]["file"]).read_bytes()))
+            apps = {_safe_app_id(r.get("appId")) for r in listing.get("data") or [] if isinstance(r, dict)}
+        except (IndexError, OSError, EOFError, ValueError, gzip.BadGzipFile, AttributeError):
+            problems.append(f"complete insider receipt {rf.name} has no readable listing")
+            continue
+        held = {x.get("appId") for x in obj.get("xmls") or [] if x.get("file") and x.get("sha256")
+                and x.get("error") is None}
+        if None in apps or not apps <= held:
+            problems.append(f"complete insider receipt {rf.name} lacks XML for {len(apps - held)} listed filing(s)")
+        for x in obj.get("xmls") or []:
+            if x.get("file") and x.get("error") is None:
+                try:
+                    body = gzip.decompress(store.p("raw", "pit_xml", x["file"]).read_bytes())
+                except (OSError, EOFError, gzip.BadGzipFile):
+                    continue                              # digest problems are reported above
+                if not _valid_pit_xml(body):
+                    problems.append(f"insider filing {x['file']} in a complete receipt is not a valid filing")
     for f in store.p("outcomes").glob("*/*.json"):
         obj = json.loads(f.read_bytes())
         fz = store.p("freezes", f"{obj['session']}.json")

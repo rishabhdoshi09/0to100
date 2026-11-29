@@ -89,7 +89,9 @@ class FakeSource:
             if url in getattr(self, "xml_missing", ()):
                 return self._f(url, 404, b"")
             app = url.rsplit("_", 1)[-1].split(".")[0]
-            return self._f(url, 200, (f'<xbrli:xbrl><x:Symbol contextRef="MainI">S{app}</x:Symbol>'
+            return self._f(url, 200, (f'<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" '
+                                      f'xmlns:x="http://example.invalid/x">'
+                                      f'<x:Symbol contextRef="MainI">S{app}</x:Symbol>'
                                       f'<x:CategoryOfPerson contextRef="Disclosure1">Director</x:CategoryOfPerson>'
                                       f'</xbrli:xbrl>').encode())
         return self._f(url, 404, b"")
@@ -780,3 +782,65 @@ def test_missing_or_unofficial_filing_xml_is_never_complete(tmp_path):
     assert not rec["complete"] and "XML_URL_NOT_OFFICIAL_77" in rec["problems"]
     assert "FILING_WITHOUT_SAFE_ID" in rec["problems"] and not any(x.get("url", "").startswith("https://evil")
                                                                    for x in rec["xmls"])
+
+
+
+# ---------------------------------------------------------------- cycle-4 review (QT-01, QT-11)
+@pytest.mark.parametrize("cached", [False, True])
+def test_review_pit_requires_readable_xml(tmp_path, cached):
+    day = SESSIONS[0]
+    clock = Clock(evening(day))
+    rows = _pit_rows(1)
+
+    class BadXml(PitSource):
+        def archive(self, url):
+            return self._f(url, 200, b"<html>Service unavailable</html>")
+
+    if cached:                                  # a stray file with the right name is never trusted
+        path = tmp_path / "raw" / "pit_xml" / f"1000-{'0' * 64}.xml.gz"
+        path.parent.mkdir(parents=True)
+        path.write_bytes(b"broken gzip")
+    receipt = c._acquire_pit(_store(tmp_path), day, BadXml(clock, [rows]))
+    assert not receipt["complete"]
+    assert not any(x.get("reused") for x in receipt["xmls"])
+
+
+def test_review_reuse_needs_a_verified_receipt_for_the_same_url(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:1], clock, pit=_pit_rows(2))
+    moved = [dict(r, xmlFileName=r["xmlFileName"].replace("IT_WebXMLFile_", "IT_Moved_")) for r in _pit_rows(2)]
+    run_days(root, SESSIONS[1:2], clock, pit=moved)
+    second = _log(root, "pit", SESSIONS[1])
+    assert second["complete"] and not any(x.get("reused") for x in second["xmls"])    # new URL -> refetched
+    assert c.verify(root)["ok"]
+
+
+def test_review_verify_reconciles_complete_receipts_with_their_listing(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    run_days(root, SESSIONS[:1], clock, pit=_pit_rows(3))
+    rf = root / "receipts/pit" / f"{SESSIONS[0]}.json"
+    obj = json.loads(rf.read_text())
+    obj["xmls"] = obj["xmls"][:-1]                  # drop one filing's record, keep complete=True
+    rf.chmod(0o644)
+    rf.write_bytes(c._enc(obj))
+    assert any("lacks XML" in p for p in c.verify(root)["problems"])
+
+
+def test_review_pit_final_fetch_cannot_certify_after_deadline(tmp_path):
+    day = SESSIONS[0]
+    clock = Clock(evening(day))
+    stop = clock.t + timedelta(seconds=1)
+
+    class Slow(PitSource):
+        def archive(self, url):
+            clock.t = stop + timedelta(seconds=1)
+            return super().archive(url)
+
+    receipt = c._acquire_pit(_store(tmp_path), day, Slow(clock, [_pit_rows(1)]), stop_at=stop, clock=clock)
+    assert not receipt["complete"] and "BUDGET_EXHAUSTED" in receipt["problems"]

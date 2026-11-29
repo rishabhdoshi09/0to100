@@ -157,3 +157,32 @@ def test_overlap_robust_gate_is_primary_and_conservative():
     assert rep["primary_gate"].startswith("rank_ic_overlap_robust")
     assert orb["mean"] == pytest.approx(rep["rank_ic"]["mean"], abs=1e-9)
     assert abs(orb["t"]) <= abs(rep["rank_ic"]["naive_t"])          # never more confident than naive
+
+
+# --------------------------------------------------------------- cycle-4 review (QT-05, QT-06, QT-10)
+def test_review_cached_labels_cannot_shorten_reserve_window():
+    returns = _panel(T=6, N=5, start="2025-10-27")
+    factor = returns[returns.date == returns.date.min()].assign(value=np.arange(5))
+    cached = fe.forward_returns(returns, 1)
+    with pytest.raises(ValueError, match="not built"):
+        fe.evaluate_factor(factor, returns, 5, forward=cached, min_names=5)
+    with pytest.raises(fe.ReservedOutcomeError):
+        fe.evaluate_factor(factor, returns, 5, min_names=5)
+
+
+def test_review_future_missing_label_cannot_promote_a_name():
+    returns = _panel(T=3, N=6)
+    first, entry, _ = sorted(returns.date.unique())
+    factor = returns[returns.date == first].assign(value=np.arange(6))
+    returns.loc[returns.date == entry, "intraday"] = 0.0
+    returns.loc[(returns.date == entry) & (returns.symbol == "S002"), "intraday"] = 0.30
+    returns.loc[(returns.date == entry) & (returns.symbol == "S005"), "status"] = "INVALID_PRICE"
+    report = fe.evaluate_factor(factor, returns, 1, quantiles=2, min_names=5, n_boot=20)
+    assert report["quantile_mean_forward"]["2"] == pytest.approx(0.0)        # S002 (rank 3) never enters the top
+    assert report["unmeasured_share_by_quantile"]["2"] == pytest.approx(1 / 3)
+
+
+def test_review_pbo_refuses_unaligned_performance():
+    performance = np.column_stack([np.ones(8), [2, 2, 2, 2, *(np.nan,) * 4]])
+    with pytest.raises(ValueError):
+        harness.probability_of_backtest_overfitting(performance, n_blocks=4)

@@ -117,8 +117,13 @@ def simulate_book(scores: pd.DataFrame, bars: pd.DataFrame, returns: pd.DataFram
                     if pd.notna(dv) and dv > 0:
                         cash += p.shares * float(dv)
         # 2. execute yesterday's decisions at today's open: sells first, then buys
-        equity_open = cash + sum(p.shares * p.last_close for p in book.values())
+        equity_open = None                     # QT-07: measured AFTER the sells, at observable opens
         for side, s in [o for o in pending if o[0] == "SELL"] + [o for o in pending if o[0] == "BUY"]:
+            if side == "BUY" and equity_open is None:
+                def _open_mark(sym, p):
+                    o2 = day.at[sym, "open"] if day is not None and sym in day.index else np.nan
+                    return p.shares * (o2 if np.isfinite(o2) and o2 > 0 else p.last_close)   # stale: last close
+                equity_open = cash + sum(_open_mark(sym, p) for sym, p in book.items())
             o = day.at[s, "open"] if day is not None and s in day.index else np.nan
             if not (np.isfinite(o) and o > 0):
                 flags["unfilled_sells" if side == "SELL" else "unfilled_buys"] += 1

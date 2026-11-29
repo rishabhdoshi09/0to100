@@ -144,3 +144,18 @@ fell outside the window and 503 were not in the panel (ticker not resolved).
 Power:
 - Family A: MDE ≈ 0.5 pp/month, comparable to H-INS-01.
 - Family B: clears the 10-slot floor, but its MDE is about 1 pp/month.
+
+## Cycle-4 independent review (QT-04, QT-08), resolved before freezing
+
+- **Inputs are bound before the claim.** The authorization covers
+  `returns.parquet`, `bars.parquet`, every disclosure file (a duplicate key is
+  refused) and `index_dir_manifest_sha256`, a digest over every index CSV the
+  funding leg may read. Any mismatch is refused before `claim.lock` exists.
+- **Exit-day returns count.** The daily event-minus-control difference is used
+  as is.
+- **The claim boundary is deliberate.** Before the claim, the runner loads the
+  verified inputs, builds per-session price legs and schedules events, all
+  counts and structure. It computes **no** study statistic: no event or control
+  book, no monthly series, no bound. This mirrors H-EAR-01, where a data fault
+  must not burn the authorized look. Every statistic is computed only after the
+  exclusive claim.
