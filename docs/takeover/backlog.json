@@ -228,7 +228,7 @@
   {
    "id": "H-INS-02",
    "workstream": "A",
-   "status": "DRAFT_RUNNER_WRITTEN",
+   "status": "READY_FOR_AUTHORIZATION",
    "hypothesis": "Persistence: H-INS-01 rules on the untouched 2015-11..2019-09 sample (family A all insiders; family B director/KMP-only, Holm), plus a prospective confirmation look.",
    "economic_rationale": "H-INS-01 information mean +0.25 pp/month but episodic (2020); only untouched future disclosures can separate a real effect from a crash-rebound episode.",
    "dependencies": [
@@ -237,8 +237,10 @@
     "reviewed runner + frozen hash",
     "owner authorization of one historical look"
    ],
-   "next_task": "Review (cycle-4 Codex), preflight on the admitted panel (counts only), freeze hash, request one look (A3).",
-   "runner": "research/events/ins02_study.py"
+   "next_task": "Owner authorization A3 (one look); authorization binds hash + panel parquets + 225 PIT files + index manifest.",
+   "runner": "research/events/ins02_study.py",
+   "candidate_protocol_sha256": "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7",
+   "code": "11fc6a49"
   },
   {
    "id": "C2-COLLECTOR-PIT-LOG",
@@ -338,6 +340,12 @@
    "workstream": "A",
    "status": "PROPOSAL",
    "notes": "Ridge/LightGBM on the 17 collector features vs best frozen single feature, 60-session, expanding walk-forward on admitted 2014-19, PBO across a fixed 4-config grid. Low prior."
+  },
+  {
+   "id": "R9-CYCLE4-REVIEW",
+   "workstream": "E",
+   "status": "DONE",
+   "notes": "Codex review 752d5067..203ff2cb: 11 findings (QT-01..11) reproduced by tests and fixed in 11fc6a49."
   }
  ],
  "active_services": {

@@ -159,3 +159,17 @@ Power:
   book, no monthly series, no bound. This mirrors H-EAR-01, where a data fault
   must not burn the authorized look. Every statistic is computed only after the
   exclusive claim.
+
+## Status after review (30 Nov 01:20 IST)
+
+- **Runner reviewed and fixed** at `11fc6a49`.
+- **Candidate protocol hash: `e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7`.**
+- The preflight was re-run on the fixed code with identical counts
+  (A 480 scheduled, B 130) and funding coverage of 99.1%.
+- **Ready to request one look (A3).** The authorization must bind:
+  - this hash;
+  - `returns.parquet` and `bars.parquet` of `legacy-cm-752d5067-2014`;
+  - the 225 disclosure files;
+  - `index_dir_manifest_sha256` of `logs/indices`.
+
+  Any edit to the runner or its modules changes the hash and voids the request.
