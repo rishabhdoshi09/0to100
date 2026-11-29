@@ -11,8 +11,8 @@ NSE corporate-filings API (`www.nseindia.com/api`). Code:
 `/Users/apple/QuantTermResearch/prospective` (CONFIG `8b79945b…`), first
 session 2026-11-30. Ticks so far exit 0 with nothing due. **No unattended freeze
 has happened yet**: the first is due Mon 30 Nov after 18:30 IST (deadline Tue
-08:50). A reviewed upgrade to `702607b0` (Integrated Filing results log) awaits
-approval: `docs/runbooks/2026-11-29-collector-upgrade-702607b0.md`.
+08:50). A reviewed upgrade to `2804934b` (Integrated Filing results log) awaits
+approval: `docs/runbooks/2026-11-29-collector-upgrade.md`.
 
 ## What it does each evening
 

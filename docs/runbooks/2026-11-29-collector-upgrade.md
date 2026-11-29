@@ -1,4 +1,4 @@
-# Research-collector upgrade 6c88041f → 702607b0 (results log: SEBI Integrated Filing)
+# Research-collector upgrade 6c88041f → 2804934b (results log: SEBI Integrated Filing)
 
 **Owner approval required before execution.** Research-only agent
 `com.quantterm.research.prospective`. No production service, ledger or
@@ -29,20 +29,20 @@ Freezes, outcomes, features, eligibility and CONFIG are unchanged.
 | Check | Result |
 | --- | --- |
 | Tests | 130 passed across collector, panel, events, overlay, H-INS-01, H-EAR and invariant suites |
-| Independent review | 2 rounds on this upgrade: RC-01…07 and QT-RC-01…08, all reproduced and fixed |
+| Independent review | 2 rounds on this upgrade: RC-01…07 and QT-RC-01…08, all reproduced and fixed; a representative disk-floor test on a backup-restored root then found a missing-`log/` crash, fixed with a test |
 | Live NSE | 1,160/1,160 filings for the week to 13 Nov (12 pages + stable re-read); 21/21 to 27 Nov |
-| Migration (copies of the live root and of the rehearsal root with the real 27 Nov freeze) | `verify ok` under 702607b0 and under 6c88041f (rollback) in both directions |
+| Migration (copies of the live root and of the rehearsal root with the real 27 Nov freeze) | `verify ok` under 2804934b and under 6c88041f (rollback) in both directions |
 | New-code tick on a copy of the live root | clean no-op (nothing due before Mon 18:30) |
-| CI on 702607b0 | see the approval message |
+| CI on 2804934b | see the approval message |
 
 ## Execute (after approval; any time before Mon 30 Nov 18:30 IST)
 
 ```sh
-NEW=/Users/apple/QuantTermResearch/code-702607b0      # already staged, detached at 702607b0, clean
+NEW=/Users/apple/QuantTermResearch/code-2804934b      # already staged, detached at 2804934b, clean
 OLD=/Users/apple/QuantTermResearch/code-6c88041f
 ROOT=/Users/apple/QuantTermResearch/prospective
 PL=~/Library/LaunchAgents/com.quantterm.research.prospective.plist
-cd $NEW && git rev-parse HEAD                          # must print 702607b08fba6e458c104eed5da9e98ffa81ce25
+cd $NEW && git rev-parse HEAD                          # must print 2804934b599ded35fef3fd9dd75da8b7c43200ce
 cp $PL /Users/apple/QuantTermResearch/jobs/prospective.plist.6c88041f      # rollback copy
 cd $NEW && PYTHONPATH=$NEW /Users/apple/0to100/.venv/bin/python -m research.prospective backup --root $ROOT \
     --dest /Volumes/Expansion/QuantTermResearch/prospective-backup
@@ -62,6 +62,6 @@ cp /Users/apple/QuantTermResearch/jobs/prospective.plist.6c88041f ~/Library/Laun
 launchctl bootstrap gui/$(id -u) ~/Library/LaunchAgents/com.quantterm.research.prospective.plist
 ```
 
-Receipts written by 702607b0 remain readable and verifiable by 6c88041f (verified on copies). Limitation:
-research code at 6c88041f cannot parse gzip `raw/if` pages; analyses must use ≥702607b0 readers. No data
+Receipts written by 2804934b remain readable and verifiable by 6c88041f (verified on copies). Limitation:
+research code at 6c88041f cannot parse gzip `raw/if` pages; analyses must use ≥2804934b readers. No data
 is deleted by either direction.
