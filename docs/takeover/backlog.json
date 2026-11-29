@@ -1,0 +1,296 @@
+{
+ "schema": "quantterm-backlog/1",
+ "updated": "2026-11-29 (cycle 3)",
+ "branch": "claude/takeover-20261129",
+ "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
+ "budget_ledger": {
+  "prior_discovery_looks": "exhausted (reversal; continuation, liquidity, overnight; frontier x2)",
+  "pivot_looks": {
+   "PIVOT-01": "spent (failed)",
+   "PIVOT-02": "UNSPENT, power-gated, specification frozen; untouched"
+  },
+  "new_looks_requested": [
+   "H-EAR-01",
+   "H-INS-01"
+  ],
+  "new_looks_spent": [
+   "H-EAR-01 (INCONCLUSIVE, dade5f34...)",
+   "H-INS-01 (INCONCLUSIVE, 2f681a2e..., docs/research/h_ins_01_result.md)"
+  ]
+ },
+ "tasks": [
+  {
+   "id": "H-EAR-01",
+   "workstream": "A",
+   "status": "SPENT_INCONCLUSIVE",
+   "hypothesis": "Top-quintile two-day earnings-announcement abnormal return predicts positive 50-session excess vs the eligible basket after costs.",
+   "economic_rationale": "Limited attention / gradual diffusion of firm-specific results news; market reaction as model-free surprise (Brandt et al. 2008).",
+   "related_findings": "All prior tests ranked calendar-window price paths without an information event; scanner, momentum, low-vol, reversal, continuation, turnover, overnight, PIVOT-01 failed or inconclusive.",
+   "required_information": "Exchange results dissemination clocks (acquired, 78,567 filings), full-universe total-return panel (built), dated ISIN identity (acquired).",
+   "statistical_feasibility": "10,449 measurable events, 1,293 issuers, ~75 mean positions, 55 months; MDE >= 0.39 pp/month (lower bound); power moderate.",
+   "expected_value_of_information": "HIGH: best-powered genuinely new question; either outcome redirects the programme.",
+   "resources": "one worker, ~10 minutes, existing panel",
+   "dependencies": [
+    "owner authorization of one new look"
+   ],
+   "authorized_budget": "none yet (request: 1 look)",
+   "protocol_sha256": "800cac257c5b6e1dcbadd08d780b37cd8c8e0d21031cad95335fb5360bc10dcf",
+   "success_criteria": "lower bound > 0 base cost AND stress mean > 0 AND selected-minus-all-events > 0 AND >=48 months, >=20 positions",
+   "rejection_criteria": "base-cost mean monthly net excess <= 0",
+   "next_task": "none on this sample; see H-EAR-02",
+   "preflight": "real-data preflight 29 Nov: 1,507 sessions, 3,173 symbols, 5 market gaps, 43,863 events mapped, leg reconciliation OK; no outcomes computed",
+   "reviews": "Three independent review rounds: QT-01..09 (9), EAR-10..17 (8), EAR-18..22 (5); findings converged from systematic biases to single-event edge cases; every finding reproduced as a failing test and fixed (27 tests). Review loop stopped by decision; residual risk stated in the protocol doc.",
+   "result": "base +0.014 pp/month (lower bound -0.27), stress -0.24, selected-minus-all-events +0.58 gross, bottom quintile -0.84 gross; costs 0.40 pp/month; 61 months, 75.8 positions"
+  },
+  {
+   "id": "H-EAR-02",
+   "workstream": "A",
+   "status": "PREREGISTERED",
+   "hypothesis": "Top-quintile EAR events, slot-based buy-and-hold (fixed capital per event, no re-equalisation), beat the eligible basket after costs.",
+   "economic_rationale": "H-EAR-01 showed gross information (+0.58 pp selected vs all events; bottom -0.84 pp) eaten by re-equalisation churn (post-hoc).",
+   "related_findings": "H-EAR-01 INCONCLUSIVE; the post-hoc diagnosis must not be tested on the H-EAR-01 sample.",
+   "required_information": "Results events disseminated AFTER the freeze date (collector raw/fr) and the collector's matured outcomes.",
+   "statistical_feasibility": "prospective only: ~30 eligible events/month; needs >= 24-36 months for a meaningful bound",
+   "expected_value_of_information": "MEDIUM-HIGH, slow",
+   "dependencies": [
+    "freeze protocol before any prospective event outcome",
+    "owner authorization of a prospective look"
+   ],
+   "next_task": "Implement slot accounting exactly as docs/research/h_ear_02_preregistration.md; hash the code before any evaluation; evaluate after >=36 months on owner authorization.",
+   "notes": "Slot accounting implemented and verified in isolated controls (research/events/overlay.py; tests/test_overlay.py); not applied to H-EAR-01 outcomes. Registered funding asset (EW basket) is NOT investable: best proxy MIDSMALL/Nifty MidSmallcap 400 tracks it at 1.26 pp/month TE; registration preserved unchanged."
+  },
+  {
+   "id": "R3-INSIDER",
+   "workstream": "A",
+   "status": "SPENT_INCONCLUSIVE",
+   "hypothesis": "Open-market promoter/insider purchases (SEBI PIT disclosures) predict positive excess returns.",
+   "economic_rationale": "Insiders trade on superior information; purchases are costly signals. Distinct information source from prices and results.",
+   "required_information": "NSE corporate filings: insider trading (SEBI PIT) disclosures with dissemination time, history 2019-2025.",
+   "statistical_feasibility": "714 scheduled events (Rs 2 cr, 120-session hold), ~68 slots, MDE floor ~0.40-0.45 pp/month; matched-control + investable-index gates; real-data preflight passed (no outcomes).",
+   "expected_value_of_information": "HIGH",
+   "dependencies": [
+    "owner authorization of a second look"
+   ],
+   "next_task": "none on this sample; see H-INS-02",
+   "protocol": "docs/research/h_ins_01_protocol.md",
+   "protocol_sha256": "f1b3dbeaadd5f45933de64479ae72a5f6d8221f60b4f6957eeccf25e0a1a8041",
+   "result": "information +0.247 pp/month (LB -0.159; balance 0.004); economics vs MidSmallcap 400 +0.48 base / +0.44 stress (LBs > 0); costs 0.067 pp/month; 2020 dominates (+3.53), 2024-25 negative"
+  },
+  {
+   "id": "R5-HISTORY",
+   "workstream": "A/E",
+   "status": "VALIDATION_IN_PROGRESS_2014_2019",
+   "hypothesis": "n/a (data): extend the total-return panel before 2019 with official legacy bhavcopies and the CA table.",
+   "economic_rationale": "Monthly-factor tests need 10-20 years; PIVOT-02's own gate needs ~120-217 independent months.",
+   "required_information": "NSE legacy cm bhavcopies (ISIN-bearing) and CA rows back to ~2010; delivery from sec files where available.",
+   "statistical_feasibility": "would roughly double to triple independent months",
+   "expected_value_of_information": "HIGH for monthly hypotheses incl. legitimately clearing the PIVOT-02 gate without changing its specification",
+   "resources": "~3,000 small official files (~200 MB) at polite pacing; Expansion archive",
+   "dependencies": [
+    "owner confirmation that bulk official-archive backfill is within data policy"
+   ],
+   "next_task": "Rebuilt 2014-2019 panel with the fixed parser + 4 recovered sessions; re-run completeness; then D4 terminal values; admission stays conditional on dividends (BSE 403).",
+   "notes": "2,406 CM files + 20 CA windows archived immutably. 2010-2013 not admissible (CA/dividend coverage incomplete; 40 liquid suspects in 2010). 2014-01..2019-09 candidate (1-2 liquid suspects/yr; dividend capture ~15-25% below 2020+ baseline). docs/research/legacy_era_validation_2010_2019.md"
+  },
+  {
+   "id": "R4-DIVYIELD",
+   "workstream": "A",
+   "status": "PARKED",
+   "hypothesis": "Trailing dividend yield (now measurable) predicts excess returns.",
+   "economic_rationale": "Value/payout signalling.",
+   "related_findings": "2019-2025 contains one PSU re-rating regime; a positive result would be one episode, not an edge.",
+   "dependencies": [
+    "R5-HISTORY"
+   ],
+   "next_task": "Revisit only with pre-2019 history."
+  },
+  {
+   "id": "PIVOT-02",
+   "workstream": "A",
+   "status": "HOLD",
+   "notes": "Specification and gate unchanged. Breadth does not help a timing rule; only more independent months (R5) can clear the gate."
+  },
+  {
+   "id": "R7-ENTRY-AVAILABILITY",
+   "workstream": "B",
+   "status": "BLOCKED",
+   "hypothesis": "Opening displayed depth improves entry-availability forecasts over pooled and gap-only baselines.",
+   "dependencies": [
+    "O2 Kite login",
+    "written Kite retention clearance",
+    "collector opening module"
+   ],
+   "next_task": "After login: run kite_preflight; then integrate collect_opening_quotes into the collector."
+  },
+  {
+   "id": "O1-ACTIVATE-COLLECTOR",
+   "workstream": "C",
+   "status": "ACTIVE",
+   "next_task": "Verify Monday 30 Nov evening freeze, Tuesday h=1 maturation and verify; 5-session soak."
+  },
+  {
+   "id": "O2-KITE-LOGIN",
+   "workstream": "D",
+   "status": "OWNER_ACTION",
+   "notes": "Root cause = expired token (TokenException); no entitlement evidence against.",
+   "next_task": "Owner runs main.py login on a trading day; then kite_preflight (one request)."
+  },
+  {
+   "id": "O3-INDEPENDENT-BACKUP",
+   "workstream": "D",
+   "status": "DEFERRED_BY_OWNER",
+   "notes": "Expansion shares the production disk; not independent."
+  },
+  {
+   "id": "O4-POWER",
+   "workstream": "D",
+   "status": "OWNER_ACTION",
+   "notes": "45 W MagSafe 2 adapter detected; 28 AC/battery transitions on 29 Nov; battery 45% health, 1,314 cycles; Low Power Sleep 16:40."
+  },
+  {
+   "id": "O5-CALENDAR-2027",
+   "workstream": "C",
+   "status": "DATED",
+   "due": "2026-12-31",
+   "next_task": "Add NSE 2027 holiday circular to data/nse_holidays.json and the verified manifest when published."
+  },
+  {
+   "id": "O6-PRODUCTION-RECOVERY",
+   "workstream": "E",
+   "status": "OWNER_DECISION",
+   "notes": "Follow docs/runbooks/2026-11-22-paper-upgrade-and-store-repair.md from a verified current production copy. Isolated DB copies rescued to Expansion."
+  },
+  {
+   "id": "O7-RELAY",
+   "workstream": "F",
+   "status": "OWNER_DECISION",
+   "notes": "Issue #333 relay targets a dead session; retarget only on owner request."
+  },
+  {
+   "id": "D2-INCOMPLETE-ARCHIVES",
+   "workstream": "E",
+   "status": "DONE",
+   "notes": "619 symbol-days recovered from official CM files under double PREV_CLOSE corroboration (11 rejected); mismatches 777 -> 238; supplemented panel 861f060b...",
+   "next_task": "Supplement those symbol-days from the CM bhavcopy, admitting a row only when its close equals the next session's PREV_CLOSE; tag the source; rebuild."
+  },
+  {
+   "id": "D1-XLSX-2022-08-08",
+   "workstream": "E",
+   "status": "LOW",
+   "notes": "Excel-Online workbook created 2022-08-22, not NSE's CSV. Admit only via CM bhavcopy for that date with double PREV_CLOSE corroboration."
+  },
+  {
+   "id": "D3-FREEZE-COMPRESSION",
+   "workstream": "C",
+   "status": "LOW",
+   "notes": "gzip freeze JSON (1.27 MB -> ~0.3 MB/session) before activation if storage tightens."
+  },
+  {
+   "id": "P1-DECISION-PATH",
+   "workstream": "F",
+   "status": "BLOCKED",
+   "notes": "Ranking by expected net payoff needs a validated forecast; preserve the production path until then."
+  },
+  {
+   "id": "C1-COLLECTOR-RESULTS-LOG",
+   "workstream": "C",
+   "status": "DEPLOYED",
+   "notes": "Upgrade 6c88041f -> 2804934b: paginated Integrated Filing (7-day window), completeness accounting, verify binds freeze->receipt->raw. Reviews RC-01..07, QT-RC-01..08 fixed; restored-root log crash fixed. 77/77 frozen-tree tests at 2804934b; migration verified both ways on copies. Owner approved; deployed 29 Nov 21:09 IST; first tick exit 0, verify ok; rollback plist at /Users/apple/QuantTermResearch/jobs/prospective.plist.6c88041f.",
+   "next_task": "On approval: execute docs/runbooks/2026-11-29-collector-upgrade.md before Mon 30 Nov 18:30 IST."
+  },
+  {
+   "id": "R6-SHAREHOLDING",
+   "workstream": "A",
+   "status": "DATA_AVAILABLE",
+   "notes": "corporate-share-holdings-master has history with broadcastDate (1,685 filings in Jan 2020). Promoter-holding change overlaps with H-INS-01; FII/DII detail not in the summary. Not independent until H-INS-01 resolves.",
+   "next_task": "Counts-only feasibility after H-INS-01."
+  },
+  {
+   "id": "R7-BULK-DEALS",
+   "workstream": "A",
+   "status": "BLOCKED_SOURCE",
+   "notes": "historical/bulk-deals returned HTTP 503 once (29 Nov); not retried."
+  },
+  {
+   "id": "L1-LEARNING-FEED",
+   "workstream": "B",
+   "status": "DONE_PREP",
+   "notes": "research/prospective/learning_feed.py feeds matured collector outcomes into economic_ranking as PROSPECTIVE_COUNTERFACTUAL (estimate yes, fit_fixture refused).",
+   "next_task": "After >= 3 non-overlapping matured formations: run estimate() on the live root and record; no authority."
+  },
+  {
+   "id": "O8-RECOVERY-PREP",
+   "workstream": "E",
+   "status": "FINDINGS_RECORDED",
+   "notes": "docs/runbooks/2026-11-29-recovery-prep-findings.md: RPEL book position has no OMS/protection lineage in the 27 Nov snapshot; the 3 ORPHANED RPEL plans are August artefacts; freeze index stale; 0 RUNNING jobs."
+  },
+  {
+   "id": "H-INS-02",
+   "workstream": "A",
+   "status": "DRAFT_PREREGISTRATION",
+   "hypothesis": "Persistence: H-INS-01 rules on the untouched 2015-11..2019-09 sample (family A all insiders; family B director/KMP-only, Holm), plus a prospective confirmation look.",
+   "economic_rationale": "H-INS-01 information mean +0.25 pp/month but episodic (2020); only untouched future disclosures can separate a real effect from a crash-rebound episode.",
+   "dependencies": [
+    "R5-HISTORY admission of 2014-2019",
+    "2015-2019 PIT disclosures (ACQUIRED: 191,195 rows, 225 windows, Expansion/pit-history-2015-2019)",
+    "reviewed runner + frozen hash",
+    "owner authorization of one historical look"
+   ],
+   "next_task": "Counts-only feasibility on the admitted panel; finalise power; build runner reusing ins_study; Codex review; freeze; add to the owner package."
+  },
+  {
+   "id": "C2-COLLECTOR-PIT-LOG",
+   "workstream": "C",
+   "status": "READY_FOR_REVIEW",
+   "notes": "Implemented 9595cbe5 (tests pass). Daily [d-7,d] window, two reads, content-addressed, verify-bound, never blocks a freeze. Not deployed.",
+   "next_task": "Independent review; exact-SHA CI; staged rehearsal on a disposable root; owner approval to redeploy."
+  },
+  {
+   "id": "D4-RENAME-BRIDGING",
+   "workstream": "E",
+   "status": "READY",
+   "notes": "195 once-liquid names exit 2019-2025 (bank mergers, renames, schemes); same-ISIN renames can be bridged; mergers need verified swap terms.",
+   "next_task": "Bridge same-ISIN renames in the panel with tests; record merger terms only from official circulars."
+  },
+  {
+   "id": "D5-CA-LEGACY-SPELLINGS",
+   "workstream": "E",
+   "status": "FIXED_IN_RESEARCH",
+   "notes": "Canonical parser missed 2014-2017 spellings and AJANTPHARM 2022 'Bonus- 1:2' (phantom -34% in frozen panel 861f060b; bounded: verdicts stand). Production fallback parser read bonus debentures/preference bonuses as factors (latent; ledger clean).",
+   "next_task": "Production fix ships only with an approved deploy."
+  },
+  {
+   "id": "D6-PANEL-DIGEST-SCOPE",
+   "workstream": "E",
+   "status": "FIXED",
+   "notes": "panel_sha256 covered inputs only; builder_sha256 and content_sha256 now bound in integrity.json. Future protocols bind all three."
+  },
+  {
+   "id": "B1-INVESTABLE-BENCHMARKS",
+   "workstream": "D",
+   "status": "MEASURED",
+   "notes": "ETF TD vs TRI -0.21..-1.19 pp/yr; no ETF on plain MidSmallcap 400 (MIDSMALL = MQ100). H-INS-01 economics was vs a theoretical index (post-result note).",
+   "next_task": "Measure a Midcap150+Smallcap250 ETF blend vs MidSmallcap 400 when needed; spreads need Kite depth."
+  },
+  {
+   "id": "P2-PRACTICAL-EXECUTABILITY",
+   "workstream": "D",
+   "status": "DOCUMENTED",
+   "notes": "docs/research/practical_executability_2026-11-29.md: <=50% deployable, 37.6 bp RT floor at Rs10k slots (DP), K=5 TE 5.34 pp/month."
+  }
+ ],
+ "active_services": {
+  "com.quantterm.research.prospective": {
+   "activated": "2026-11-29 ~19:50 IST by owner approval",
+   "code": "/Users/apple/QuantTermResearch/code-2804934b",
+   "root": "/Users/apple/QuantTermResearch/prospective",
+   "config_sha256": "8b79945b51138ed909769d1a1808c142ade1415eeb422eebc53d936e5f07eec8",
+   "first_session": "2026-11-30",
+   "first_tick": "exit 0, no errors",
+   "upgraded": "2026-11-29 21:09 IST (owner approved)"
+  }
+ },
+ "release_evidence": {
+  "2804934b": "CI run 46277876391 attempt 2 success; Product Acceptance run 46277876272 attempt 2 success (exact SHA, completed 29 Nov 15:57Z)"
+ }
+}
