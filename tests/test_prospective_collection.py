@@ -330,3 +330,16 @@ def test_quote_only_transport_uses_one_fixed_endpoint_and_never_follows_redirect
     assert options["params"] == [("i", "NSE:AAA")]
     assert options["allow_redirects"] is False
     assert trusted_proxy is False
+
+
+def test_late_opening_cannot_change_an_already_matured_fixture():
+    manifest = json.loads(Path("data/nse_calendar_manifest.json").read_text())
+    quotes = {name: {"symbol": name, "status": "QUOTE_MISSING", "entry": "UNMEASURED",
+                     "received_at": "2026-11-19T09:15:08+05:30"} for name in ("AAA", "BBB")}
+    with TemporaryDirectory(dir="/tmp") as root:
+        freeze(root)
+        outcome = evaluate(root)
+        with pytest.raises(ValueError, match="after outcome maturation"):
+            p.persist_opening_fixture(root, session=SESSION, quotes=quotes,
+                                      holidays=HOLIDAYS, manifest=manifest)
+        assert evaluate(root) == outcome

@@ -196,20 +196,21 @@ def mature(root, *, session, horizon, published_through, calendar_manifest, holi
               "freeze_sha256": header["payload_sha256"], "archive_sha256": archive_sha256,
               "calendar_sha256": calendar_sha,
               "cost_bps_round_trip": cost_bps, "basket_net": basket, "rows": rows}
-    opening = _scratch(root, f"opening-{session}.json")
-    if opening.exists():
-        if opening.stat().st_size > MAX_BYTES:
-            raise ValueError("Opening receipt exceeds resource limit")
-        raw_opening = opening.read_bytes()
-        recorded = json.loads(raw_opening)
-        if (recorded.get("source") != "OPENING_QUOTE_FIXTURE_ONLY"
-                or recorded.get("freeze_sha256") != header["payload_sha256"]
-                or recorded.get("opening_session") != window[0].isoformat()
-                or set(recorded.get("quotes", {})) != {r["symbol"] for r in cohort}):
-            raise ValueError("Opening receipt does not belong to this freeze")
-        result["opening_receipt_sha256"] = hashlib.sha256(raw_opening).hexdigest()
     dest = _scratch(root, f"outcomes-{first.isoformat()}-{horizon}.json")
-    with writer_lock(dest):
+    lock = _scratch(root, f"evidence-{session}")
+    with writer_lock(lock):
+        opening = _scratch(root, f"opening-{session}.json")
+        if opening.exists():
+            if opening.stat().st_size > MAX_BYTES:
+                raise ValueError("Opening receipt exceeds resource limit")
+            raw_opening = opening.read_bytes()
+            recorded = json.loads(raw_opening)
+            if (recorded.get("source") != "OPENING_QUOTE_FIXTURE_ONLY"
+                    or recorded.get("freeze_sha256") != header["payload_sha256"]
+                    or recorded.get("opening_session") != window[0].isoformat()
+                    or set(recorded.get("quotes", {})) != {r["symbol"] for r in cohort}):
+                raise ValueError("Opening receipt does not belong to this freeze")
+            result["opening_receipt_sha256"] = hashlib.sha256(raw_opening).hexdigest()
         payload = _encoded(result)
         if dest.exists() and dest.read_bytes() != payload:
             raise ValueError("Matured research receipt already exists with different evidence")
@@ -418,10 +419,15 @@ def persist_opening_fixture(root, *, session, quotes, holidays, manifest):
     data = _encoded(result)
     if len(data) > MAX_BYTES:
         raise ValueError("Opening receipt exceeds resource limit")
-    with writer_lock(dest):
-        if dest.exists() and dest.read_bytes() != data:
-            raise ValueError("Opening receipt already exists with different evidence")
-        if not dest.exists():
+    lock = _scratch(root, f"evidence-{session}")
+    with writer_lock(lock):
+        if dest.exists():
+            if dest.read_bytes() != data:
+                raise ValueError("Opening receipt already exists with different evidence")
+        else:
+            if any(_scratch(root, f"outcomes-{session}-{horizon}.json").exists()
+                   for horizon in HORIZONS):
+                raise ValueError("Opening receipt arrived after outcome maturation")
             atomic_write_text(dest, data.decode(), durable=True)
     return result
 
