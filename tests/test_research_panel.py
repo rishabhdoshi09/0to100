@@ -160,7 +160,8 @@ def test_actions_resolve_to_the_symbol_that_traded_the_isin_on_the_ex_date():
     acts = fp.parse_corporate_actions([
         {"symbol": "EPL", "series": "EQ", "exDate": "11-Jul-2019", "isin": "INE255A01020",
          "subject": "Dividend - Rs 1.25 Per Share"},
-        # new post-split ISIN first appears after the ex-date: resolved forward
+        # ISIN first appears after the ex-date under a ticker with no earlier same-issuer
+        # identity: a later snapshot alone must not re-attribute it (QT-01)
         {"symbol": "NEWCO", "series": "EQ", "exDate": "10-Jan-2023", "isin": "INE999Z01011",
          "subject": "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"},
         {"symbol": "LONE", "series": "EQ", "exDate": "10-Jan-2023", "isin": "INE000X01011",
@@ -170,7 +171,8 @@ def test_actions_resolve_to_the_symbol_that_traded_the_isin_on_the_ex_date():
     div = out["dividends"].set_index("reported_symbol")
     assert div.loc["EPL", "symbol"] == "ESSELPACK"      # the 2019 ticker, not today's
     assert div.loc["LONE", "symbol"] == "LONE"          # unmatched ISIN keeps reported symbol
-    assert out["factors"].iloc[0]["symbol"] == "OTHER"
+    assert out["factors"].iloc[0]["mapping"] == "UNMAPPED"
+    assert out["dividends"].set_index("reported_symbol").loc["EPL", "mapping"] == "BACKWARD"
 
 
 def test_adjudicated_genuine_move_is_kept_not_withheld(tmp_path, monkeypatch):
@@ -184,3 +186,38 @@ def test_adjudicated_genuine_move_is_kept_not_withheld(tmp_path, monkeypatch):
     _, _, rets = _build(tmp_path)
     row = rets[(rets.symbol == "YESBANK") & (rets.date == pd.Timestamp(days[1]))].iloc[0]
     assert row.status == "SUSPECT_UNEXPLAINED_MOVE"
+
+
+@pytest.mark.parametrize("subject,close,expected", [
+    ("Dividend - Rs 10 Per Share", 90, 0.0),
+    ("Bonus 1:1", 50, 0.0),
+    ("Demerger", 90, None),
+])
+def test_action_on_untraded_ex_date_counts_in_the_covering_span(tmp_path, subject, close, expected):
+    d0, ex, resume = date(2023, 5, 2), date(2023, 5, 3), date(2023, 5, 4)   # QT-05 counterexample
+    _chain(tmp_path, [d0, ex, resume], {d0: [("AAA", "EQ", 100, 100, 100)],
+                                         resume: [("AAA", "EQ", 100, close, close)]})
+    _, _, rets = _build(tmp_path, [_ca("AAA", ex, subject)])
+    row = rets[rets["symbol"] == "AAA"].iloc[-1]
+    assert row.span == 2
+    if expected is None:
+        assert row.status == "UNRESOLVED_ACTION" and np.isnan(row.ret)
+    else:
+        assert row.status == "OK" and row.ret == pytest.approx(expected)
+
+
+def test_future_identity_cannot_remap_a_historical_action():
+    isin = "INE001A01011"                                                   # QT-01 counterexample
+    identity = pd.DataFrame({"as_of": pd.to_datetime(["2025-11-28"]), "symbol": ["AAA"], "isin": [isin]})
+    acts = fp.parse_corporate_actions([{"symbol": "REPORTED", "isin": isin, "series": "EQ",
+                                        "exDate": "30-Oct-2025", "subject": "Dividend - Rs 10 Per Share"}])
+    out = fp.resolve_action_symbols(acts, identity)["dividends"].iloc[0]
+    assert out["symbol"] != "AAA" and out["mapping"] == "UNMAPPED"
+    # a split's new ISIN may resolve forward when the same ticker carried the issuer before
+    identity2 = pd.DataFrame({"as_of": pd.to_datetime(["2025-09-30", "2025-10-31"]), "symbol": ["AAA", "AAA"],
+                              "isin": ["INE001A01011", "INE001A01029"]})
+    acts2 = fp.parse_corporate_actions([{"symbol": "NEWTICK", "isin": "INE001A01029", "series": "EQ",
+                                         "exDate": "15-Oct-2025",
+                                         "subject": "Face Value Split (Sub-Division) - From Rs 10/- Per Share To Rs 2/- Per Share"}])
+    f = fp.resolve_action_symbols(acts2, identity2)["factors"].iloc[0]
+    assert f["symbol"] == "AAA" and f["mapping"] == "FORWARD_SAME_ISSUER"

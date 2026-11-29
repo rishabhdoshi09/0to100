@@ -1,0 +1,62 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QuantTerm research-only EOD prospective collector.  TEMPLATE: NOT LOADED.
+
+  Activation (owner approval required) is in
+  docs/runbooks/2026-11-29-prospective-collector.md.  Replace __CODE__ with
+  the frozen reviewed checkout (git worktree add -\-detach at the approved SHA)
+  and __ROOT__ with the approved durable root on internal APFS.
+
+  One short tick every 15 minutes.  launchd runs a missed interval when the
+  Mac wakes, so sleep only delays work; a freeze is missed only if the Mac is
+  asleep from the evening publication until 08:50 the next session.
+  No broker credentials, no production paths, no network except NSE archives.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.quantterm.research.prospective</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/nice</string>
+    <string>-n</string>
+    <string>10</string>
+    <string>/Users/apple/0to100/.venv/bin/python</string>
+    <string>-m</string>
+    <string>research.prospective</string>
+    <string>tick</string>
+    <string>--root</string>
+    <string>__ROOT__</string>
+    <string>--min-free-gib</string>
+    <string>3</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__CODE__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key>
+    <string>__CODE__</string>
+    <key>KITE_API_KEY</key>
+    <string></string>
+    <key>KITE_ACCESS_TOKEN</key>
+    <string></string>
+    <key>TELEGRAM_BOT_TOKEN</key>
+    <string></string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>900</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__ROOT__/log/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__ROOT__/log/launchd.err.log</string>
+</dict>
+</plist>

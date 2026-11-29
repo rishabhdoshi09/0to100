@@ -260,12 +260,16 @@ def resolve_action_symbols(actions: dict[str, pd.DataFrame], identity: pd.DataFr
     NSE's corporate-action table reports the company's CURRENT ticker, so a
     renamed company's historical actions (ESSELPACK->EPL, LTI->LTIM->LTM) would
     otherwise attach to a symbol that did not exist yet.  Resolution uses the
-    latest month-end identity at or before the ex-date; when the action's ISIN
-    first appears after it (a split issues a new ISIN), the earliest identity
-    within ``forward_days``.  Unmatched rows keep the reported symbol.
+    latest month-end identity at or before the ex-date.  When the action's ISIN
+    first appears after it (a split issues a new ISIN), a later identity within
+    ``forward_days`` is accepted ONLY with issuer continuity: that ticker must
+    already have carried an ISIN of the same issuer (first 7 characters) at or
+    before the ex-date.  The reported ticker is kept only under the same
+    continuity test.  Anything else is marked ``mapping=UNMAPPED`` and never
+    applied, so a later identity cannot re-attribute a historical action.
     """
     ident = identity.assign(as_of=identity["as_of"].astype("datetime64[ns]"),
-                            isin=identity["isin"].fillna("").astype(str))
+                            isin=identity["isin"].fillna("").astype(str), symbol=identity["symbol"].astype(str))
     if ident.duplicated(["as_of", "isin"]).any():
         raise PanelIntegrityError("One ISIN maps to two symbols on one identity date")
     ident = ident.sort_values("as_of")
@@ -280,12 +284,35 @@ def resolve_action_symbols(actions: dict[str, pd.DataFrame], identity: pd.DataFr
         fwd = pd.merge_asof(f, ident.rename(columns={"symbol": "_hist"}), left_on="ex_date",
                             right_on="as_of", by="isin", direction="forward",
                             tolerance=pd.Timedelta(days=forward_days))
-        hist = back.set_index("_row")["_hist"].combine_first(fwd.set_index("_row")["_hist"])
+        back_sym = back.set_index("_row")["_hist"]
+        fwd_sym = fwd.set_index("_row")["_hist"]
         f = f.set_index("_row").sort_index()
         f["reported_symbol"] = f["symbol"]
-        f["symbol"] = hist.reindex(f.index).fillna(f["symbol"])
+        issuer = f["isin"].str[:7]
+        # issuer the forward / reported ticker carried at or before the ex-date
+        prior_isin = _prior_isin(ident, pd.DataFrame({"symbol": fwd_sym.reindex(f.index), "ex_date": f["ex_date"]}))
+        prior_rep = _prior_isin(ident, pd.DataFrame({"symbol": f["symbol"], "ex_date": f["ex_date"]}))
+        b = back_sym.reindex(f.index)
+        fw_ok = fwd_sym.reindex(f.index).notna() & (prior_isin.str[:7] == issuer)
+        rep_ok = prior_rep.str[:7] == issuer
+        f["mapping"] = np.where(b.notna(), "BACKWARD", np.where(fw_ok, "FORWARD_SAME_ISSUER",
+                                np.where(rep_ok, "REPORTED_SAME_ISSUER", "UNMAPPED")))
+        f["symbol"] = np.where(b.notna(), b, np.where(fw_ok, fwd_sym.reindex(f.index), f["symbol"]))
         out[name] = f.reset_index(drop=True)
     return out
+
+
+def _prior_isin(ident: pd.DataFrame, query: pd.DataFrame) -> pd.Series:
+    """ISIN each ticker carried at the latest identity date at or before ``ex_date``."""
+    q = query.assign(_i=np.arange(len(query)), ex_date=query["ex_date"].astype("datetime64[ns]"))
+    q = q.dropna(subset=["symbol"])
+    q = q.assign(symbol=q["symbol"].astype(str)).sort_values("ex_date")
+    right = ident[["as_of", "symbol", "isin"]].assign(symbol=ident["symbol"].astype(str))
+    m = pd.merge_asof(q, right, left_on="ex_date", right_on="as_of", by="symbol", direction="backward")
+    out = pd.Series("", index=np.arange(len(query)), dtype=object)
+    out.loc[m["_i"].to_numpy()] = m["isin"].fillna("").to_numpy()
+    out.index = query.index
+    return out.astype(str)
 
 
 # --------------------------------------------------------------- identity ---
@@ -349,10 +376,24 @@ def daily_returns(panel: pd.DataFrame, actions: dict[str, pd.DataFrame],
     p["last_close"] = grp["close"].shift(1)
     p["last_di"] = grp["di"].shift(1)
 
-    fac = actions["factors"].groupby(["symbol", "ex_date"])["factor"].prod().rename("factor")
-    div = actions["dividends"].groupby(["symbol", "ex_date"])["amount"].sum().rename("dividend")
-    unres = actions["unresolved"].groupby(["symbol", "ex_date"]).size().rename("n_unresolved")
-    key = pd.MultiIndex.from_arrays([p["symbol"], p["date"]])
+    # An action whose ex-date has no bar for the symbol (suspension, no trades)
+    # belongs to the span return that covers it: the symbol's next traded row.
+    keys = p[["symbol", "date"]].assign(apply_date=p["date"].astype("datetime64[ns]"),
+                                        symbol=p["symbol"].astype(str)).sort_values("apply_date")
+
+    def _applied(frame):
+        if "mapping" in frame.columns:
+            frame = frame[frame["mapping"] != "UNMAPPED"]
+        a = frame.assign(ex_date=frame["ex_date"].astype("datetime64[ns]"),
+                         symbol=frame["symbol"].astype(str)).sort_values("ex_date")
+        m = pd.merge_asof(a, keys[["symbol", "apply_date"]], left_on="ex_date", right_on="apply_date",
+                          by="symbol", direction="forward")
+        return m.dropna(subset=["apply_date"])
+
+    fac = _applied(actions["factors"]).groupby(["symbol", "apply_date"])["factor"].prod().rename("factor")
+    div = _applied(actions["dividends"]).groupby(["symbol", "apply_date"])["amount"].sum().rename("dividend")
+    unres = _applied(actions["unresolved"]).groupby(["symbol", "apply_date"]).size().rename("n_unresolved")
+    key = pd.MultiIndex.from_arrays([p["symbol"], p["date"].astype("datetime64[ns]")])
     p["factor"] = fac.reindex(key).to_numpy()
     p["dividend"] = div.reindex(key).to_numpy()
     p["unresolved"] = unres.reindex(key).fillna(0).to_numpy() > 0

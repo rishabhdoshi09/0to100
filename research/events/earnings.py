@@ -112,17 +112,39 @@ def assign_day0(events: pd.DataFrame, sessions) -> pd.DataFrame:
     return out
 
 
-def map_symbol(events: pd.DataFrame, identity: pd.DataFrame) -> pd.DataFrame:
-    """The ticker that traded the ISIN at day 0 (filings report today's ticker)."""
-    ident = identity.assign(as_of=identity["as_of"].astype("datetime64[ns]")).sort_values("as_of")
-    e = events.dropna(subset=["day0"]).copy()
+def map_symbol(events: pd.DataFrame, identity: pd.DataFrame, *, forward_days: int = 100) -> pd.DataFrame:
+    """The ticker that traded the ISIN at day 0 (filings report today's ticker).
+
+    Backward identity (latest month-end at or before day 0) is authoritative.
+    A later identity is accepted only with issuer continuity: that ticker must
+    already have carried an ISIN of the same issuer (first 7 characters) at or
+    before day 0.  The reported ticker is used only under the same test.
+    Otherwise ``trading_symbol`` is None and the event is never measured.
+    """
+    from research.panel.fullpanel import _prior_isin
+
+    ident = identity.assign(as_of=identity["as_of"].astype("datetime64[ns]"),
+                            symbol=identity["symbol"].astype(str), isin=identity["isin"].astype(str))
+    ident = ident.sort_values("as_of")
+    e = events.dropna(subset=["day0"]).copy().reset_index(drop=True)
     e["day0"] = e["day0"].astype("datetime64[ns]")
-    e = e.sort_values("day0")
-    back = pd.merge_asof(e, ident.rename(columns={"symbol": "sym_id"}), left_on="day0", right_on="as_of",
-                         by="isin", direction="backward")
-    fwd = pd.merge_asof(e, ident.rename(columns={"symbol": "sym_fwd"}), left_on="day0", right_on="as_of",
-                        by="isin", direction="forward", tolerance=pd.Timedelta(days=100))
-    e["trading_symbol"] = back["sym_id"].to_numpy()
-    e["trading_symbol"] = e["trading_symbol"].fillna(pd.Series(fwd["sym_fwd"].to_numpy(), index=e.index))
-    e["trading_symbol"] = e["trading_symbol"].fillna(e["symbol"])
-    return e.reset_index(drop=True)
+    e["isin"] = e["isin"].astype(str)
+    e["_i"] = np.arange(len(e))
+    srt = e.sort_values("day0")
+    back = pd.merge_asof(srt, ident.rename(columns={"symbol": "sym_id"})[["as_of", "isin", "sym_id"]],
+                         left_on="day0", right_on="as_of", by="isin", direction="backward").set_index("_i")
+    fwd = pd.merge_asof(srt, ident.rename(columns={"symbol": "sym_fwd"})[["as_of", "isin", "sym_fwd"]],
+                        left_on="day0", right_on="as_of", by="isin", direction="forward",
+                        tolerance=pd.Timedelta(days=forward_days)).set_index("_i")
+    b = back["sym_id"].reindex(e["_i"]).to_numpy()
+    f = fwd["sym_fwd"].reindex(e["_i"]).to_numpy()
+    issuer = e["isin"].str[:7].to_numpy()
+    prior_f = _prior_isin(ident, pd.DataFrame({"symbol": f, "ex_date": e["day0"]})).str[:7].to_numpy()
+    prior_r = _prior_isin(ident, pd.DataFrame({"symbol": e["symbol"], "ex_date": e["day0"]})).str[:7].to_numpy()
+    has_b = pd.notna(b)
+    fw_ok = pd.notna(f) & (prior_f == issuer)
+    rep_ok = prior_r == issuer
+    e["identity_mapping"] = np.where(has_b, "BACKWARD", np.where(fw_ok, "FORWARD_SAME_ISSUER",
+                                     np.where(rep_ok, "REPORTED_SAME_ISSUER", "UNMAPPED")))
+    e["trading_symbol"] = np.where(has_b, b, np.where(fw_ok, f, np.where(rep_ok, e["symbol"], None)))
+    return e.drop(columns=["_i"])

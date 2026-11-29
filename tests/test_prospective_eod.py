@@ -16,9 +16,10 @@ from research.prospective import collector as c
 
 IST = c.IST
 N = 260  # symbols; adjacency needs >= 200 continuing names
+HOLIDAYS = {date(2026, 11, 10), date(2026, 11, 24)}   # real verified 2026 NSE holidays
+HOLIDAY = date(2026, 11, 24)
 SESSIONS = [date(2026, 11, d) for d in (2, 3, 4, 5, 6, 9, 10, 11, 12, 13, 16, 17, 18, 19, 20, 23, 24, 25, 26, 27)]
-HOLIDAY = date(2026, 11, 24)  # treated as a holiday by this fake exchange
-SESSIONS = [s for s in SESSIONS if s != HOLIDAY]
+SESSIONS = [s for s in SESSIONS if s not in HOLIDAYS]
 HISTORY = []
 d = date(2026, 6, 1)
 while len(HISTORY) < 110:
@@ -57,8 +58,9 @@ def cm_zip(day):
 
 
 class FakeSource:
-    def __init__(self, clock, *, skew_s=0, missing=(), drop=None):
+    def __init__(self, clock, *, skew_s=0, missing=(), drop=None, no_identity=()):
         self.clock, self.skew_s, self.missing, self.drop, self.calls = clock, skew_s, set(missing), drop or {}, []
+        self.no_identity = set(no_identity)
 
     def _f(self, url, status, body):
         now = self.clock()
@@ -67,14 +69,17 @@ class FakeSource:
 
     def archive(self, url):
         self.calls.append(url)
-        for day in ALL + [HOLIDAY]:
+        for day in ALL + sorted(HOLIDAYS):
             if url == c.SEC_URL.format(d=day):
-                if day == HOLIDAY:                      # NSE re-serves the prior session on holidays
-                    return self._f(url, 200, sec_bytes(SESSIONS[SESSIONS.index(date(2026, 11, 23))]))
+                if day in HOLIDAYS:                     # NSE re-serves the prior session on holidays
+                    prior = max(x for x in ALL if x < day)
+                    return self._f(url, 200, sec_bytes(prior))
                 if day in self.missing or self.clock().date() < day:
                     return self._f(url, 404, b"<html>")
                 return self._f(url, 200, sec_bytes(day, drop=self.drop.get(day, ())))
             if url == c.CM_URL.format(d=day):
+                if day in self.no_identity:
+                    return self._f(url, 404, b"")
                 return self._f(url, 200, cm_zip(day))
         return self._f(url, 404, b"")
 
@@ -145,7 +150,7 @@ def test_full_lifecycle_freezes_matures_and_survives_restart(tmp_path):
     status = json.loads((root / "status.json").read_text())
     assert status["freezes"] == len(SESSIONS) and status["missed"] == []
     holiday = json.loads((root / "receipts/source" / f"{HOLIDAY}.json").read_text())
-    assert holiday["status"] == "NOT_A_SESSION" and holiday["reason"].startswith("REPLAY_OF_")
+    assert holiday["status"] == "NOT_A_SESSION" and holiday["reason"].startswith("CALENDAR_HOLIDAY_REPLAY_OF_")
     first = json.loads((root / "freezes" / f"{SESSIONS[0]}.json").read_text())
     assert first["label"] == "PROSPECTIVE" and first["denominator"] == N
     assert first["eligible"] == 200                       # 60 illiquid names stay in the denominator
@@ -241,3 +246,58 @@ def test_backup_is_copy_only_and_verified(tmp_path):
     second = c.backup(root, dest)
     assert second["copied"] > 0 and (dest / "chain.jsonl").read_bytes() == (root / "chain.jsonl").read_bytes()
     assert c.verify(dest)["ok"]
+
+
+def test_missing_identity_retries_then_misses_never_freezes_an_empty_universe(tmp_path):
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    d0 = SESSIONS[0]
+    rep = run_days(root, [d0], clock, no_identity={d0})[0]
+    assert rep["frozen"] == [] and f"{d0}:IDENTITY" in rep["pending"]
+    clock.t = datetime(2026, 11, 3, 8, 0, tzinfo=IST)          # identity arrives before the deadline
+    rep = c.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["frozen"][0]["date"] == str(d0) and rep["frozen"][0]["denominator"] == N
+    clock.t = evening(SESSIONS[1])
+    rep = c.tick(root, source=FakeSource(clock, no_identity={SESSIONS[1]}), now=clock.t, ephemeral_test=True,
+                 min_free_bytes=0)
+    clock.t = datetime(2026, 11, 4, 9, 30, tzinfo=IST)         # still missing after the deadline
+    rep = c.tick(root, source=FakeSource(clock, no_identity={SESSIONS[1]}), now=clock.t, ephemeral_test=True,
+                 min_free_bytes=0)
+    assert {"date": str(SESSIONS[1]), "reason": "IDENTITY_UNAVAILABLE"} in rep["missed"]
+
+
+def test_friday_freeze_closes_before_a_sunday_special_session():
+    from research.intelligence.data import nse_calendar
+    friday, sunday = date(2026, 11, 6), date(2026, 11, 8)            # QT-03 counterexample
+    assert str(sunday) in nse_calendar.documented_special_sessions()
+    assert c.freeze_deadline(friday) == datetime(2026, 11, 8, 9, 0, tzinfo=IST)
+
+
+def test_matching_prices_cannot_erase_a_calendar_session():
+    from types import SimpleNamespace
+    mon, tue, wed = date(2026, 11, 16), date(2026, 11, 17), date(2026, 11, 18)   # QT-04 counterexample
+    store = SimpleNamespace(sessions=lambda: [mon, wed], history_sessions=lambda: [mon, wed],
+                            source_receipt=lambda _: {"adjacency": {"prior": str(mon), "adjacent": True}})
+    result = c.finalize_pending(store, tue, evening(wed))
+    assert result["status"] == "SESSION_MISSING"
+    assert c.finalize_pending(store, HOLIDAY, evening(wed))["status"] == "NOT_A_SESSION"
+
+
+def test_torn_chain_tail_is_repaired_before_recovery(tmp_path):
+    (tmp_path / "CONFIG.json").write_text("{}")                     # QT-07 counterexample
+    (tmp_path / "log").mkdir()
+    store = c.Store(tmp_path)
+    d0, d1 = map(str, SESSIONS[:2])
+    first = c._enc({"prev_sha256": None})
+    c.write_once(store.p("freezes", f"{d0}.json"), first)
+    store.chain_append("FREEZE", d0, first)
+    chain = store.p("chain.jsonl")
+    chain.write_bytes(chain.read_bytes().removesuffix(b"\n"))      # complete object, no newline
+    c.write_once(store.p("freezes", f"{d1}.json"), c._enc({"prev_sha256": c._sha(first)}))
+    store.recover_chain()
+    assert c.verify(tmp_path)["ok"]
+    chain.write_bytes(chain.read_bytes() + b'{"seq": 2, "kin')          # half-written entry
+    store.recover_chain()
+    assert c.verify(tmp_path)["ok"] and len(store.chain()) == 2

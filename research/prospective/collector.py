@@ -52,7 +52,8 @@ IST = timezone(timedelta(hours=5, minutes=30))
 SCHEMA = "prospective-eod/1"
 HORIZONS = (1, 5, 10, 20, 60)
 PUBLISH_AFTER = time(18, 30)          # official full bhavcopy is normally out by ~18:00-19:00 IST
-FREEZE_DEADLINE = time(9, 0)          # next weekday, before the 09:15 open
+FREEZE_DEADLINE = time(9, 0)          # next calendar session, before its open
+FREEZE_MARGIN = timedelta(minutes=10)  # commit must land this long before the deadline
 MAX_CLOCK_SKEW_S = 120
 MIN_ELIGIBLE_TURNOVER_LACS = 1000.0   # Rs 10 crore median trailing daily turnover
 MIN_HISTORY = 60
@@ -196,27 +197,28 @@ class HttpSource:
 
     def archive(self, url: str) -> Fetched:
         self._wait()
-        now = datetime.now(timezone.utc).isoformat()
         try:
             resp = self._r.get(url, headers=_ARCHIVE_HEADERS, timeout=25, allow_redirects=False)
+            body = resp.content
         except Exception as exc:
-            return Fetched(url, None, b"", None, None, now, type(exc).__name__)
-        return Fetched(url, resp.status_code, resp.content, resp.headers.get("Last-Modified"),
-                       resp.headers.get("Date"), now)
+            return Fetched(url, None, b"", None, None, datetime.now(timezone.utc).isoformat(), type(exc).__name__)
+        done = datetime.now(timezone.utc).isoformat()          # completion time, not request start
+        return Fetched(url, resp.status_code, body, resp.headers.get("Last-Modified"),
+                       resp.headers.get("Date"), done)
 
     def api(self, url: str, params: dict) -> Fetched:
         from data.corporate_actions import _nse_session
         if self._api is None:
             self._api = _nse_session()
         self._wait()
-        now = datetime.now(timezone.utc).isoformat()
         try:
             resp = self._api.get(url, params=params, timeout=30)
             if resp.status_code in (401, 403):
                 self._api = _nse_session()
                 resp = self._api.get(url, params=params, timeout=30)
         except Exception as exc:
-            return Fetched(url, None, b"", None, None, now, type(exc).__name__)
+            return Fetched(url, None, b"", None, None, datetime.now(timezone.utc).isoformat(), type(exc).__name__)
+        now = datetime.now(timezone.utc).isoformat()
         return Fetched(url + "?" + "&".join(f"{k}={v}" for k, v in params.items()), resp.status_code,
                        resp.content, resp.headers.get("Last-Modified"), resp.headers.get("Date"), now)
 
@@ -241,6 +243,7 @@ class Store:
         self.config = json.loads((root / "CONFIG.json").read_bytes())
         self._actions = None
         self._sessions = None
+        self.cv = calendar_view()
 
     def invalidate(self):
         self._sessions = None
@@ -256,7 +259,42 @@ class Store:
     # -- append-only commit-order hash chain over FREEZE and MISSED records --
     def chain(self) -> list[dict]:
         f = self.p("chain.jsonl")
-        return [json.loads(line) for line in f.read_text().splitlines() if line.strip()] if f.exists() else []
+        if not f.exists():
+            return []
+        out = []
+        for line in f.read_text().splitlines():
+            if line.strip():
+                try:
+                    out.append(json.loads(line))
+                except json.JSONDecodeError:
+                    raise CollectorIntegrityError("torn chain tail; recover_chain repairs it") from None
+        return out
+
+    def repair_chain_framing(self) -> None:
+        """A crash can leave the last entry unterminated or half-written.
+
+        A complete final object only lacks its newline: terminate it.  A partial
+        final object is not evidence (its record file is): rewrite the index
+        atomically without it, log the repair, and let orphan recovery re-append.
+        """
+        f = self.p("chain.jsonl")
+        if not f.exists():
+            return
+        raw = f.read_bytes()
+        if not raw or raw.endswith(b"\n"):
+            return
+        head, _, tail = raw.rpartition(b"\n")
+        try:
+            json.loads(tail)
+            fixed = raw + b"\n"
+            action = "TERMINATED_COMPLETE_TAIL"
+        except json.JSONDecodeError:
+            fixed = head + b"\n" if head else b""
+            action = "DROPPED_PARTIAL_TAIL"
+        atomic_write_text(f, fixed.decode(), durable=True)
+        with open(self.p("log", "chain_repairs.jsonl"), "a") as fh:
+            fh.write(json.dumps({"at": datetime.now(IST).isoformat(), "action": action,
+                                 "tail_sha256": _sha(tail)}) + "\n")
 
     def chain_tail(self) -> str | None:
         entries = self.chain()
@@ -271,6 +309,7 @@ class Store:
 
     def recover_chain(self) -> None:
         """Append records written before a crash prevented their chain entry."""
+        self.repair_chain_framing()
         known = {(e["kind"], e["session"]) for e in self.chain()}
         orphans = []
         for kind, sub in (("FREEZE", "freezes"), ("MISSED", "missed")):
@@ -443,14 +482,53 @@ def due_dates(store: Store, now: datetime) -> list[date]:
     return out
 
 
-def freeze_deadline(d: date) -> datetime:
+def calendar_view() -> dict:
+    """The canonical verified NSE calendar (holidays, covered years, special sessions)."""
+    from research.intelligence.data import nse_calendar as cal
+    holidays = cal.load_holidays()
+    manifest = cal.load_manifest()
+    return {"holidays": holidays, "covered": cal.covered_years(holidays, manifest),
+            "specials": {date.fromisoformat(x) for x in cal.documented_special_sessions(manifest)}}
+
+
+def calendar_says(d: date, cv: dict) -> str:
+    """SESSION / HOLIDAY from a verified year, else UNCOVERED."""
+    from research.intelligence.data import nse_calendar as cal
+    if d.year not in cv["covered"]:
+        return "UNCOVERED"
+    if d in cv["specials"]:
+        return "SESSION"
+    return "SESSION" if cal.is_session(d, cv["holidays"]) else "HOLIDAY"
+
+
+def next_calendar_session(d: date, cv: dict | None = None) -> date | None:
+    """First verified session after ``d`` (specials, incl. weekend ones, count). None if unverified."""
+    cv = cv or calendar_view()
     nxt = d + timedelta(days=1)
-    while nxt.weekday() >= 5:
+    for _ in range(15):
+        verdict = calendar_says(nxt, cv)
+        if verdict == "UNCOVERED":
+            return None
+        if verdict == "SESSION":
+            return nxt
         nxt += timedelta(days=1)
+    return None
+
+
+def freeze_deadline(d: date, cv: dict | None = None) -> datetime:
+    """09:00 IST on the next verified session (a Sunday Muhurat counts).
+
+    If the next session cannot be established from a verified calendar year the
+    deadline is the start of the next day, which makes any later freeze fail
+    closed (CALENDAR_UNVERIFIED) rather than risk postdating an outcome session.
+    """
+    nxt = next_calendar_session(d, cv)
+    if nxt is None:
+        return datetime.combine(d + timedelta(days=1), time(0, 0), tzinfo=IST)
     return datetime.combine(nxt, FREEZE_DEADLINE, tzinfo=IST)
 
 
-def acquire(store: Store, d: date, source, now: datetime) -> dict:
+def acquire(store: Store, d: date, source, now: datetime, cv: dict | None = None) -> dict:
     """Fetch and judge one date. Returns the (possibly final) source receipt."""
     sec = source.archive(SEC_URL.format(d=d))
     receipt = {"date": str(d), "sec": {"url": sec.url, "http": sec.status, "bytes": len(sec.body),
@@ -476,12 +554,20 @@ def acquire(store: Store, d: date, source, now: datetime) -> dict:
             if cm_ok:
                 write_once(store.p("raw", "cm", f"{d}.zip"), cm.body)
             receipt.update(status="SESSION", adjacency=adjacency,
+                           calendar=calendar_says(d, cv or calendar_view()),
                            cm={"url": cm.url, "http": cm.status, "sha256": _sha(cm.body) if cm_ok else None,
                                "fetched_at": cm.fetched_at, "last_modified": cm.last_modified})
             _acquire_events(store, d, source, receipt)
             return receipt
         if cd is not None and cd < d:
-            receipt.update(status="NOT_A_SESSION", reason=f"REPLAY_OF_{cd}")
+            verdict = calendar_says(d, cv or calendar_view())
+            if verdict == "HOLIDAY":
+                receipt.update(status="NOT_A_SESSION", reason=f"CALENDAR_HOLIDAY_REPLAY_OF_{cd}")
+                return receipt
+            if verdict == "UNCOVERED":
+                receipt.update(status="NOT_A_SESSION", reason=f"INFERRED_REPLAY_OF_{cd}")
+                return receipt
+            receipt.update(status="PENDING", reason=f"REPLAY_ON_CALENDAR_SESSION_{cd}")   # not yet published
             return receipt
     # 404 / transport failure: provisional until the next session proves adjacency.
     receipt.update(status="PENDING")
@@ -502,10 +588,21 @@ def _acquire_events(store: Store, d: date, source, receipt: dict) -> None:
                         "fetched_at": item.fetched_at}
 
 
-def finalize_pending(store: Store, d: date, now: datetime) -> dict | None:
-    """A date with no archive becomes NOT_A_SESSION once a later session's PREV_CLOSE
-    chain links to the session before it; otherwise SESSION_MISSING."""
+def finalize_pending(store: Store, d: date, now: datetime, cv: dict | None = None) -> dict | None:
+    """Final verdict for a date with no usable archive.
+
+    Verified calendar years are authoritative: a calendar holiday is
+    NOT_A_SESSION; a calendar session can only become SESSION_MISSING (once a
+    later session exists), never a holiday, however similar the prices.  Only
+    uncovered years fall back to the PREV_CLOSE chain, labelled as inferred.
+    """
+    verdict = calendar_says(d, cv or calendar_view())
+    if verdict == "HOLIDAY":
+        return {"date": str(d), "status": "NOT_A_SESSION", "reason": "CALENDAR_HOLIDAY"}
     later = [s for s in store.sessions() if s > d]
+    if verdict == "SESSION":
+        return ({"date": str(d), "status": "SESSION_MISSING", "reason": "CALENDAR_SESSION_WITHOUT_ARCHIVE"}
+                if later else None)
     if not later:
         return None
     nxt = later[0]
@@ -513,7 +610,7 @@ def finalize_pending(store: Store, d: date, now: datetime) -> dict | None:
     adj = rec.get("adjacency") or {}
     before = [s for s in store.history_sessions() if s < d]
     if adj.get("adjacent") and before and adj.get("prior") == str(before[-1]):
-        return {"date": str(d), "status": "NOT_A_SESSION", "reason": f"CHAIN_{before[-1]}_TO_{nxt}"}
+        return {"date": str(d), "status": "NOT_A_SESSION", "reason": f"INFERRED_CHAIN_{before[-1]}_TO_{nxt}"}
     return {"date": str(d), "status": "SESSION_MISSING", "reason": "NO_ARCHIVE_AND_CHAIN_BROKEN"}
 
 
@@ -611,7 +708,7 @@ def build_freeze(store: Store, d: date, now: datetime, receipt: dict) -> dict:
             reasons.append("ILLIQUID")
         rows.append({"symbol": sym, "isin": str(isin), "eligible": not reasons, "reasons": reasons,
                      "features": {k: _clean(f[k]) for k in FEATURE_SPEC}})
-    deadline = freeze_deadline(d)
+    deadline = freeze_deadline(d, store.cv)
     return {"schema": SCHEMA, "kind": "FREEZE", "session": str(d), "label": "PROSPECTIVE",
             "config_sha256": _sha((store.root / "CONFIG.json").read_bytes()), "code": code_identity(),
             "prev_sha256": store.chain_tail(), "source_receipt_sha256": _sha(_enc(receipt)),
@@ -691,12 +788,12 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
             report["errors"].append("DISK_FLOOR: intake stopped")
         else:
             for d in due_dates(store, now)[:MAX_FETCHES_PER_TICK]:
-                rec = acquire(store, d, source, now)
+                rec = acquire(store, d, source, now, store.cv)
                 if rec["status"] == "PENDING":
-                    final = finalize_pending(store, d, now)
+                    final = finalize_pending(store, d, now, store.cv)
                     if final is None:
                         report["pending"].append(str(d))
-                        if now < freeze_deadline(d):
+                        if now < freeze_deadline(d, store.cv):
                             break          # keep chronology: never acquire past a still-open date
                         continue
                     rec = {**rec, **final}
@@ -709,16 +806,30 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
             if store.p("freezes", f"{d}.json").exists() or store.p("missed", f"{d}.json").exists():
                 continue
             rec = store.source_receipt(d)
-            deadline = freeze_deadline(d)
+            deadline = freeze_deadline(d, store.cv)
             fetched = datetime.fromisoformat(rec["sec"]["fetched_at"])
             skew = rec["sec"].get("clock_skew_s")
             reason = None
-            if fetched >= deadline:
+            if next_calendar_session(d, store.cv) is None:
+                reason = "CALENDAR_UNVERIFIED"
+            elif fetched >= deadline - FREEZE_MARGIN:
                 reason = "ARCHIVE_FETCHED_AFTER_DEADLINE"
             elif now >= deadline:
-                reason = "NOT_FROZEN_BEFORE_DEADLINE"
+                reason = ("IDENTITY_UNAVAILABLE" if not store.p("raw", "cm", f"{d}.zip").exists()
+                          else "NOT_FROZEN_BEFORE_DEADLINE")
             elif skew is None or abs(skew) > MAX_CLOCK_SKEW_S:
                 reason = "CLOCK_UNTRUSTED"
+            if reason is None and not store.p("raw", "cm", f"{d}.zip").exists():
+                # Without the dated ISIN file the ordinary-equity denominator is unknown:
+                # retry while the deadline is open, never freeze an empty or guessed universe.
+                cm = source.archive(CM_URL.format(d=d))
+                if cm.status == 200 and cm.body[:2] == b"PK":
+                    write_once(store.p("raw", "cm", f"{d}.zip"), cm.body)
+                elif now < deadline:
+                    report["pending"].append(f"{d}:IDENTITY")
+                    continue
+                else:
+                    reason = "IDENTITY_UNAVAILABLE"
             if reason:
                 payload = _enc({"schema": SCHEMA, "kind": "MISSED", "session": str(d), "reason": reason,
                                 "deadline": deadline.isoformat(), "detected_at": now.isoformat(),
@@ -730,8 +841,8 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
             try:
                 freeze = build_freeze(store, d, now, rec)
                 commit = datetime.now(IST) if not ephemeral_test else now
-                if commit >= deadline:
-                    raise CollectorIntegrityError("deadline passed during computation")
+                if commit >= deadline - FREEZE_MARGIN:
+                    raise CollectorIntegrityError("deadline margin passed during computation")
                 freeze["committed_at"] = commit.isoformat()
                 freeze["clock_skew_s"] = skew
                 payload = _enc(freeze)

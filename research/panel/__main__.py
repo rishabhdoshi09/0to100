@@ -70,6 +70,11 @@ def main(argv=None) -> int:
         "actions": {k: int(len(v)) for k, v in actions.items()},
         "actions_resolved_to_historical_symbol": {
             k: int((v["symbol"] != v["reported_symbol"]).sum()) for k, v in actions.items()},
+        "action_identity_mapping": {k: {m: int(n) for m, n in v["mapping"].value_counts().items()}
+                                    for k, v in actions.items()},
+        "unmapped_actions_in_panel": {k: int(((v["mapping"] == "UNMAPPED")
+                                              & (v["ex_date"] >= str(sessions[0].session))).sum())
+                                      for k, v in actions.items()},
         "return_status": {k: int(v) for k, v in rets["status"].value_counts().items()},
     }
     (out / "integrity.json").write_text(json.dumps(report, indent=1))

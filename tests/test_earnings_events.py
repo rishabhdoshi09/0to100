@@ -68,3 +68,11 @@ def test_integrated_filings_resolve_isin_without_touching_other_rows(tmp_path):
     ev = e.first_releases(pd.concat([legacy, integrated], ignore_index=True), ident).set_index("symbol")
     assert ev.loc["AAA", "isin"] == "INE001A01011"
     assert ev.loc["BBB", "isin"] == "INE002B01011"      # the legacy row keeps its own ISIN
+
+
+def test_future_identity_cannot_remap_a_historical_event():
+    isin = "INE001A01011"                                              # QT-01 counterexample
+    identity = pd.DataFrame({"as_of": pd.to_datetime(["2025-11-28"]), "symbol": ["AAA"], "isin": [isin]})
+    event = pd.DataFrame({"isin": [isin], "symbol": ["REPORTED"], "day0": pd.to_datetime(["2025-10-30"])})
+    out = e.map_symbol(event, identity).iloc[0]
+    assert out["trading_symbol"] is None and out["identity_mapping"] == "UNMAPPED"
