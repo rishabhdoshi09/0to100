@@ -11,6 +11,9 @@ from __future__ import annotations
 import argparse
 import gc
 import hashlib
+import os
+import resource
+import sys
 import json
 from datetime import date
 from pathlib import Path
@@ -18,6 +21,14 @@ from pathlib import Path
 import pandas as pd
 
 from research.panel import fullpanel as fp
+
+
+def _stage(name: str) -> None:
+    """QT_PANEL_PROFILE=1: print peak RSS after each stage (stderr), to size builds on a loaded host."""
+    if os.environ.get("QT_PANEL_PROFILE"):
+        peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        print(f"[stage] {name}: peak RSS {peak / (1 << 20 if sys.platform == 'darwin' else 1 << 10):.0f} MB",
+              file=sys.stderr, flush=True)
 
 
 def _file_sha256(path) -> str:
@@ -77,6 +88,7 @@ def main(argv=None) -> int:
         if a.supplement_cm:
             panel, supplement_report = fp.supplement_from_cm(panel, sorted(Path(a.supplement_cm).glob("cm_*.zip")))
     adjacency = fp.verify_adjacency(panel)
+    _stage("load+adjacency")
 
     ca_files = sorted(Path(a.actions).glob("ca_*.json"))
     raw_rows, ca_digests = [], []
@@ -85,6 +97,7 @@ def main(argv=None) -> int:
         ca_digests.append(hashlib.sha256(b).hexdigest())
         raw_rows += json.loads(b)
     actions = fp.parse_corporate_actions(raw_rows)
+    _stage("actions")
 
     id_files = sorted(Path(a.identity).glob("cm_*.zip"))
     id_digests = [hashlib.sha256(f.read_bytes()).hexdigest() for f in id_files]
@@ -94,10 +107,13 @@ def main(argv=None) -> int:
                     .drop_duplicates(["as_of", "symbol"]).sort_values(["as_of", "symbol"]).reset_index(drop=True))
         identity = identity.drop_duplicates(["as_of", "isin"])
     actions = fp.resolve_action_symbols(actions, identity)
+    _stage("identity+resolve")
     bars = fp.attach_identity(panel, identity)
+    _stage("attach_identity")
     del identity, daily_identity, raw_rows          # not needed below; keeps the build under the host's swap floor
     gc.collect()
     rets = fp.daily_returns(panel, actions, adjacency)
+    _stage("daily_returns")
 
     written = [out / "bars.parquet", out / "returns.parquet"]
     bars.to_parquet(written[0], index=False)
@@ -113,6 +129,7 @@ def main(argv=None) -> int:
     del bars
     gc.collect()
     by_year = _by_year(panel, rets, nonadj)
+    _stage("by_year")
     report = {
         # panel_sha256 identifies the INPUT bytes only (kept for continuity with
         # earlier bindings).  The same inputs built by a different parser give a

@@ -466,13 +466,20 @@ def attach_identity(panel: pd.DataFrame, identity: pd.DataFrame) -> pd.DataFrame
     Rows before a symbol's first observed identity get ``isin=None`` (unknown),
     which research treats as ineligible rather than guessing.
     """
-    left = panel.assign(date=panel["date"].astype("datetime64[ns]")).sort_values("date", kind="mergesort")
-    right = identity.rename(columns={"as_of": "date_id"})
+    # Memory-lean: merge only the keys (one copy of the panel, not four); the
+    # result is byte-identical to merging the full frame (checked on 2018).
+    keys = pd.DataFrame({"date": panel["date"].astype("datetime64[ns]").to_numpy(),
+                         "symbol": panel["symbol"].to_numpy(), "_row": np.arange(len(panel))})
+    keys = keys.sort_values("date", kind="mergesort")
+    right = identity[["as_of", "symbol", "isin"]].rename(columns={"as_of": "date_id"})
     right = right.assign(date_id=right["date_id"].astype("datetime64[ns]")).sort_values("date_id")
-    merged = pd.merge_asof(left, right, left_on="date", right_on="date_id", by="symbol",
-                           direction="backward")
-    merged["ordinary"] = merged["isin"].fillna("").str.startswith("INE")
-    return merged.drop(columns=["date_id"]).sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)
+    merged = pd.merge_asof(keys, right, left_on="date", right_on="date_id", by="symbol", direction="backward")
+    isin = pd.Series(merged["isin"].to_numpy(), index=merged["_row"].to_numpy()).sort_index()
+    del keys, right, merged
+    out = panel.assign(date=panel["date"].astype("datetime64[ns]"))
+    out["isin"] = isin.to_numpy()
+    out["ordinary"] = out["isin"].fillna("").str.startswith("INE")
+    return out.sort_values(["symbol", "date"], kind="mergesort").reset_index(drop=True)
 
 
 # ---------------------------------------------------------------- returns ---
