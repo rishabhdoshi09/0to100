@@ -72,13 +72,29 @@ Multi-filer clusters. Within 10 sessions after results. Value terciles. K = 5
 implementation at ₹10k slots: stated TE, cost and the probability of a losing
 year under the measured mean (never a gate).
 
-## Power (to be finalised from counts before freezing)
+## Power (counts only; to be finalised on the admitted panel before freezing)
 
-H-INS-01 scheduled 714 events in 6 years. Before eligibility, director/KMP-only
-events were about 10% of purchases (32–186 a year). If 2015–2019 is similar,
-family A gives roughly 35–50 concurrent slots and family B roughly 4–8. Family
-B's minimum detectable effect would then exceed 1.5 pp/month, so B is expected
-to be UNDERPOWERED historically. Its decisive test is the prospective sample.
+Acquired: 188,943 unique disclosures, 2015-11-13 → 2019-08-31, from 225 weekly
+windows with no gaps after the data begins. Open-market purchases: 16,953. Only
+one row has a timing error. Insider purchase events ≥ ₹10 lakh, per symbol ×
+dissemination day, before eligibility:
+
+| Year | Promoter / group | Director / KMP only |
+| --- | ---: | ---: |
+| 2015 (Nov–Dec) | 102 | 11 |
+| 2016 | 1,067 | 154 |
+| 2017 | 1,006 | 147 |
+| 2018 | 1,735 | 269 |
+| 2019 (to Aug) | 1,285 | 126 |
+
+That is about 128 events a month, against about 102 a month in H-INS-01's
+sample. If the share passing eligibility, the repeat rule and the exit cutoff
+(last exit ≤ 2019-09-30, so entries to about Apr 2019) is similar to H-INS-01's
+~10%, family A gives about 450–550 scheduled events and about 55–65 concurrent
+slots. Its MDE would then be about 0.40–0.45 pp/month, comparable to H-INS-01.
+Family B gives about 60–70 events and about 7–9 slots, so its MDE exceeds
+1.5 pp/month. **Family B is expected to be UNDERPOWERED historically, and its
+decisive test is prospective.**
 
 ## Prospective confirmation (part of the same pre-registration)
 
