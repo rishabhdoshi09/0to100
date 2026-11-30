@@ -1,0 +1,227 @@
+{
+ "era": "2015-19",
+ "window": "2015-01-01..2019-09-30",
+ "eligible_rows": 281828,
+ "index_missing_share": {
+  "nifty50": 0.00937766410912191,
+  "nifty500": 0.00937766410912191
+ },
+ "benchmark": "Nifty 500 theoretical proxy (index + reported dividend yield - 0.72%/yr)",
+ "structures": {
+  "S0 approved: 5 active x Rs10k, rest cash": {
+   "median": {
+    "cagr": -0.01370167195461125,
+    "vol_annual": 0.09777965706616176,
+    "max_drawdown": -0.23659955508672464,
+    "excess_annual": -0.08898160864643001,
+    "tracking_error_annual": 0.10629366571275899,
+    "share_of_years_behind_benchmark": 1.0,
+    "fees_per_year_pct_of_account": 0.008392640803346023,
+    "sleeve_mean_cash_share": 0.6346022609824433,
+    "sleeve_cagr": -0.01370167195461125
+   },
+   "min": {
+    "cagr": -0.06544281370248084,
+    "vol_annual": 0.08106562883246297,
+    "max_drawdown": -0.3667591381570747,
+    "excess_annual": -0.14449831461476995,
+    "tracking_error_annual": 0.10462906645774539,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.0064507130828278395,
+    "sleeve_mean_cash_share": 0.6238844377476376,
+    "sleeve_cagr": -0.06544281370248084
+   },
+   "max": {
+    "cagr": 0.02139782627716902,
+    "vol_annual": 0.11124055279748261,
+    "max_drawdown": -0.1692899104277883,
+    "excess_annual": -0.053342192010690105,
+    "tracking_error_annual": 0.11171722741239633,
+    "share_of_years_behind_benchmark": 1.0,
+    "fees_per_year_pct_of_account": 0.009180856390355385,
+    "sleeve_mean_cash_share": 0.6447923344076293,
+    "sleeve_cagr": 0.02139782627716902
+   },
+   "seeds": 10
+  },
+  "S5 allowed today: 1 ETF x Rs10k (Nifty 50) + 4 active": {
+   "median": {
+    "cagr": 0.0023548666854311673,
+    "vol_annual": 0.09431691569588369,
+    "max_drawdown": -0.2071061406441957,
+    "excess_annual": -0.07472584165823545,
+    "tracking_error_annual": 0.09902151154772655,
+    "share_of_years_behind_benchmark": 0.9,
+    "fees_per_year_pct_of_account": 0.006836113006151506,
+    "sleeve_mean_cash_share": 0.6758342369021588,
+    "sleeve_cagr": -0.008208582903168615
+   },
+   "min": {
+    "cagr": -0.03154651550882159,
+    "vol_annual": 0.07447295521679667,
+    "max_drawdown": -0.23185910769161377,
+    "excess_annual": -0.10938088767416786,
+    "tracking_error_annual": 0.09353865708188773,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.004779043111751773,
+    "sleeve_mean_cash_share": 0.6634507407859146,
+    "sleeve_cagr": -0.04779419407591967
+   },
+   "max": {
+    "cagr": 0.0465862193454567,
+    "vol_annual": 0.1053977863525037,
+    "max_drawdown": -0.15720410142526675,
+    "excess_annual": -0.029614066179184172,
+    "tracking_error_annual": 0.10146489985671205,
+    "share_of_years_behind_benchmark": 1.0,
+    "fees_per_year_pct_of_account": 0.007574515555208863,
+    "sleeve_mean_cash_share": 0.6892299242373058,
+    "sleeve_cagr": 0.04224798126585294
+   },
+   "seeds": 10
+  },
+  "S1 Nifty 50 core Rs50k + 5 active (limit change)": {
+   "median": {
+    "cagr": 0.031182387676369938,
+    "vol_annual": 0.14099742036161417,
+    "max_drawdown": -0.25160808991812667,
+    "excess_annual": -0.038476049084652124,
+    "tracking_error_annual": 0.062045147834771955,
+    "share_of_years_behind_benchmark": 0.8,
+    "fees_per_year_pct_of_account": 0.007985433081338505,
+    "sleeve_mean_cash_share": 0.29703243229647613,
+    "sleeve_cagr": -0.03228758861474762
+   },
+   "min": {
+    "cagr": 0.00034760438816117123,
+    "vol_annual": 0.12814199846275945,
+    "max_drawdown": -0.3030177320308365,
+    "excess_annual": -0.0712163766991769,
+    "tracking_error_annual": 0.05220811486131371,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.00606881378471374,
+    "sleeve_mean_cash_share": 0.26907379042098734,
+    "sleeve_cagr": -0.11896570646007665
+   },
+   "max": {
+    "cagr": 0.05254003558396225,
+    "vol_annual": 0.15973627136918997,
+    "max_drawdown": -0.22769443072010542,
+    "excess_annual": -0.01670719826815297,
+    "tracking_error_annual": 0.07864585701860569,
+    "share_of_years_behind_benchmark": 1.0,
+    "fees_per_year_pct_of_account": 0.009484591876858283,
+    "sleeve_mean_cash_share": 0.3203790449889295,
+    "sleeve_cagr": 0.01851935641351332
+   },
+   "seeds": 10
+  },
+  "S2 Nifty 500 core Rs50k + 5 active (limit change)": {
+   "median": {
+    "cagr": 0.025603134577571574,
+    "vol_annual": 0.14465111343910506,
+    "max_drawdown": -0.25620433537210996,
+    "excess_annual": -0.043369256706216615,
+    "tracking_error_annual": 0.06322672975987276,
+    "share_of_years_behind_benchmark": 0.8,
+    "fees_per_year_pct_of_account": 0.007985433081338505,
+    "sleeve_mean_cash_share": 0.29703243229647613,
+    "sleeve_cagr": -0.03228758861474762
+   },
+   "min": {
+    "cagr": -0.0058673595331918404,
+    "vol_annual": 0.13100175506131603,
+    "max_drawdown": -0.30183331308102024,
+    "excess_annual": -0.07697717235232036,
+    "tracking_error_annual": 0.05302427096642343,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.00606881378471374,
+    "sleeve_mean_cash_share": 0.26907379042098734,
+    "sleeve_cagr": -0.11896570646007665
+   },
+   "max": {
+    "cagr": 0.047350429615096834,
+    "vol_annual": 0.16251126487280937,
+    "max_drawdown": -0.2271252030048707,
+    "excess_annual": -0.021192867164929956,
+    "tracking_error_annual": 0.08036769735033636,
+    "share_of_years_behind_benchmark": 1.0,
+    "fees_per_year_pct_of_account": 0.009484591876858283,
+    "sleeve_mean_cash_share": 0.3203790449889295,
+    "sleeve_cagr": 0.01851935641351332
+   },
+   "seeds": 10
+  },
+  "S3 Nifty 50 core Rs70k + 3 active (limit change)": {
+   "median": {
+    "cagr": 0.05290158016943314,
+    "vol_annual": 0.14249926892484166,
+    "max_drawdown": -0.2370720313656613,
+    "excess_annual": -0.01979574313964752,
+    "tracking_error_annual": 0.050015781820526274,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.0048436966091195115,
+    "sleeve_mean_cash_share": 0.30946272985366674,
+    "sleeve_cagr": -0.03285546322474936
+   },
+   "min": {
+    "cagr": 0.03379882838217907,
+    "vol_annual": 0.12646361795215702,
+    "max_drawdown": -0.27975730358887274,
+    "excess_annual": -0.03841907570142693,
+    "tracking_error_annual": 0.03820947114828162,
+    "share_of_years_behind_benchmark": 0.4,
+    "fees_per_year_pct_of_account": 0.002721797673167156,
+    "sleeve_mean_cash_share": 0.26539701643221447,
+    "sleeve_cagr": -0.134579004644929
+   },
+   "max": {
+    "cagr": 0.09816847263012929,
+    "vol_annual": 0.1595377135028907,
+    "max_drawdown": -0.17828561144031108,
+    "excess_annual": 0.025696346096752913,
+    "tracking_error_annual": 0.07830191936126034,
+    "share_of_years_behind_benchmark": 0.8,
+    "fees_per_year_pct_of_account": 0.006946065813124012,
+    "sleeve_mean_cash_share": 0.3280290147381516,
+    "sleeve_cagr": 0.13082320221447907
+   },
+   "seeds": 10
+  },
+  "S4 Nifty 50 core Rs100k, no active (limit change)": {
+   "median": {
+    "cagr": 0.0829980796772043,
+    "vol_annual": 0.13712731287198374,
+    "max_drawdown": -0.20495039543708082,
+    "excess_annual": 0.008436122990532294,
+    "tracking_error_annual": 0.027615201146448047,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.0
+   },
+   "min": {
+    "cagr": 0.0829980796772043,
+    "vol_annual": 0.13712731287198374,
+    "max_drawdown": -0.20495039543708082,
+    "excess_annual": 0.008436122990532294,
+    "tracking_error_annual": 0.027615201146448047,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.0
+   },
+   "max": {
+    "cagr": 0.0829980796772043,
+    "vol_annual": 0.13712731287198374,
+    "max_drawdown": -0.20495039543708082,
+    "excess_annual": 0.008436122990532294,
+    "tracking_error_annual": 0.027615201146448047,
+    "share_of_years_behind_benchmark": 0.6,
+    "fees_per_year_pct_of_account": 0.0
+   },
+   "seeds": 1
+  }
+ },
+ "core_only_cagr": {
+  "nifty50_etf": 0.0829980796772043,
+  "nifty500_etf": 0.07353357906304936,
+  "proxy": 0.07353357906304936
+ }
+}

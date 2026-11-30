@@ -1,0 +1,72 @@
+"""Non-predictive core + active structure assessment (random scores only). Usage: alloc_run.py ERA OUT.json"""
+import sys, json, time
+import numpy as np, pandas as pd
+sys.path.insert(0, ".")
+from research import allocation as al, execution_sim as es
+from research.events import ins02_report as rp, ins02_study as s2
+ERA = sys.argv[1]
+CFG = {"2015-19": ("/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014", "2014-01-01", "2015-01-01", "2019-09-30"),
+       "2020-25": ("/Volumes/Expansion/QuantTermResearch/takeover-20261129-inputs/fullpanel", "2019-10-01", "2020-01-01", "2025-09-30")}
+P, lo, start, end = CFG[ERA]
+IX = "/Volumes/Expansion/QuantTermResearch/studies/H-INS-02/inputs/indices"
+flt = [("date", ">=", pd.Timestamp(lo)), ("date", "<=", pd.Timestamp(end))]
+r = pd.read_parquet(f"{P}/returns.parquet", columns=["date", "symbol", "ret", "intraday", "status", "factor", "dividend"], filters=flt)
+b = pd.read_parquet(f"{P}/bars.parquet", columns=["date", "symbol", "series", "open", "low", "close", "turnover_lacs", "ordinary"], filters=flt)
+b = b[b["ordinary"] & (b["series"] == "EQ")]
+for x in (r, b): x["date"] = pd.to_datetime(x["date"])
+w = b.pivot(index="date", columns="symbol", values="turnover_lacs")
+el = w.rolling(20, min_periods=15).median().stack().rename("m").reset_index()
+el = el[(el["m"] >= 1000) & (el["date"] >= pd.Timestamp(start))][["date", "symbol"]]
+del w
+r = r.merge(b[["date", "symbol"]], on=["date", "symbol"])
+dates = pd.DatetimeIndex(sorted(b["date"].unique()))
+ev = dates[dates >= pd.Timestamp(start)]
+def leg(aliases):
+    g, i, dy = rp._named_index_legs(IX, dates, aliases, 0.0)
+    tot = pd.Series((1 + np.nan_to_num(g)) * (1 + np.nan_to_num(i)) - 1 + np.nan_to_num(dy), index=dates)
+    miss = float(np.isnan(np.asarray(i, dtype=float))[dates >= pd.Timestamp(start)].mean())
+    return tot.loc[ev], miss
+n50, miss50 = leg(("Nifty 50", "CNX Nifty", "S&P CNX Nifty"))
+n500, miss500 = leg(s2.FUND_INDEX_ALIASES)
+proxy = n500 - 0.0072 / 252                           # Nifty 500 theoretical proxy (as H-INS-02)
+STRUCT = {"S0 approved: 5 active x Rs10k, rest cash": (None, 0, 100_000, 5, 0),
+          "S5 allowed today: 1 ETF x Rs10k (Nifty 50) + 4 active": ("n50", 10_000, 90_000, 4, 0),
+          "S1 Nifty 50 core Rs50k + 5 active (limit change)": ("n50", 50_000, 50_000, 5, 0),
+          "S2 Nifty 500 core Rs50k + 5 active (limit change)": ("n500", 50_000, 50_000, 5, 0),
+          "S3 Nifty 50 core Rs70k + 3 active (limit change)": ("n50", 70_000, 30_000, 3, 0),
+          "S4 Nifty 50 core Rs100k, no active (limit change)": ("n50", 100_000, 0, 0, 0)}
+TD = {"n50": 0.0021, "n500": 0.0072}
+IDX = {"n50": n50, "n500": n500}
+out = {"era": ERA, "window": f"{start}..{end}", "eligible_rows": int(len(el)), "index_missing_share": {"nifty50": miss50, "nifty500": miss500},
+       "benchmark": "Nifty 500 theoretical proxy (index + reported dividend yield - 0.72%/yr)", "structures": {}}
+t0 = time.time(); sleeves = {}
+for name, (core, ccap, scap, npos, _) in STRUCT.items():
+    rows = []
+    for seed in range(1, 11) if npos else [0]:
+        active = None; fees = 0.0; cash_share = None
+        if npos:
+            key = (scap, npos, seed)
+            if key not in sleeves:
+                sc = el.assign(value=np.random.default_rng(1000 + seed).normal(0, 1, len(el)))
+                res = es.simulate_book(sc, b, r, al.sleeve_rules(scap, npos), eligible=el)
+                sleeves[key] = res
+            res = sleeves[key]
+            active = res.nav["equity"].reindex(ev).ffill()
+            fees = float(res.summary.get("fees_total", 0.0)); cash_share = res.summary.get("mean_cash_share")
+        corenav = al.core_nav(IDX[core], ccap, TD[core]) if core else None
+        cash = al.ACCOUNT - ccap - scap
+        nav = al.composite(corenav, active, cash, ev)
+        m = al.metrics(nav, proxy)
+        m["fees_per_year_pct_of_account"] = fees / al.ACCOUNT / (len(ev) / 252)
+        if npos:
+            m["sleeve_mean_cash_share"] = cash_share
+            m["sleeve_cagr"] = al.metrics(active.dropna())["cagr"]
+        rows.append(m)
+    df = pd.DataFrame(rows)
+    out["structures"][name] = {"median": df.median(numeric_only=True).to_dict(), "min": df.min(numeric_only=True).to_dict(),
+                               "max": df.max(numeric_only=True).to_dict(), "seeds": len(rows)}
+    print(name, {k: round(v, 4) for k, v in out["structures"][name]["median"].items()}, round(time.time() - t0), "s", flush=True)
+out["core_only_cagr"] = {"nifty50_etf": al.metrics(al.core_nav(n50, 1.0, 0.0021))["cagr"], "nifty500_etf": al.metrics(al.core_nav(n500, 1.0, 0.0072))["cagr"],
+                         "proxy": al.metrics((1 + proxy).cumprod())["cagr"]}
+json.dump(out, open(sys.argv[2], "w"), indent=1, default=str)
+print(json.dumps(out["core_only_cagr"]))
