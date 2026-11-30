@@ -1,0 +1,11 @@
+import sys, json, glob, time, resource
+sys.path.insert(0, ".")
+from research.events import ins02_report as rp, ins02_study as s2
+assert s2.protocol_sha256() == "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7"
+t = time.time()
+rep = rp.report("/Users/apple/QuantTermResearch/studies/H-INS-02",
+                panel_dir="/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014",
+                pit_paths=sorted(glob.glob("/Volumes/Expansion/QuantTermResearch/pit-history-2015-2019/raw/*.json")),
+                index_dir="/Volumes/Expansion/QuantTermResearch/studies/H-INS-02/inputs/indices")
+print(json.dumps(rep, indent=1, default=str))
+print("seconds", round(time.time() - t, 1), "peak_GB", round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1e9, 2))

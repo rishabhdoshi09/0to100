@@ -1,0 +1,18 @@
+memory_pressure | awk '/free percentage/{print "mem free",$5}'; pgrep -f "research.panel|pytest|codex exec|completeness|null_" | wc -l; cd /Users/apple/QuantTermResearch/code-0adb7903 && /usr/bin/time -l nice -n 5 /Users/apple/0to100/.venv/bin/python - <<'EOF' 2>&1 | grep -vE "^ {5,}[0-9]+ +(instructions|cycles|involuntary|voluntary|signals|messages|block|page|swaps|average|maximum resident)" | tail -40
+import sys, json, glob, time, datetime as dt, traceback
+sys.path.insert(0, '.')
+from research.events import ins02_study as s2
+O = "/Users/apple/QuantTermResearch/studies/H-INS-02"
+P = "/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014"
+pits = sorted(glob.glob("/Volumes/Expansion/QuantTermResearch/pit-history-2015-2019/raw/*.json"))
+IX = "/Volumes/Expansion/QuantTermResearch/studies/H-INS-02/inputs/indices"
+t0 = time.time(); started = dt.datetime.now().astimezone().isoformat(); rec = {"started": started}
+try:
+    res = s2.run(O, panel_dir=P, pit_paths=pits, index_dir=IX)
+    rec.update(status="COMPLETED", verdicts={f: r.get("verdict") for f, r in res["families"].items()}, holm=res.get("holm"))
+except Exception as exc:
+    rec.update(status="FAILED", error=f"{type(exc).__name__}: {exc}", trace=traceback.format_exc()[-1500:])
+rec.update(finished=dt.datetime.now().astimezone().isoformat(), seconds=round(time.time() - t0, 1))
+json.dump(rec, open(O + "/run_receipt.json", "w"), indent=1)
+print(json.dumps(rec, indent=1))
+EOF

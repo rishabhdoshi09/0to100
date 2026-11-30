@@ -1,0 +1,14 @@
+{
+ "started": "2026-11-30T08:12:43.771907+05:30",
+ "status": "COMPLETED",
+ "verdicts": {
+  "A_all_insiders": "INCONCLUSIVE",
+  "B_director_kmp_only": "INCONCLUSIVE"
+ },
+ "holm": {
+  "A_all_insiders": false,
+  "B_director_kmp_only": false
+ },
+ "finished": "2026-11-30T08:14:47.138001+05:30",
+ "seconds": 123.4
+}

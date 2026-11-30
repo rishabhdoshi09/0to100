@@ -173,3 +173,11 @@ Power:
   - `index_dir_manifest_sha256` of `logs/indices`.
 
   Any edit to the runner or its modules changes the hash and voids the request.
+
+## Status after the look (30 Nov 08:14 IST)
+
+**SPENT. INCONCLUSIVE for both families; Holm rejected neither.**
+- Result: [h_ins_02_result.md](h_ins_02_result.md), `result.json` sha256 `6a43b577…`.
+- This document is unchanged above this line. The protocol hash is
+  `e8556354…`.
+- The prospective leg stays pre-registered and needs its own authorization.

@@ -2,8 +2,8 @@
 
 **Standing facts:**
 - No validated edge exists.
-- H-EAR-01 and H-INS-01 are spent and INCONCLUSIVE; PIVOT-02 is unspent and
-  power-blocked.
+- H-EAR-01, H-INS-01 and H-INS-02 (historical) are spent and INCONCLUSIVE;
+  PIVOT-02 is unspent and power-blocked.
 - Live trading is HARD-LOCKED.
 - This document proposes. Every predictive look listed here needs its own
   frozen hash and your authorization.
@@ -112,7 +112,7 @@ decision (for example, a separate ETF allocation). **Nothing here requests it.**
 | --- | --- | --- | --- | --- |
 | A1 | **D-FUND-01**: acquire first-release XBRL results 2018-01 → 2025-10 for liquid issuers | Data acquisition (free, official NSE archive) | Ready to start on approval | Up to ~75k files (~15 KB each, ≈1.1 GB raw), paced ~1/s, stored write-once with a manifest on Expansion. Outcomes untouched |
 | A2 | Collector redeploy: optional-logs-after-freeze restructure, C2 v2 successor insider log, CA-parser fixes | Deploy (research collector) | After the Fri 4 Dec soak passes on `2804934b`, plus exact-SHA CI and a disposable-root rehearsal | Closes a latent freeze risk; makes H-INS-02's prospective leg collectable |
-| A3 | H-INS-02 historical look | Predictive look | **Ready:** runner reviewed (11 findings fixed, `11fc6a49`); candidate hash `e8556354…`; real preflight passed | One immutable result |
+| A3 | H-INS-02 historical look | Predictive look | **SPENT 30 Nov 08:14 IST: INCONCLUSIVE (A and B)**, [result](h_ins_02_result.md) | Immutable result `6a43b577…`; no authority |
 | A4 | H-SUE-01 look | Predictive look | After A1, then runner and freeze | One immutable result |
 | A5 | H-ML-01 look | Predictive look | After runner and freeze | One immutable result |
 | A6 | Paper engine fixes (DP-inclusive costs; CA parser; non-equity-bonus guard) | Production code | With the production-recovery stages | Paper P&L becomes ~15 bp per ₹10k round trip more honest |

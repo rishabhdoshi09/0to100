@@ -1,0 +1,117 @@
+{
+ "protocol_sha256": "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7",
+ "families": {
+  "A_all_insiders": {
+   "schedule": {
+    "INELIGIBLE_AT_DAY_MINUS_1": 2486,
+    "REPEAT_WITHIN_OPEN_WINDOW": 1683,
+    "OUTSIDE_WINDOW": 668,
+    "NOT_IN_PANEL": 503,
+    "SCHEDULED": 480
+   },
+   "evaluated_events": 480,
+   "information": {
+    "months": 57,
+    "mean": 0.004127454237263631,
+    "one_sided_lower_975": -0.0005104666580123298,
+    "one_sided_lower_95": 0.0001323924720981401,
+    "yearly": {
+     "2015": -0.004179689660264653,
+     "2016": 0.003886632098728591,
+     "2017": 0.012689107659880544,
+     "2018": 0.0064512460159432405,
+     "2019": 0.001010815350286033
+    }
+   },
+   "balance": {
+    "mean_abs_momentum_pct_gap": 0.006425389712918465
+   },
+   "mean_occupied_slots": 49.03004291845494,
+   "economics_base": {
+    "months": 57,
+    "mean": 0.00031255649681541327,
+    "mean_monthly_cost": 0.0005213167849788156,
+    "skipped": {
+     "capacity": 0,
+     "funding": 0,
+     "untradeable_open": 0
+    }
+   },
+   "economics_stress": {
+    "months": 57,
+    "mean": 3.7458480571309804e-05,
+    "mean_monthly_cost": 0.0007924919527166818,
+    "skipped": {
+     "capacity": 0,
+     "funding": 0,
+     "untradeable_open": 0
+    }
+   },
+   "criteria": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "verdict": "INCONCLUSIVE"
+  },
+  "B_director_kmp_only": {
+   "schedule": {
+    "INELIGIBLE_AT_DAY_MINUS_1": 287,
+    "REPEAT_WITHIN_OPEN_WINDOW": 160,
+    "SCHEDULED": 130,
+    "NOT_IN_PANEL": 62,
+    "OUTSIDE_WINDOW": 56
+   },
+   "evaluated_events": 130,
+   "information": {
+    "months": 57,
+    "mean": 0.005592476292854247,
+    "one_sided_lower_975": -0.0017836128665334858,
+    "one_sided_lower_95": -0.0006743228178363659,
+    "yearly": {
+     "2015": -0.0024844289242123008,
+     "2016": 0.02454728823451623,
+     "2017": 0.0024773351503643015,
+     "2018": 0.007454096334956649,
+     "2019": -0.0072400378727562765
+    }
+   },
+   "balance": {
+    "mean_abs_momentum_pct_gap": 0.007341524554575196
+   },
+   "mean_occupied_slots": 13.278969957081545,
+   "economics_base": {
+    "months": 57,
+    "mean": 0.0003883868942885991,
+    "mean_monthly_cost": 0.00013799143570895631,
+    "skipped": {
+     "capacity": 0,
+     "funding": 0,
+     "untradeable_open": 0
+    }
+   },
+   "economics_stress": {
+    "months": 57,
+    "mean": 0.00031592891043918546,
+    "mean_monthly_cost": 0.00020900483416986471,
+    "skipped": {
+     "capacity": 0,
+     "funding": 0,
+     "untradeable_open": 0
+    }
+   },
+   "criteria": [
+    false,
+    true,
+    true,
+    true
+   ],
+   "verdict": "INCONCLUSIVE"
+  }
+ },
+ "holm": {
+  "A_all_insiders": false,
+  "B_director_kmp_only": false
+ }
+}

@@ -18,6 +18,10 @@ Please choose a route for fundamentals:
 Also decide whether existing automated access (collector, product refreshes)
 continues under your risk acceptance, pauses, or moves to an authorized channel.
 
+**A3 used (30 Nov 08:14 IST).** H-INS-02's historical look was run once under
+your conditions: **INCONCLUSIVE for both families, NO VALIDATED EDGE**
+([result](../research/h_ins_02_result.md)). Nothing is requested from it.
+
 
 ## Cycle 3 status (read this first)
 

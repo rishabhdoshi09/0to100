@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 5)",
+ "updated": "2026-11-30 (cycle 5, after H-INS-02 look)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -11,11 +11,13 @@
   },
   "new_looks_requested": [
    "H-EAR-01",
-   "H-INS-01"
+   "H-INS-01",
+   "H-INS-02"
   ],
   "new_looks_spent": [
    "H-EAR-01 (INCONCLUSIVE, dade5f34...)",
-   "H-INS-01 (INCONCLUSIVE, 2f681a2e..., docs/research/h_ins_01_result.md)"
+   "H-INS-01 (INCONCLUSIVE, 2f681a2e..., docs/research/h_ins_01_result.md)",
+   "H-INS-02 historical (INCONCLUSIVE A and B, Holm none; result 6a43b577..., docs/research/h_ins_02_result.md)"
   ]
  },
  "tasks": [
@@ -228,7 +230,7 @@
   {
    "id": "H-INS-02",
    "workstream": "A",
-   "status": "READY_FOR_AUTHORIZATION",
+   "status": "SPENT_INCONCLUSIVE",
    "hypothesis": "Persistence: H-INS-01 rules on the untouched 2015-11..2019-09 sample (family A all insiders; family B director/KMP-only, Holm), plus a prospective confirmation look.",
    "economic_rationale": "H-INS-01 information mean +0.25 pp/month but episodic (2020); only untouched future disclosures can separate a real effect from a crash-rebound episode.",
    "dependencies": [
@@ -237,10 +239,19 @@
     "reviewed runner + frozen hash",
     "owner authorization of one historical look"
    ],
-   "next_task": "Owner authorization A3 (one look); authorization binds hash + panel parquets + 225 PIT files + index manifest.",
+   "next_task": "Prospective leg only (pre-registered; 150 family-A events or 36 months), after A2 deploy and owner decision F1 on automated collection; needs its own authorization. No historical variant is run.",
    "runner": "research/events/ins02_study.py",
-   "candidate_protocol_sha256": "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7",
-   "code": "11fc6a49"
+   "code": "11fc6a49",
+   "result": {
+    "run": "2026-11-30 08:12-08:14 IST, frozen 0adb7903",
+    "protocol_sha256": "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7",
+    "result_sha256": "6a43b577cd661631dc452d65dc95ca13fbe55c11e7e235d9d78ba50ae3d0af8b",
+    "report_sha256": "52f4676d17d33fd8443610522e9eaada56d89990c385a781f2dcf533387aa8c5",
+    "A": "info +0.413 pp/mo, LB97.5 -0.051, LB95 +0.013; econ base +0.031 stress +0.004 vs theoretical Nifty 500 proxy",
+    "B": "info +0.559 pp/mo, LB97.5 -0.178, LB95 -0.067",
+    "R2_executable_book": "CAGR 1.0%/yr, 61% cash, shortfall 6.5 pp/yr vs proxy",
+    "reading_note": "Jan-Oct 2015 are structural zero months (disclosures start 13 Nov 2015); t-ratio ~invariant; not recomputed"
+   }
   },
   {
    "id": "C2-COLLECTOR-PIT-LOG",
@@ -330,7 +341,7 @@
    "id": "H-SUE-01",
    "workstream": "A",
    "status": "PROPOSAL",
-   "notes": "Accounting surprise beyond the price reaction: SUE from first-release XBRL; controls matched on liquidity, momentum AND EAR percentile; 60-session slots; Holm.",
+   "notes": "Accounting surprise beyond the price reaction: SUE from first-release XBRL; controls matched on liquidity, momentum AND EAR percentile; 60-session slots; Holm. Carry over from H-INS-02: evaluation starts at the first month that can hold an event (no structural zero months).",
    "dependencies": [
     "D-FUND-01"
    ]

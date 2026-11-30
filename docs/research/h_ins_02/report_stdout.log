@@ -1,0 +1,92 @@
+{
+ "protocol_sha256": "e8556354036b4fb0dfe70b4b5999edff7a6e946f77424757fd673a93697a43b7",
+ "families": {
+  "A_all_insiders": {
+   "evaluated_events": 480,
+   "R1_information_mean_price_only": 0.0034856236928983656,
+   "R1_information_mean_with_dividends": 0.004127454237263631,
+   "R3_stress_split": {
+    "stressed_entry": {
+     "events": 11,
+     "information_mean": 0.002493747064582958
+    },
+    "calm_entry": {
+     "events": 469,
+     "information_mean": 0.004187111016362891
+    }
+   },
+   "R4_economics_vs_midsmallcap400_theoretical": {
+    "status": "UNAVAILABLE"
+   }
+  },
+  "B_director_kmp_only": {
+   "evaluated_events": 130,
+   "R1_information_mean_price_only": 0.004969200386909511,
+   "R1_information_mean_with_dividends": 0.005592476292854247,
+   "R3_stress_split": {
+    "stressed_entry": {
+     "events": 2,
+     "information_mean": -0.000583199385195962
+    },
+    "calm_entry": {
+     "events": 128,
+     "information_mean": 0.006516163699102869
+    }
+   },
+   "R4_economics_vs_midsmallcap400_theoretical": {
+    "status": "UNAVAILABLE"
+   }
+  }
+ },
+ "withdrawn_before_look": [
+  "stake-change terciles",
+  "multi-filer clusters",
+  "within 10 sessions after results"
+ ],
+ "R2_executable_book": {
+  "summary": {
+   "sessions": 1165,
+   "final_equity": 104941.84947310883,
+   "cagr": 0.010404873184694408,
+   "vol_annual": 0.09323136731008472,
+   "max_drawdown": -0.19324484578752832,
+   "mean_positions": 3.7587982832618025,
+   "mean_cash_share": 0.6078730840607103,
+   "trades": 119,
+   "fees_total": 2317.7439842808467,
+   "fees_per_year_pct_of_capital": 0.004973699537083362,
+   "unfilled_buys": 0,
+   "unfilled_sells": 0,
+   "stale_marks": 0
+  },
+  "rules": {
+   "capital": 100000.0,
+   "max_positions": 5,
+   "max_weight": 0.1,
+   "rebalance_every": 1,
+   "min_hold_sessions": 120,
+   "keep_rank": 1,
+   "slippage_bps_per_side": 4.0,
+   "risk_per_trade": 0.01,
+   "stop_loss_pct": 0.1
+  },
+  "vs_broad_event_book": {
+   "sessions": 951,
+   "book_annual": 0.017482991037943867,
+   "broad_annual": 0.09625298147115907,
+   "shortfall_annual": 0.0787699904332152,
+   "tracking_error_annual": 0.13324453558686003,
+   "correlation": 0.6774041688283746
+  },
+  "vs_nifty500_theoretical_proxy": {
+   "sessions": 1164,
+   "book_annual": 0.014710942381518006,
+   "broad_annual": 0.08001387568610326,
+   "shortfall_annual": 0.06530293330458525,
+   "tracking_error_annual": 0.12057966481162591,
+   "correlation": 0.5157452134716357
+  }
+ }
+}
+seconds 198.6 peak_GB 1.78
+exit 0
