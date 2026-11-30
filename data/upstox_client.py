@@ -106,6 +106,12 @@ class UpstoxError(RuntimeError):
         self.status, self.code, self.provenance = status, code, provenance or {}
 
 
+def _header(resp, name: str) -> str | None:
+    """One response header as text (the server Date for clock checks), or None."""
+    value = (getattr(resp, "headers", None) or {}).get(name)
+    return str(value)[:64] if value else None
+
+
 def _redact(text: str, token: str | None) -> str:
     text = re.sub(r"(?i)bearer\s+[A-Za-z0-9._\-]+", "Bearer <redacted>", str(text))
     return text.replace(token, "<redacted>") if token else text
@@ -285,6 +291,8 @@ class UpstoxClient:
             body = resp.content or b""
             prov = {"source_id": "upstox_api", "endpoint": _redact(path, self._token), "params": safe_params,
                     "http_status": resp.status_code, "fetched_at": fetched_at,
+                    "completed_at": datetime.now(timezone.utc).isoformat(),
+                    "server_date": _header(resp, "Date"),
                     "body_sha256": hashlib.sha256(body).hexdigest(), "token_kind": "analytics" if auth else "none",
                     "client_version": CLIENT_VERSION}
             if 300 <= resp.status_code < 400:
@@ -382,8 +390,8 @@ class UpstoxClient:
             raise UpstoxError(_redact(f"{type(exc).__name__}: {exc}", self._token), code="TRANSPORT") from None
         body = resp.content or b""
         prov = {"source_id": "upstox_api", "endpoint": url, "http_status": resp.status_code,
-                "fetched_at": datetime.now(timezone.utc).isoformat(), "body_sha256": hashlib.sha256(body).hexdigest(),
-                "token_kind": "none", "client_version": CLIENT_VERSION}
+                "fetched_at": datetime.now(timezone.utc).isoformat(), "server_date": _header(resp, "Date"),
+                "body_sha256": hashlib.sha256(body).hexdigest(), "token_kind": "none", "client_version": CLIENT_VERSION}
         if resp.status_code != 200:
             code = "REDIRECT_REFUSED" if 300 <= resp.status_code < 400 else f"HTTP_{resp.status_code}"
             raise UpstoxError(f"instrument file {name}: HTTP {resp.status_code}", status=resp.status_code, code=code,

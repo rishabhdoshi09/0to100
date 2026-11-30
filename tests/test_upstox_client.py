@@ -329,3 +329,13 @@ def test_unparseable_candles_are_reported_not_raised():
                                       "not-a-row", ["2025-01-06", 10, 11, 9, 10, 1]])
     assert [r["date"] for r in rows] == ["2025-01-06"]
     assert sum("unparseable" in i for i in issues) == 2 and any("short candle" in i for i in issues)
+
+
+def test_provenance_records_the_server_date_header_for_clock_checks():
+    """The Upstox collector cross-checks the local clock against the server's Date header (as the NSE one does)."""
+    c, _ = _client([FakeResp(200, OK_CANDLES, headers={"Date": "Mon, 30 Nov 2026 14:37:16 GMT"}),
+                    FakeResp(200, raw=gzip.compress(b"[]"), headers={"Date": "Mon, 30 Nov 2026 14:37:17 GMT"})])
+    r = c.historical_candles("NSE_EQ|INE002A01018", "days", 1, "2025-01-03", "2025-01-01")
+    assert r.provenance["server_date"] == "Mon, 30 Nov 2026 14:37:16 GMT"
+    _, prov = c.instrument_file("NSE.json.gz")
+    assert prov["server_date"] == "Mon, 30 Nov 2026 14:37:17 GMT"
