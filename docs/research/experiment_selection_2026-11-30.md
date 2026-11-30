@@ -52,3 +52,39 @@ Priors are stated assumptions, recorded with the verdicts.
 **Caveat.** `insider_disclosures` and `corporate_announcements` count as
 permitted only through NSE RSS. Whether the RSS items carry the fields a study
 needs, such as an insider's category, value and mode, is **unverified**.
+
+## Update (30 Nov, 23:00 IST): what the Upstox route changes
+
+Methods carried over from the audited open-source work
+(`docs/research/open_source_audit_2026-11-30.md`):
+- **Qlib:** point-in-time data handling, and IC/ICIR with rank IC as the
+  primary information measure.
+- **RD-Agent:** a hypothesis → experiment → feedback loop gated by
+  pre-registration.
+- **ML4T:** walk-forward with purging and embargo, and alpha factor evaluation
+  net of costs.
+
+None of these licenses a new look. They define how a look is designed and
+judged once one is justified.
+
+**What changes:**
+- **Historical tests stay blocked.** The panels need D2. Upstox history has
+  survivorship bias (delisted names not served) and only about 12 months of
+  corporate actions.
+- **H-ML-01 stays rejected as a repeat.** Upstox adds no new historical
+  price/volume information.
+- **The new information is prospective only.** The top three below start
+  accruing on the A2-b collector, or on its budgeted F-A/F-B/F-C add-ons
+  (`docs/research/upstox_financial_intelligence_plan_2026-11-30.md`).
+
+| Rank | Candidate (prospective, registered before data) | Economic rationale | Information permitted? | Power outlook | Execution |
+| ---: | --- | --- | --- | --- | --- |
+| 1 | Shadow ledger B1–B4, D1 and L1 on the Upstox series | Tests whether any fixed rule or learner ranks names out of sample | Yes (Upstox prices) | Claim earliest about Oct 2027 (36 h=5 formations) | Measurement only |
+| 2 | Results-seen clock: the first observation of a new quarter (F-A), then drift over h=5 and h=20 | Post-earnings drift. The observed clock is an upper bound on disclosure, so the effect measured is conservative | Yes (as observed) | Needs about 2 results seasons before a design can be powered | Large caps only (cost) |
+| 3 | News event clock (`published_time`, F-B), abnormal return h=1 and h=5 | Attention and underreaction | Yes | Unknown until volume per name is measured | Liquid names |
+| 4 | Depth and spread features (F-C) as execution-cost predictors | Lowers the cost drag that kills small effects | Yes | Cost measurement, not alpha | Direct |
+
+**Rule kept:**
+- No weak technical strategy is re-tested.
+- No look is spent until a candidate passes this grading with power ≥ 0.5 at a
+  stated, sourced plausible effect.

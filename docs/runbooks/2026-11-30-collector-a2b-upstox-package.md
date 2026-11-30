@@ -100,7 +100,8 @@ UNRESOLVED_CA_UNAVAILABLE five sessions later, never OK.
   bound into panel builder digests.
 | U5b Independent review | Codex review of 6c648362..f1683377: 10 findings, 9 reproduced and fixed, 1 already fixed (`docs/audits/2026-11-30-gpt-crossreview-cycle8.md`) | **Passed** |
 | U6 Owner: "approve A2-b collector" | Owner, 30 Nov 21:40 IST: approved **conditionally** on U1–U7, the morning follow-up, exact-SHA CI, a final-code rehearsal, a verified seed, memory, storage, stable power, correct launchd, integrity verification | **Conditionally approved** |
-| U7 Owner: "approve Upstox seed" | Owner, 30 Nov 21:40 IST: one-time, bounded, about 260 sessions, after the data-quality and host-resource gates. Plan: 3,016 keys plus the master; cap = plan + 1% retry allowance (3,047); 261 sessions retained | **Conditionally approved** |
+| U7 Owner: "approve Upstox seed" | Owner, 30 Nov 21:40 IST: one-time, bounded, about 260 sessions, after the data-quality and host-resource gates. Plan: 3,016 keys plus the master; cap = plan + 1% retry allowance (3,047); 261 sessions retained; measured storage about 7.6 KB raw per stock + about 100 KB per seeded session file, about **50 MB** in all (not 15 MB) | **Conditionally approved** |
+| U5c Final-code rehearsal (real data, 9201a588) | R2b (start 30 Nov, no seed): acquisition SESSION (8 requests), freeze of 2,641 rows, shadow ledger ran, `verify ok` (publication receipt), peak RSS 268 MB. R2a (start 1 Dec): real 10-stock seed `--as-of 2026-11-30`, 12 requests (cap 22), 261 sessions 2025-11-10 → 2026-11-27, completeness per stock, `verify ok`. Roots: `/Users/apple/QuantTermResearch/rehearsal-upstox-final-20261130/` (labelled test) | **Passed** |
 | U8 Shadow ledger | `research/prospective/shadow_upstox.py`: own spec, outside the collector root, run inside each tick after the freeze | Built, tested (7 tests) |
 
 ## Execute (only after U1–U7)
