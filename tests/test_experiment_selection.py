@@ -42,3 +42,13 @@ def test_candidates_rank_by_decisiveness_after_costs():
     ranked = ES.rank([weak, strong, _p(proposal_id="B", data_available=False)])
     assert [r["proposal"]["proposal_id"] for r in ranked] == ["S", "W", "B"]
     assert ranked[0]["priority"] > ranked[1]["priority"] > 0 and ranked[2]["priority"] == 0
+
+
+# ---------------------------------------------------------------- review 9 (QT-07)
+def test_default_rank_requires_established_permission():
+    """QT-07: with no explicit permission set the registry decides; absent permission is BLOCKED."""
+    row = ES.rank([_p(required_capabilities=("financial_statements",))])[0]
+    assert row["verdict"] == "BLOCKED_PERMISSION"
+    assert ES.assess(_p(required_capabilities=("financial_statements",)))["verdict"] == "BLOCKED_PERMISSION"
+    assert ES.assess(_p(required_capabilities=("historical_prices",)))["verdict"] == "CANDIDATE"
+    assert "financial_statements" not in ES.registry_permitted_capabilities()

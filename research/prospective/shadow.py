@@ -9,12 +9,20 @@
   eligible basket;
 * one write-once file is produced per freeze, carrying the spec hash, the code
   hash, the freeze hash and the time it was made;
-* a prediction is admissible for an outcome only if it was committed before
+* a prediction is admissible for an outcome only if it was PUBLISHED before
   the OPEN (09:15 IST) of that outcome's first window session, the moment the
   return starts. File existence is not the test: a collector tick could publish
-  an outcome while a prediction is being written (review QT-C5-04). Each
-  prediction also records the horizons that had already matured when it was
-  made.
+  an outcome while a prediction is being written (review QT-C5-04). The
+  publication time is taken from the clock AFTER the prediction is linked into
+  place and is kept in a write-once receipt (``receipts/<session>.json``) bound
+  to the prediction's SHA-256; a prediction without a matching receipt is not
+  scored (review QT-01). Each prediction also records the horizons that had
+  already matured when it was made.
+* a learning claim is never granted here. The spec's claim needs a refit
+  learner AND paired lower bounds against B1 and B2; this ledger holds the
+  fixed baselines only. It reports whether the sample of SCOREABLE
+  formations (B1 and B2 both scored) would suffice, and the claim status
+  (review QT-02).
 
 Nothing here is fitted. The probability map is fixed in ``SHADOW_SPEC`` and
 deliberately modest (p in [0.4, 0.6]). Calibration is judged against the
@@ -61,6 +69,10 @@ SHADOW_SPEC = {
 #: Minimum non-overlapping formations before ANY learning claim (docs/research/prospective_learning_spec.md).
 #: Evaluation-side only: not part of the registered prediction spec.
 MIN_FORMATIONS_FOR_CLAIM = {5: 36, 20: 24}
+#: The claim compares a learner with BOTH of these; a formation counts toward the sample only if both are scored.
+PAIRED_BASELINES = ("B1_mom_12_1", "B2_dist_52wh")
+#: No learner is registered in this ledger, so no learning claim can be made from it.
+LEARNER_REGISTERED = False
 
 
 def spec_sha256() -> str:
@@ -115,52 +127,81 @@ def _inside(child: Path, parent: Path) -> bool:
         return False
 
 
+def _write_once(directory: Path, name: str, text: str) -> None:
+    """Atomic, write-once publication: a complete temporary file is linked into place."""
+    tmp = directory / f".{name}.{os.getpid()}.tmp"
+    fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o444)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(text)
+        fh.flush()
+        os.fsync(fh.fileno())
+    try:
+        os.link(tmp, directory / name)
+    finally:
+        os.unlink(tmp)
+
+
 def run(collector_root, out_root, *, now: datetime | None = None) -> dict:
-    """Write predictions for every not-yet-predicted freeze on/after ``first_session``. Read-only on the collector."""
+    """Write predictions for every not-yet-predicted freeze on/after ``first_session``. Read-only on the collector.
+
+    ``now`` fixes the clock (tests). Otherwise the wall clock is read twice:
+    before the prediction is computed (``computed_at``) and again AFTER it is
+    linked into place (``published_at`` in the receipt)."""
     croot, oroot = Path(collector_root), Path(out_root)
     if _inside(oroot, croot) or _inside(croot, oroot):
         raise ValueError("the shadow ledger must live outside the collector root")
-    now = now or datetime.now(timezone.utc)
+    clock = (lambda: now) if now is not None else (lambda: datetime.now(timezone.utc))
     first = date.fromisoformat(SHADOW_SPEC["first_session"])
-    pdir = oroot / "predictions"
-    if pdir.is_symlink():
-        raise ValueError("the predictions directory must not be a symlink")
-    pdir.mkdir(parents=True, exist_ok=True)
-    if _inside(pdir, croot) or _inside(oroot.resolve(), croot):   # resolved: no symlink route in (QT-C5-13)
+    pdir, rdir = oroot / "predictions", oroot / "receipts"
+    for d in (pdir, rdir):
+        if d.is_symlink():
+            raise ValueError(f"the {d.name} directory must not be a symlink")
+        d.mkdir(parents=True, exist_ok=True)
+    if (_inside(pdir, croot) or _inside(rdir, croot)
+            or _inside(oroot.resolve(), croot)):                      # resolved: no symlink route in (QT-C5-13)
         raise ValueError("the shadow ledger must live outside the collector root")
     spec_path = oroot / "SPEC.json"
     if not spec_path.exists():
         spec_path.write_text(json.dumps({"spec": SHADOW_SPEC, "spec_sha256": spec_sha256()}, indent=1, sort_keys=True))
     elif json.loads(spec_path.read_text()).get("spec_sha256") != spec_sha256():
         raise ValueError("this ledger was registered under a different spec; start a new ledger root")
-    report = {"written": [], "already": [], "before_spec": []}
+    report = {"written": [], "already": [], "before_spec": [], "unreceipted": []}
     for f in sorted((croot / "freezes").glob("*.json")):
         session = f.name[:10]
         if date.fromisoformat(session) < first:
             report["before_spec"].append(session)
             continue
-        target = oroot / "predictions" / f"{session}.json"
+        target = pdir / f"{session}.json"
         if target.exists():
             report["already"].append(session)
+            if not (rdir / f"{session}.json").exists():
+                report["unreceipted"].append(session)     # never receipted later: such a prediction stays unscored
             continue
         raw = f.read_bytes()
         present = [h for h in SHADOW_SPEC["horizons"] if (croot / "outcomes" / session / f"h{h:02d}.json").exists()]
-        pred = predict(json.loads(raw), hashlib.sha256(raw).hexdigest(), outcomes_present=present, now=now)
-        # Atomic, write-once publication: a complete temporary file is linked
-        # into place, so a reader never sees a partial prediction and an
-        # existing one is never replaced.
-        tmp = pdir / f".{session}.{os.getpid()}.tmp"
-        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o444)
-        with os.fdopen(fd, "w") as fh:
-            fh.write(json.dumps(pred, sort_keys=True))
-            fh.flush()
-            os.fsync(fh.fileno())
-        try:
-            os.link(tmp, target)
-        finally:
-            os.unlink(tmp)
+        pred = predict(json.loads(raw), hashlib.sha256(raw).hexdigest(), outcomes_present=present, now=clock())
+        text = json.dumps(pred, sort_keys=True)
+        _write_once(pdir, f"{session}.json", text)
+        # The receipt's time is read only after the prediction is visible: an
+        # upper bound on the moment of commitment (QT-01).
+        receipt = {"session": session, "prediction_sha256": hashlib.sha256(text.encode()).hexdigest(),
+                   "published_at": clock().isoformat()}
+        _write_once(rdir, f"{session}.json", json.dumps(receipt, sort_keys=True))
         report["written"].append(session)
     return report
+
+
+def _published_at(oroot: Path, pf: Path) -> datetime | None:
+    """The receipted publication time, only if the receipt is bound to these exact prediction bytes."""
+    rf = oroot / "receipts" / pf.name
+    try:
+        receipt = json.loads(rf.read_text())
+        if receipt.get("prediction_sha256") != hashlib.sha256(pf.read_bytes()).hexdigest():
+            return None
+        t = datetime.fromisoformat(receipt["published_at"])
+        return t if t.tzinfo is not None else None
+    except (OSError, ValueError, KeyError, TypeError):
+        return None
 
 
 def evaluate(collector_root, out_root) -> dict:
@@ -176,7 +217,7 @@ def evaluate(collector_root, out_root) -> dict:
         per = []
         last_matured = date.min
         skipped = {"outcome_before_prediction": 0, "committed_after_window_open": 0, "immature": 0,
-                   "overlap": 0, "binding": 0}
+                   "overlap": 0, "binding": 0, "publication_unverified": 0, "unscoreable": 0}
         for pf in preds:
             pred = json.loads(pf.read_text())
             if pred.get("spec_sha256") != registered:
@@ -195,7 +236,12 @@ def evaluate(collector_root, out_root) -> dict:
             if not (res.get("freeze_sha256") == pred["freeze_sha256"] == actual) or not res.get("window"):
                 skipped["binding"] += 1
                 continue
-            if datetime.fromisoformat(pred["computed_at"]) >= _cutoff(res["window"][0]):
+            published = _published_at(oroot, pf)
+            if published is None:
+                skipped["publication_unverified"] += 1        # no bound receipt: the commit time is unknown
+                continue
+            cutoff = _cutoff(res["window"][0])
+            if datetime.fromisoformat(pred["computed_at"]) >= cutoff or published >= cutoff:
                 skipped["committed_after_window_open"] += 1   # a late or manual run: never backdated
                 continue
             day = date.fromisoformat(session)
@@ -232,6 +278,9 @@ def evaluate(collector_root, out_root) -> dict:
             for mid, v in row.items():
                 if mid in SHADOW_SPEC["models"] and mid != "B0_no_skill" and isinstance(v, dict) and b0:
                     v["brier_skill"] = 1 - v["brier"] / b0
+            row["scoreable"] = all(b in row for b in PAIRED_BASELINES)
+            if not row["scoreable"]:
+                skipped["unscoreable"] += 1                   # kept for coverage, never counted toward a claim
             per.append(row)
         summ = {}
         for mid in SHADOW_SPEC["models"]:
@@ -246,10 +295,25 @@ def evaluate(collector_root, out_root) -> dict:
                              "mean_quintile_spread": float(np.mean([v["quintile_spread"] for v in vals])),
                              "mean_brier_skill": float(np.nanmean([v.get("brier_skill", np.nan) for v in vals]))}
         need = MIN_FORMATIONS_FOR_CLAIM.get(h)
+        n_scoreable = sum(1 for r in per if r["scoreable"])
+        sufficient = bool(need) and n_scoreable >= need
+        if not need:
+            status = "NOT_PRESPECIFIED"
+        elif not sufficient:
+            status = "INSUFFICIENT"
+        else:
+            status = "NO_LEARNER_REGISTERED" if not LEARNER_REGISTERED else "COMPARISON_NOT_RUN"
         out["horizons"][str(h)] = {
             "formations": per, "summary": summ, "skipped": skipped,
-            "learning_claim_allowed": bool(need) and len(per) >= need,
-            "learning_claim_rule": (f"at least {need} non-overlapping formations (prospective_learning_spec.md)"
+            "scoreable_formations": n_scoreable,
+            "sample_sufficient": sufficient,
+            "claim_status": status,
+            # Never granted here: the claim needs a learner and paired lower bounds vs B1 AND B2 (spec, rule 2).
+            "learning_claim_allowed": False,
+            "learning_claim_rule": (f"at least {need} non-overlapping SCOREABLE formations (B1 and B2 both scored), a "
+                                    "registered learner, and one-sided 95% block-bootstrap lower bounds of "
+                                    "mean(IC_learner - IC_B1) > 0 and mean(IC_learner - IC_B2) > 0 "
+                                    "(prospective_learning_spec.md)"
                                     if need else "no claim is pre-specified at this horizon"),
         }
     return out

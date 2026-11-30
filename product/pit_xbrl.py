@@ -167,6 +167,10 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
     extra: dict[str, Any] = {}
     declared: dict[str, dict[str, str]] = {}
     fiscal_year = {"start": "", "end": ""}
+    # Mapped fields whose element is PRESENT but whose value is blank, nil or
+    # unparseable, per context. Absence of a fact is not evidence that the line
+    # was absent (research review QT-08).
+    unreadable_by_ctx: dict[str, set[str]] = {}
 
     for node in root.iter():
         name = _local(node.tag)
@@ -206,6 +210,8 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
             continue
         value = _f(node.text)
         if value is None:
+            if TAG_MAP.get(name):
+                unreadable_by_ctx.setdefault(ctx, set()).add(TAG_MAP[name])
             continue
         field = TAG_MAP.get(name)
         if not field:
@@ -278,6 +284,12 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
         if isinstance(val, (int, float)):
             flat[key] = float(val)
             identities[key] = str(item.get("tag") or "")
+    # Present-but-unreadable lines of the SELECTED period (and its balance sheet)
+    # that no readable tag filled. Additive: ``facts`` is unchanged.
+    unreadable = sorted(
+        {f for f in unreadable_by_ctx.get(current_context or "OneD", ()) if f not in current}
+        | {f"bs_{f}" for f in unreadable_by_ctx.get("OneI", ()) if f not in bs}
+    )
     ytd_facts: dict[str, float] = {}
     if current_context != "FourD":
         for key, item in (facts_by_ctx.get("FourD") or {}).items():
@@ -338,6 +350,7 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
         "period_end": period_end,
         "facts": flat,
         "source_tags": identities,
+        "unreadable_fields": unreadable,
         "current_context": current_context,
         "ytd_facts": ytd_facts,
         "ytd_start": ((declared.get("FourD") or {}).get("start") or four_ctx.get("start") or "") if ytd_facts else "",

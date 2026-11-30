@@ -64,7 +64,9 @@ SOURCES: tuple[SourceProfile, ...] = (
         evidence="static_rss-feed.html: 'RSS subscriptions enable users to automatically receive content'",
         path_prefixes=("/content/RSS/",)),
     SourceProfile(
-        "nse_web", ("www.nseindia.com", "nsearchives.nseindia.com", "archives.nseindia.com"), UNRESOLVED,
+        # nsearchives.nseindia.in serves the PIT/XBRL filing XML the collector links to (review QT-06).
+        "nse_web", ("www.nseindia.com", "nsearchives.nseindia.com", "archives.nseindia.com",
+                    "nsearchives.nseindia.in"), UNRESOLVED,
         ("historical_prices", "daily_market_data", "financial_statements", "corporate_actions",
          "corporate_announcements", "insider_disclosures", "index_data", "intraday_quotes"),
         retention="personal download allowed (copyright clause); automated storage not",

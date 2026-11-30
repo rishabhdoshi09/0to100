@@ -23,7 +23,8 @@ class FakeSession:
         self.responses = list(responses)
         self.calls = []
 
-    def get(self, url, headers=None, timeout=None):
+    def get(self, url, headers=None, timeout=None, **kwargs):
+        assert kwargs.get("allow_redirects") is False, "every request must refuse redirects (QT-04)"
         self.calls.append((url, dict(headers or {})))
         r = self.responses.pop(0)
         if isinstance(r, Exception):
@@ -202,3 +203,129 @@ def test_index_keys_with_spaces_are_allowed_and_encoded():
     c, _ = _client([FakeResp(200, OK_CANDLES)])
     c.historical_candles("NSE_INDEX|Nifty 50", "days", 1, "2025-01-03", "2025-01-01")
     assert c._s.calls[0][0] == "https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/days/1/2025-01-03/2025-01-01"
+
+
+# ---------------------------------------------------------------- review 9 (QT-04/05/10/11)
+def test_authenticated_get_disables_redirects():
+    """QT-04: requests must never follow a redirect to an unchecked destination."""
+    class Session:
+        def __init__(self):
+            self.kwargs = []
+
+        def get(self, url, **kwargs):
+            self.kwargs.append(kwargs)
+            return FakeResp(200, {"status": "success", "data": {}})
+
+    s = Session()
+    U.UpstoxClient("test-marker", session=s, limiter=NoWait()).market_status("NSE")
+    assert s.kwargs[0].get("allow_redirects") is False
+
+
+def test_redirect_response_is_refused_not_followed():
+    c, _ = _client([FakeResp(302, headers={"Location": "/v2/order/place"}), FakeResp(200, {})])
+    with pytest.raises(U.UpstoxError) as e:
+        c.market_status("NSE")
+    assert e.value.code == "REDIRECT_REFUSED" and len(c._s.calls) == 1
+    c, _ = _client([FakeResp(301, headers={"Location": "https://elsewhere.test/x"})])
+    with pytest.raises(U.UpstoxError) as e:
+        c.instrument_file("NSE.json.gz")
+    assert e.value.code == "REDIRECT_REFUSED"
+
+
+def test_path_fields_are_validated_before_the_path_is_built():
+    c, _ = _client([])
+    for kwargs in ({"unit": "days/../../v2/order"}, {"to_date": "2025-01-03/x"}, {"to_date": "2025-02-30"},
+                   {"interval": 0}, {"interval": True}):
+        args = {"instrument_key": "NSE_EQ|INE848E01016", "unit": "days", "interval": 1, "to_date": "2025-01-03"}
+        args.update(kwargs)
+        with pytest.raises(U.UpstoxRefused):
+            c.historical_candles(**args)
+    for bad in (lambda: c.market_status("NSE/../order"), lambda: c.timings("2025-01-03?x=1"),
+                lambda: c.fundamentals("INE002A01018/../x", "key-ratios")):
+        with pytest.raises(U.UpstoxRefused):
+            bad()
+    assert c._s.calls == []
+
+
+def test_health_redacts_echoed_error_code():
+    """QT-05: an upstream errorCode echoing the token never reaches health(), the console or a manifest."""
+    marker = "synthetic-secret-marker"
+    c, _ = _client([FakeResp(400, {"status": "error", "errors": [{"errorCode": marker}]})], token=marker)
+    assert marker not in json.dumps(c.health())
+    shaped = "UDAPISECRET123"                                  # a token that happens to look like a code
+    c, _ = _client([FakeResp(400, {"status": "error", "errors": [{"errorCode": shaped}]})], token=shaped)
+    with pytest.raises(U.UpstoxError) as e:
+        c.market_status("NSE")
+    assert shaped not in e.value.code and shaped not in str(e.value) and shaped not in json.dumps(e.value.provenance)
+
+
+def test_provenance_never_carries_the_token_from_params():
+    c, _ = _client([FakeResp(200, {"status": "success", "data": {}})])
+    r = c._get("/v2/news", {"category": TOKEN})
+    assert TOKEN not in json.dumps(r.provenance)
+
+
+def test_circuit_recovers_after_all_windows_expire():
+    """QT-10: the circuit has a cooldown deadline, then lets one probe through."""
+    c, limiter = _client([FakeResp(429)] * 3 + [FakeResp(200)])
+    clock = [0.0]
+    limiter.clock = lambda: clock[0]
+    with pytest.raises(U.UpstoxError):
+        c.market_status("NSE")
+    clock[0] = 100.0
+    with pytest.raises(U.UpstoxRefused):
+        c.market_status("NSE")                                   # still cooling down: nothing sent
+    assert len(c._s.calls) == 3
+    clock[0] = 3600.0
+    assert c.market_status("NSE").provenance["http_status"] == 200
+
+
+def test_a_429_on_the_probe_reopens_the_circuit_at_once():
+    c, limiter = _client([FakeResp(429)] * 4)
+    clock = [0.0]
+    limiter.clock = lambda: clock[0]
+    with pytest.raises(U.UpstoxError):
+        c.market_status("NSE")
+    clock[0] = 3600.0
+    with pytest.raises(U.UpstoxError):
+        c.market_status("NSE")
+    assert len(c._s.calls) == 4                                  # exactly one probe, no retry burst
+    with pytest.raises(U.UpstoxRefused):
+        c.market_status("NSE")
+
+
+def test_retry_after_is_not_shortened():
+    c, limiter = _client([FakeResp(429, headers={"Retry-After": "120"}), FakeResp(200)])
+    c.market_status("NSE")
+    assert limiter.slept == [120.0]
+
+
+def test_a_very_long_retry_after_opens_the_circuit_instead_of_blocking():
+    c, limiter = _client([FakeResp(429, headers={"Retry-After": "7200"}), FakeResp(200)])
+    with pytest.raises(U.UpstoxError) as e:
+        c.market_status("NSE")
+    assert e.value.code == "RATE_LIMITED" and limiter.slept == [] and limiter.cooldown_until >= 7200
+
+
+def test_clients_without_an_explicit_limiter_share_pacing_and_circuit(monkeypatch):
+    monkeypatch.setattr(U, "_SHARED_LIMITER", None)
+    a = U.UpstoxClient(TOKEN, session=FakeSession([]))
+    b = U.UpstoxClient(TOKEN, session=FakeSession([]))
+    assert a._limiter is b._limiter
+
+
+def test_mapping_shaped_error_remains_typed():
+    """QT-11: a malformed error envelope is a typed UpstoxError, never a KeyError."""
+    c, _ = _client([FakeResp(400, {"errors": {"errorCode": "BAD"}})])
+    with pytest.raises(U.UpstoxError) as exc:
+        c.market_status("NSE")
+    assert exc.value.status == 400 and exc.value.code == "MALFORMED_ERROR_ENVELOPE"
+    c, _ = _client([FakeResp(400, {"errors": {"errorCode": "BAD"}})])
+    assert c.health()["ok"] is False
+
+
+def test_unparseable_candles_are_reported_not_raised():
+    rows, issues = U.candles_to_rows([["2025-01-02", "x", 1, 1, 1, 1], ["2025-01-03", 1, 1, 1, float("nan"), 1],
+                                      "not-a-row", ["2025-01-06", 10, 11, 9, 10, 1]])
+    assert [r["date"] for r in rows] == ["2025-01-06"]
+    assert sum("unparseable" in i for i in issues) == 2 and any("short candle" in i for i in issues)

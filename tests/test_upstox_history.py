@@ -90,3 +90,112 @@ def test_validation_reveals_adjustment_and_gaps(tmp_path):
 def test_pilot_is_small_and_fixed():
     assert len(H.pilot_chunks(end=date(2026, 11, 30))) <= 40
     assert all("|" in key for _, key, _ in H.PILOT_INSTRUMENTS)
+
+
+# ---------------------------------------------------------------- review 9 (QT-03/09/12)
+def test_missing_candle_field_stays_retryable(tmp_path, monkeypatch):
+    """QT-03: a 200 without a candle array is not evidence of an empty window."""
+    chunk = H.Chunk("NSE_EQ|X", "days", 1, "2020-01-01", "2020-01-31")
+    store = H.Store(tmp_path / "s")
+    client = FakeClient({})
+    monkeypatch.setattr(client, "historical_candles", lambda *a: U.Response({}, {}))
+    rep = H.acquire(client, store, [chunk])
+    assert [r["status"] for r in store.records()] == ["ERROR"] and rep["errors"] == {"MALFORMED_RESPONSE": 1}
+    assert chunk.chunk_id not in store.completed()
+    assert store.records()[0]["raw_sha256"]                      # the raw body is kept for diagnosis
+
+
+def test_unusable_candle_rows_stay_retryable(tmp_path):
+    chunk = H.Chunk("NSE_EQ|X", "days", 1, "2020-01-01", "2020-01-31")
+    store = H.Store(tmp_path / "s")
+    H.acquire(FakeClient({(chunk.instrument_key, chunk.from_date, chunk.to_date): [["2020-01-02"], ["x", 1]]}),
+              store, [chunk])
+    assert [r["status"] for r in store.records()] == ["ERROR"] and chunk.chunk_id not in store.completed()
+
+
+def test_explicit_empty_array_is_empty(tmp_path):
+    chunk = H.Chunk("NSE_EQ|X", "days", 1, "2020-01-01", "2020-01-31")
+    store = H.Store(tmp_path / "s")
+    H.acquire(FakeClient({}), store, [chunk])
+    assert [r["status"] for r in store.records()] == ["EMPTY"] and chunk.chunk_id in store.completed()
+
+
+def test_assembly_reports_open_interest_conflict(tmp_path):
+    """QT-09: every retained field, open interest included, must agree on overlaps."""
+    a = H.Chunk("NSE_EQ|X", "days", 1, "2020-01-01", "2020-01-05")
+    b = H.Chunk("NSE_EQ|X", "days", 1, "2020-01-05", "2020-01-09")
+    first = _c("2020-01-05", 10)
+    second = first[:-1] + [1]
+    client = FakeClient({
+        (a.instrument_key, a.from_date, a.to_date): [first],
+        (b.instrument_key, b.from_date, b.to_date): [second],
+    })
+    store = H.Store(tmp_path / "s")
+    H.acquire(client, store, [a, b])
+    assert H.assemble(store, a.instrument_key)[1]
+
+
+def test_bhav_conflicting_content_date_is_rejected(tmp_path):
+    for name, close in [("a.csv", 10), ("b.csv", 11)]:
+        (tmp_path / name).write_text(
+            f"SYMBOL, SERIES, DATE1, PREV_CLOSE, CLOSE_PRICE\n"
+            f"ABC, EQ, 02-Jan-2020, 9, {close}\n"
+        )
+    with pytest.raises(ValueError):
+        H._bhav_closes(tmp_path, "ABC")
+
+
+def test_bhav_identical_duplicate_is_fine(tmp_path):
+    for name in ("a.csv", "b.csv"):
+        (tmp_path / name).write_text("SYMBOL, SERIES, DATE1, PREV_CLOSE, CLOSE_PRICE\nABC, EQ, 02-Jan-2020, 9, 10\n")
+    assert H._bhav_closes(tmp_path, "ABC") == {"2020-01-02": (10.0, 9.0)}
+
+
+def test_close_within_tick_does_not_suggest_adjustment():
+    result = H.validate_against_bhav(
+        [{"date": "2020-01-02", "close": 1.0}],
+        {"2020-01-02": (1.05, 1.0)},
+    )
+    assert result["close_match_share"] == 1.0
+    assert result["adjusted_suspected"] is False
+
+
+def test_bulk_refuses_unmounted_directory_with_matching_prefix(tmp_path, monkeypatch):
+    """QT-12: a plain directory at the mount path is not the archive volume; nothing is created."""
+    archive = tmp_path / "Expansion"
+    archive.mkdir()
+    monkeypatch.setattr(H, "BULK_ROOT_PREFIX", str(archive) + "/")
+    store = H.Store(archive / "history")
+    chunks = [
+        H.Chunk(f"NSE_EQ|K{i}", "days", 1, "2020-01-01", "2020-01-31")
+        for i in range(H.PILOT_MAX_REQUESTS + 1)
+    ]
+    client = FakeClient({})
+    with pytest.raises(U.UpstoxRefused):
+        H.acquire(client, store, chunks, allow_bulk=True)
+    assert client.calls == [] and not (archive / "history").exists()
+
+
+def test_bulk_runs_only_when_the_volume_check_passes(tmp_path, monkeypatch):
+    chunks = [H.Chunk(f"NSE_EQ|K{i}", "days", 1, "2020-01-01", "2020-01-31") for i in range(H.PILOT_MAX_REQUESTS + 1)]
+    monkeypatch.setattr(H, "on_archive_volume", lambda root: True)
+    client = FakeClient({})
+    with pytest.raises(U.UpstoxRefused):
+        H.acquire(client, H.Store(tmp_path / "s"), chunks)          # the volume alone is not consent
+    rep = H.acquire(client, H.Store(tmp_path / "s"), chunks, allow_bulk=True, max_requests=len(chunks))
+    assert rep["requested"] == len(chunks) and rep["stopped"] == ""
+
+
+def test_pilot_stops_before_any_request_without_held_bhavcopy(tmp_path, monkeypatch, capsys):
+    """CI guard follow-up: the --bhav default is resolved through core.runtime_paths, and an empty one is refused."""
+    def no_client(*a, **k):
+        raise AssertionError("no client may be built when there is nothing to validate against")
+
+    monkeypatch.setattr(U, "UpstoxClient", no_client)
+    (tmp_path / "empty").mkdir()
+    assert H.main(["--root", str(tmp_path / "s"), "--bhav", str(tmp_path / "empty")]) == 2
+    assert "NO_HELD_BHAVCOPY" in capsys.readouterr().out
+    monkeypatch.setenv("QT_RUNTIME_ROOT", str(tmp_path / "rt"))
+    assert H.main(["--root", str(tmp_path / "s")]) == 2
+    assert str(tmp_path / "rt" / "logs" / "bhav") in capsys.readouterr().out
+    assert not (tmp_path / "s").exists()

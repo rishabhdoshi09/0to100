@@ -8,7 +8,9 @@ the proposal is graded on stated, pre-outcome inputs only:
   approximation: SE = MDE / (z_alpha + z_beta));
 * **data**: whether every required capability has a source that is available
   AND whose automated-access permission is established
-  (``data.source_permissions``);
+  (``data.source_permissions``). With no explicit capability set, the
+  registry's current table decides; absent permission evidence is BLOCKED,
+  never assumed (review QT-07);
 * **incremental information**: a proposal that re-tests a family already
   judged negative needs a NEW information channel, not a new parameter;
 * **execution**: an effect smaller than its own cost drag cannot be economic,
@@ -64,6 +66,12 @@ class Proposal:
     prior_negative_channels: tuple[str, ...] = field(default=())
 
 
+def registry_permitted_capabilities() -> frozenset[str]:
+    """Capabilities with at least one source whose automated access is currently allowed."""
+    from data import source_permissions as SP
+    return frozenset(row["capability"] for row in SP.capability_table() if row["allowed_sources"])
+
+
 def assess(p: Proposal, *, permitted_capabilities: frozenset[str] | None = None) -> dict:
     z_a = _z(p.alpha_one_sided)
     se = p.mde / (z_a + Z_BETA_80) if p.mde > 0 else float("inf")
@@ -72,8 +80,9 @@ def assess(p: Proposal, *, permitted_capabilities: frozenset[str] | None = None)
     survives = max(0.0, (p.plausible_effect - p.cost_drag) / p.plausible_effect) if p.plausible_effect > 0 else 0.0
     out = {"proposal": asdict(p), "power_at_plausible_effect": round(power, 3), "se": round(se, 4),
            "z_alpha": round(z_a, 3), "effect_share_after_costs": round(survives, 3)}
-    missing = ([c for c in p.required_capabilities if c not in permitted_capabilities]
-               if permitted_capabilities is not None else [])
+    if permitted_capabilities is None:
+        permitted_capabilities = registry_permitted_capabilities()
+    missing = [c for c in p.required_capabilities if c not in permitted_capabilities]
     if not p.data_available:
         verdict, why = "BLOCKED_DATA", "the required history is neither held nor acquirable legitimately"
     elif missing:

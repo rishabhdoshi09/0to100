@@ -220,6 +220,7 @@ def filing_record(row: ListingRow, xml_bytes: bytes) -> dict[str, Any]:
         "flagged_revision": row.flagged_revision, "audited": row.audited or p.get("audited") or "",
         "revision_remark": str((row.raw or {}).get("revision_Remark") or ""),
         "facts": facts, "ytd_facts": dict(p.get("ytd_facts") or {}), "source_tags": dict(p.get("source_tags") or {}),
+        "unreadable_fields": list(p.get("unreadable_fields") or []),
         "identity_checks": checks, "flags": flags,
         "status": OK if not reasons else EXCLUDED, "reasons": reasons,
     }
@@ -346,17 +347,25 @@ def earnings_measure(record: Mapping[str, Any]) -> tuple[float | None, str]:
     * banks (banking taxonomy, no such line): PBT;
     * otherwise PBT only when the filing reports NO exceptional-item line, so
       that a pre-exceptional figure is never silently replaced by a
-      post-exceptional one.
+      post-exceptional one. A line that is PRESENT but unreadable (blank, nil
+      or unparseable) is not "no line": the fallback is withheld (review
+      QT-08). A record without ``unreadable_fields`` (built before the field
+      existed) cannot prove absence either, so it is withheld too.
 
     Returns (None, reason) when E cannot be formed; never a filled value.
     """
     f = record.get("facts") or {}
     tags = record.get("source_tags") or {}
+    unreadable = record.get("unreadable_fields")
     if isinstance(f.get("pbt_before_exceptional"), (int, float)):
         return float(f["pbt_before_exceptional"]), "PBT_BEFORE_EXCEPTIONAL"
     if tags.get("revenue") == "InterestEarned" and isinstance(f.get("pbt"), (int, float)):
         return float(f["pbt"]), "BANK_PBT"
     if "exceptional_items" not in f and isinstance(f.get("pbt"), (int, float)):
+        if unreadable is None:
+            return None, "PRESENCE_NOT_RECORDED"
+        if "exceptional_items" in unreadable:
+            return None, "EXCEPTIONAL_LINE_UNREADABLE"
         return float(f["pbt"]), "PBT_NO_EXCEPTIONAL_LINE"
     return None, "NO_PRE_EXCEPTIONAL_MEASURE"
 

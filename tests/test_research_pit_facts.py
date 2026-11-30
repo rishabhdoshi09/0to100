@@ -228,3 +228,40 @@ def test_quality_grade_is_fixed_and_transparent():
     assert pf.quality_grade(bad)["grade"] == "D"
     late_clock = pf.filing_record(_legacy(seq="4", dis=None), _xml())
     assert pf.quality_grade(late_clock)["grade"] == "D"                              # excluded: not a dissemination clock
+
+
+# ---------------------------------------------------------------- review 9 (QT-08)
+def test_unreadable_exceptional_line_blocks_pbt_fallback():
+    """QT-08: a present-but-unreadable exceptional-item line is not 'no line'."""
+    rec = pf.filing_record(_legacy(), _xml(
+        ProfitBeforeExceptionalItemsAndTax=None,
+        ExceptionalItemsBeforeTax=" ",
+    ))
+    assert pf.earnings_measure(rec)[0] is None
+    assert pf.earnings_measure(rec)[1] == "EXCEPTIONAL_LINE_UNREADABLE"
+    assert rec["unreadable_fields"] == ["exceptional_items"]
+    assert "exceptional_items" not in rec["facts"]                  # facts are unchanged: never filled
+
+
+def test_absent_exceptional_line_still_permits_the_pbt_fallback():
+    rec = pf.filing_record(_legacy(), _xml(ProfitBeforeExceptionalItemsAndTax=None, ExceptionalItemsBeforeTax=None))
+    assert rec["unreadable_fields"] == []
+    assert pf.earnings_measure(rec) == (pytest.approx(15.0), "PBT_NO_EXCEPTIONAL_LINE")
+
+
+def test_unreadable_pre_exceptional_line_is_recorded_and_never_replaced():
+    rec = pf.filing_record(_legacy(), _xml(ProfitBeforeExceptionalItemsAndTax="n/a"))
+    assert rec["unreadable_fields"] == ["pbt_before_exceptional"]
+    assert pf.earnings_measure(rec) == (None, "NO_PRE_EXCEPTIONAL_MEASURE")
+
+
+def test_a_field_filled_by_another_tag_is_not_unreadable():
+    rec = pf.filing_record(_legacy(), _xml(NetCashFlowsFromUsedInOperatingActivities=" ",
+                                           CashFlowsFromUsedInOperatingActivities=50_000_000))
+    assert "cfo" in rec["facts"] and "cfo" not in rec["unreadable_fields"]
+
+
+def test_a_record_without_presence_evidence_cannot_prove_absence():
+    rec = pf.filing_record(_legacy(), _xml(ProfitBeforeExceptionalItemsAndTax=None, ExceptionalItemsBeforeTax=None))
+    legacy = {k: v for k, v in rec.items() if k != "unreadable_fields"}
+    assert pf.earnings_measure(legacy) == (None, "PRESENCE_NOT_RECORDED")

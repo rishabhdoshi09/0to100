@@ -16,10 +16,22 @@ Safety properties, each tested in tests/test_upstox_client.py:
   environment or the host .env), sent only as the Bearer header, never logged,
   and redacted from every error string.
 * **Source permission** is checked through ``data.source_permissions`` on every URL.
+* **No redirects.** Requests never follow a redirect: a 3xx is an error, so
+  every GET that is sent is one that passed the allowlist and the limiter
+  (review QT-04). The prepared URL is re-checked (https, exact host, decoded
+  path equal to the allowlisted path) before it is sent.
 * **Rate limits**: 50/s, 500/min and 2,000 per 30 min for the standard group
-  (rate-limiting page). The client paces at 80% of each window, honours
-  ``Retry-After`` on HTTP 429, and opens a circuit after repeated 429s so that
-  repeated breaches cannot trigger a suspension of API access.
+  (rate-limiting page). The client paces at 80% of each window and honours
+  ``Retry-After`` on HTTP 429 without shortening it. After repeated 429s a
+  circuit opens until a cooldown deadline (at least the longest window), then
+  lets one probe through (QT-10). Pacing and the circuit live on the limiter,
+  and clients built without an explicit limiter share one per process.
+  **Cross-process sharing is not provided**: one Upstox consumer process at a
+  time until the collector substitution (A2-b) adds its own design.
+* **Error codes** from Upstox are exported only when they have the documented
+  shape (``UDAPI100011``); anything else becomes a local code, so an echoed
+  secret can never reach a manifest, a report or the console (QT-05). A
+  malformed error envelope is a typed ``UpstoxError`` (QT-11).
 * **Provenance** for every response: endpoint, parameters, HTTP status, body
   SHA-256, fetch time, token kind and client version. Raw market data is not to
   be sent to external AI services (redistribution).
@@ -37,14 +49,17 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import quote, urlencode
+from email.utils import parsedate_to_datetime
+from math import isfinite
+from urllib.parse import quote, unquote, urlencode, urlsplit
 
 from data import source_permissions as SP
 
 BASE = "https://api.upstox.com"
 ASSETS = "https://assets.upstox.com/market-quote/instruments/exchange/"
 TOKEN_ENV = "UPSTOX_ANALYTICS_TOKEN"
-CLIENT_VERSION = "upstox_client.v1"
+CLIENT_VERSION = "upstox_client.v2"
+API_HOST = "api.upstox.com"
 
 # Read-only market-data endpoints the Analytics Token supports (analytics-token page:
 # Market Quote, Historical Data, Market Information, Fundamentals, News; GET only).
@@ -67,6 +82,18 @@ _INSTRUMENT_FILES = frozenset({"NSE.json.gz", "BSE.json.gz", "complete.json.gz",
 STANDARD_LIMITS = ((1.0, 50), (60.0, 500), (1800.0, 2000))
 PACING_SHARE = 0.8
 MAX_CONSECUTIVE_429 = 3
+RETRY_AFTER_MAX_BLOCK_S = 300.0     # a longer Retry-After opens the circuit instead of blocking the caller
+
+# Per-field shapes, checked BEFORE a path is built (QT-04): a value can never carry another segment.
+_KEY_RE = re.compile(r"[A-Z0-9_]+\|[A-Za-z0-9 _&.\-]+")
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_EXCHANGE_RE = re.compile(r"[A-Z_]{2,16}")
+_ISIN_RE = re.compile(r"[A-Z]{2}[A-Z0-9]{9}[0-9]")
+_UNITS = frozenset({"minutes", "hours", "days", "weeks", "months"})
+_FUNDAMENTAL_KINDS = frozenset({"balance-sheet", "income-statement", "cash-flow", "corporate-actions", "key-ratios",
+                                "share-holdings", "company-profile", "competitors"})
+# Upstox's documented error codes look like UDAPI100011. Anything else is not exported verbatim.
+_ERROR_CODE_RE = re.compile(r"[A-Z][A-Z0-9_]{2,39}")
 
 
 class UpstoxRefused(RuntimeError):
@@ -82,6 +109,51 @@ class UpstoxError(RuntimeError):
 def _redact(text: str, token: str | None) -> str:
     text = re.sub(r"(?i)bearer\s+[A-Za-z0-9._\-]+", "Bearer <redacted>", str(text))
     return text.replace(token, "<redacted>") if token else text
+
+
+def _safe_code(raw: Any, token: str | None) -> str:
+    """An upstream error code only when it has the documented shape and carries no secret (QT-05)."""
+    if isinstance(raw, str) and _ERROR_CODE_RE.fullmatch(raw) and not (token and token in raw):
+        return raw
+    return "UNRECOGNISED_ERROR_CODE"
+
+
+def _field(name: str, value: Any, pattern: re.Pattern | frozenset) -> str:
+    text = str(value)
+    ok = text in pattern if isinstance(pattern, frozenset) else bool(pattern.fullmatch(text))
+    if not ok:
+        raise UpstoxRefused(f"invalid {name}")
+    return text
+
+
+def _iso_date(name: str, value: Any) -> str:
+    text = _field(name, value, _DATE_RE)
+    try:
+        datetime.strptime(text, "%Y-%m-%d")
+    except ValueError:
+        raise UpstoxRefused(f"invalid {name}") from None
+    return text
+
+
+def _interval(value: Any) -> int:
+    if isinstance(value, bool) or not isinstance(value, int) or not 1 <= value <= 999:
+        raise UpstoxRefused("invalid interval")
+    return value
+
+
+def _retry_after_seconds(value: Any, attempt: int) -> float:
+    """Seconds from a Retry-After header (delta-seconds or HTTP-date); else exponential backoff."""
+    if value:
+        try:
+            secs = float(value)
+        except (TypeError, ValueError):
+            try:
+                secs = (parsedate_to_datetime(str(value)) - datetime.now(timezone.utc)).total_seconds()
+            except (TypeError, ValueError, IndexError):
+                secs = float("nan")
+        if isfinite(secs):
+            return max(0.0, secs)
+    return 2.0 ** attempt
 
 
 def load_token(env: Mapping[str, str] | None = None, env_file: str | os.PathLike | None = None) -> str | None:
@@ -107,6 +179,9 @@ class RateLimiter:
     clock: Callable[[], float] = time.monotonic
     sleep: Callable[[float], None] = time.sleep
     _stamps: deque = field(default_factory=deque)
+    # Rate-limit circuit (QT-10), kept with the pacing state so that clients sharing a limiter share it.
+    consecutive_429: int = 0
+    cooldown_until: float = 0.0
 
     def acquire(self) -> float:
         """Block until a request fits every window at the pacing share; returns seconds waited."""
@@ -129,6 +204,17 @@ class RateLimiter:
             waited += delay
 
 
+_SHARED_LIMITER: RateLimiter | None = None
+
+
+def shared_limiter() -> RateLimiter:
+    """One limiter (pacing + circuit) per process for clients built without an explicit limiter."""
+    global _SHARED_LIMITER
+    if _SHARED_LIMITER is None:
+        _SHARED_LIMITER = RateLimiter()
+    return _SHARED_LIMITER
+
+
 @dataclass
 class Response:
     data: Any
@@ -145,10 +231,9 @@ class UpstoxClient:
             import requests
             session = requests.Session()
         self._s = session
-        self._limiter = limiter or RateLimiter()
+        self._limiter = limiter or shared_limiter()
         self._timeout = timeout
         self._max_retries = max_retries
-        self._consecutive_429 = 0
 
     # ------------------------------------------------------------ plumbing
     @staticmethod
@@ -160,47 +245,65 @@ class UpstoxClient:
         if not any(p.fullmatch(path) for p in _ALLOWED_PATHS):
             raise UpstoxRefused(f"not an allowlisted read-only market-data path: {path}")
 
+    def _open_circuit(self, seconds: float) -> None:
+        lim = self._limiter
+        lim.consecutive_429 = MAX_CONSECUTIVE_429
+        lim.cooldown_until = max(lim.cooldown_until, lim.clock() + seconds)
+
     def _get(self, path: str, params: Mapping[str, Any] | None = None, *, auth: bool = True) -> Response:
         if path.startswith("http"):
             raise UpstoxRefused("pass a path, not a URL")
-        self._check_path(path)
-        if self._consecutive_429 >= MAX_CONSECUTIVE_429:
-            raise UpstoxRefused("rate-limit circuit open: stop and wait for the windows to reset")
+        try:
+            self._check_path(path)
+        except UpstoxRefused as exc:
+            raise UpstoxRefused(_redact(str(exc), self._token)) from None
+        lim = self._limiter
+        if lim.consecutive_429 >= MAX_CONSECUTIVE_429:
+            if lim.clock() < lim.cooldown_until:
+                raise UpstoxRefused("rate-limit circuit open: wait for the cooldown deadline")
+            lim.consecutive_429 = MAX_CONSECUTIVE_429 - 1      # cooldown over: one probe; a 429 reopens at once
         if auth and not self._token:
             raise UpstoxRefused(f"no Analytics Token configured ({TOKEN_ENV})")
         # '|' in instrument keys is sent percent-encoded (%7C), as in Upstox's own examples.
         url = BASE + quote(path, safe="/_.-&") + (("?" + urlencode(params, safe=",")) if params else "")
+        parts = urlsplit(url)
+        if parts.scheme != "https" or parts.netloc != API_HOST or unquote(parts.path) != path or parts.fragment:
+            raise UpstoxRefused("prepared URL does not match the allowlisted path")
         SP.require(url)
         headers = {"Accept": "application/json"}
         if auth:
             headers["Authorization"] = f"Bearer {self._token}"
+        safe_params = {str(k): _redact(str(v), self._token) for k, v in (params or {}).items()}
         attempt = 0
         while True:
-            self._limiter.acquire()
+            lim.acquire()
             fetched_at = datetime.now(timezone.utc).isoformat()
             try:
-                resp = self._s.get(url, headers=headers, timeout=self._timeout)
+                resp = self._s.get(url, headers=headers, timeout=self._timeout, allow_redirects=False)
             except Exception as exc:
                 raise UpstoxError(_redact(f"{type(exc).__name__}: {exc}", self._token), code="TRANSPORT") from None
             body = resp.content or b""
-            prov = {"source_id": "upstox_api", "endpoint": path, "params": dict(params or {}),
+            prov = {"source_id": "upstox_api", "endpoint": _redact(path, self._token), "params": safe_params,
                     "http_status": resp.status_code, "fetched_at": fetched_at,
                     "body_sha256": hashlib.sha256(body).hexdigest(), "token_kind": "analytics" if auth else "none",
                     "client_version": CLIENT_VERSION}
+            if 300 <= resp.status_code < 400:
+                # Never followed: the destination was not checked against the allowlist or the limiter (QT-04).
+                raise UpstoxError(f"redirect refused (HTTP {resp.status_code})", status=resp.status_code,
+                                  code="REDIRECT_REFUSED", provenance=prov)
             if resp.status_code == 429:
-                self._consecutive_429 += 1
-                if self._consecutive_429 >= MAX_CONSECUTIVE_429 or attempt >= self._max_retries:
+                lim.consecutive_429 += 1
+                headers_in = getattr(resp, "headers", None) or {}
+                pause = _retry_after_seconds(headers_in.get("Retry-After"), attempt)
+                if (lim.consecutive_429 >= MAX_CONSECUTIVE_429 or attempt >= self._max_retries
+                        or pause > RETRY_AFTER_MAX_BLOCK_S):
+                    self._open_circuit(max(max(w for w, _ in lim.limits), pause))
                     raise UpstoxError("rate limited (HTTP 429); circuit opened", status=429, code="RATE_LIMITED",
                                       provenance=prov)
-                retry_after = resp.headers.get("Retry-After") if hasattr(resp, "headers") else None
-                try:
-                    pause = float(retry_after) if retry_after else 2.0 ** attempt
-                except ValueError:
-                    pause = 2.0 ** attempt
-                self._limiter.sleep(min(pause, 60.0))
+                lim.sleep(pause)                                # honoured in full, never shortened (QT-10)
                 attempt += 1
                 continue
-            self._consecutive_429 = 0
+            lim.consecutive_429 = 0
             try:
                 payload = json.loads(body.decode("utf-8")) if body else {}
             except ValueError:
@@ -208,7 +311,13 @@ class UpstoxClient:
                                   provenance=prov) from None
             if resp.status_code >= 400 or (isinstance(payload, dict) and payload.get("status") == "error"):
                 errs = payload.get("errors") if isinstance(payload, dict) else None
-                code = (errs[0].get("errorCode") if errs and isinstance(errs[0], dict) else "") or f"HTTP_{resp.status_code}"
+                first = errs[0] if isinstance(errs, list) and errs and isinstance(errs[0], dict) else None
+                if first is not None and first.get("errorCode") is not None:
+                    code = _safe_code(first.get("errorCode"), self._token)
+                elif errs is not None and first is None:
+                    code = "MALFORMED_ERROR_ENVELOPE"           # QT-11: typed, never a KeyError
+                else:
+                    code = f"HTTP_{resp.status_code}"
                 raise UpstoxError(_redact(f"Upstox error {code} on {path}", self._token), status=resp.status_code,
                                   code=code, provenance=prov)
             return Response(payload.get("data") if isinstance(payload, dict) and "data" in payload else payload, prov)
@@ -216,11 +325,14 @@ class UpstoxClient:
     # ------------------------------------------------------------ endpoints
     def historical_candles(self, instrument_key: str, unit: str, interval: int, to_date: str,
                            from_date: str | None = None) -> Response:
-        path = f"/v3/historical-candle/{instrument_key}/{unit}/{int(interval)}/{to_date}" + (f"/{from_date}" if from_date else "")
-        return self._get(path)
+        key, u, n = _field("instrument key", instrument_key, _KEY_RE), _field("unit", unit, _UNITS), _interval(interval)
+        to = _iso_date("to_date", to_date)
+        frm = _iso_date("from_date", from_date) if from_date else None
+        return self._get(f"/v3/historical-candle/{key}/{u}/{n}/{to}" + (f"/{frm}" if frm else ""))
 
     def intraday_candles(self, instrument_key: str, unit: str = "minutes", interval: int = 1) -> Response:
-        return self._get(f"/v3/historical-candle/intraday/{instrument_key}/{unit}/{int(interval)}")
+        key, u, n = _field("instrument key", instrument_key, _KEY_RE), _field("unit", unit, _UNITS), _interval(interval)
+        return self._get(f"/v3/historical-candle/intraday/{key}/{u}/{n}")
 
     def quotes(self, instrument_keys: Sequence[str], kind: str = "quotes", interval: str | None = None) -> Response:
         if kind not in ("quotes", "ohlc", "ltp"):
@@ -234,15 +346,16 @@ class UpstoxClient:
         return self._get(f"/v3/market-quote/{kind}", params)
 
     def holidays(self, date: str | None = None) -> Response:
-        return self._get("/v2/market/holidays" + (f"/{date}" if date else ""))
+        return self._get("/v2/market/holidays" + (f"/{_iso_date('date', date)}" if date else ""))
 
     def timings(self, date: str) -> Response:
-        return self._get(f"/v2/market/timings/{date}")
+        return self._get(f"/v2/market/timings/{_iso_date('date', date)}")
 
     def market_status(self, exchange: str = "NSE") -> Response:
-        return self._get(f"/v2/market/status/{exchange}")
+        return self._get(f"/v2/market/status/{_field('exchange', exchange, _EXCHANGE_RE)}")
 
     def fundamentals(self, isin: str, kind: str, **params) -> Response:
+        isin, kind = _field("ISIN", isin, _ISIN_RE), _field("fundamentals kind", kind, _FUNDAMENTAL_KINDS)
         return self._get(f"/v2/fundamentals/{isin}/{kind}", params or None)
 
     def news(self, instrument_keys: Sequence[str], page_number: int = 1, page_size: int = 20) -> Response:
@@ -262,14 +375,24 @@ class UpstoxClient:
         url = ASSETS + name
         SP.require(url)
         self._limiter.acquire()
-        resp = self._s.get(url, headers={"Accept": "application/octet-stream"}, timeout=self._timeout)
+        try:
+            resp = self._s.get(url, headers={"Accept": "application/octet-stream"}, timeout=self._timeout,
+                               allow_redirects=False)
+        except Exception as exc:
+            raise UpstoxError(_redact(f"{type(exc).__name__}: {exc}", self._token), code="TRANSPORT") from None
         body = resp.content or b""
         prov = {"source_id": "upstox_api", "endpoint": url, "http_status": resp.status_code,
                 "fetched_at": datetime.now(timezone.utc).isoformat(), "body_sha256": hashlib.sha256(body).hexdigest(),
                 "token_kind": "none", "client_version": CLIENT_VERSION}
         if resp.status_code != 200:
-            raise UpstoxError(f"instrument file {name}: HTTP {resp.status_code}", status=resp.status_code, provenance=prov)
-        return json.loads(gzip.decompress(body)), prov
+            code = "REDIRECT_REFUSED" if 300 <= resp.status_code < 400 else f"HTTP_{resp.status_code}"
+            raise UpstoxError(f"instrument file {name}: HTTP {resp.status_code}", status=resp.status_code, code=code,
+                              provenance=prov)
+        try:
+            return json.loads(gzip.decompress(body)), prov
+        except (OSError, EOFError, ValueError):
+            raise UpstoxError(f"instrument file {name} is not gzip JSON", status=200, code="PARSER_CHANGED",
+                              provenance=prov) from None
 
     def health(self) -> dict:
         """One cheap authenticated call; classified with data.egress, never raising."""
@@ -279,10 +402,12 @@ class UpstoxClient:
             self.market_status("NSE")
             return {"source": "upstox_api", "ok": True, "latency_s": round(time.monotonic() - t0, 3)}
         except UpstoxRefused as exc:
-            return {"source": "upstox_api", "ok": False, "class": "NOT_CONFIGURED_OR_REFUSED", "detail": str(exc)}
+            return {"source": "upstox_api", "ok": False, "class": "NOT_CONFIGURED_OR_REFUSED",
+                    "detail": _redact(str(exc), self._token)}
         except UpstoxError as exc:
-            return {"source": "upstox_api", "ok": False, "status": exc.status, "code": exc.code,
-                    "class": classify_failure(str(exc), status_code=exc.status)}
+            return {"source": "upstox_api", "ok": False, "status": exc.status,
+                    "code": _safe_code(exc.code, self._token),
+                    "class": classify_failure(_redact(str(exc), self._token), status_code=exc.status)}
 
 
 # ---------------------------------------------------------------- normalisers
@@ -290,13 +415,20 @@ def candles_to_rows(candles: Sequence[Sequence[Any]]) -> tuple[list[dict], list[
     """Upstox candle arrays -> rows (oldest first) and a list of integrity issues (never repaired here)."""
     rows, issues, seen = [], [], set()
     for c in candles or []:
-        if len(c) < 6:
-            issues.append(f"short candle {c!r}")
+        if not isinstance(c, (list, tuple)) or len(c) < 6:
+            issues.append(f"short candle {str(c)[:80]!r}")
             continue
         ts = str(c[0])
-        o, h, l, cl = (float(x) for x in c[1:5])
-        v = float(c[5]) if c[5] is not None else None
-        oi = float(c[6]) if len(c) > 6 and c[6] is not None else None
+        try:
+            o, h, l, cl = (float(x) for x in c[1:5])
+            v = float(c[5]) if c[5] is not None else None
+            oi = float(c[6]) if len(c) > 6 and c[6] is not None else None
+        except (TypeError, ValueError):
+            issues.append(f"unparseable candle at {ts[:40]!r}")
+            continue
+        if not all(isfinite(x) for x in (o, h, l, cl)):
+            issues.append(f"unparseable candle at {ts[:40]!r}")
+            continue
         if ts in seen:
             issues.append(f"duplicate timestamp {ts}")
             continue

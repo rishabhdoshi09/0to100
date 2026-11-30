@@ -892,7 +892,9 @@ def _acquire_pit(store: Store, d: date, source, state: dict | None = None, *,
                 rec = {"appId": app, "url": url, "http": item.status, "fetched_at": item.fetched_at}
                 _record_raw(store, "pit_xml", f"{app}-", item, rec, xmls, suffix=".xml.gz")
                 fetched += 1
-                if item.status != 200 or not _valid_pit_xml(item.body):
+                if item.status is None and str(item.error or "").startswith("SOURCE_PERMISSION_"):
+                    rec["error"] = item.error                 # the precise blocked-source reason (QT-06)
+                elif item.status != 200 or not _valid_pit_xml(item.body):
                     rec["error"] = "UNREADABLE_XML"
         if clock is not None and stop_at is not None and clock() > stop_at:
             problems.append("BUDGET_EXHAUSTED")          # QT-11: the last request finished after the deadline

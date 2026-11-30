@@ -881,3 +881,17 @@ def test_default_tick_makes_no_insider_request_and_says_so(tmp_path, monkeypatch
     assert {"log": "pit", "skipped": "DISABLED_PENDING_OWNER_DECISION_F1"} in rep["optional"]
     assert not (root / "receipts" / "pit").exists() or not any((root / "receipts" / "pit").iterdir())
     assert c.verify(root)["ok"]
+
+
+# ---------------------------------------------------------------- review 9 (QT-06)
+def test_pit_xml_receipt_keeps_the_permission_refusal_reason(tmp_path):
+    day = SESSIONS[0]
+    clock = Clock(evening(day))
+
+    class Refused(PitSource):
+        def archive(self, url):
+            return c.Fetched(url, None, b"", None, None, clock().isoformat(), "SOURCE_PERMISSION_UNRESOLVED:nse_web")
+
+    receipt = c._acquire_pit(_store(tmp_path), day, Refused(clock, [_pit_rows(1)]))
+    assert not receipt["complete"]
+    assert [x.get("error") for x in receipt["xmls"]] == ["SOURCE_PERMISSION_UNRESOLVED:nse_web"]

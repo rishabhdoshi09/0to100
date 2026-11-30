@@ -8,11 +8,17 @@ Built on ``data.upstox_client`` (read-only, Analytics Token, paced). This module
   by its SHA-256, plus ``manifest.jsonl`` with provenance and integrity issues.
   A run resumes from the manifest and never re-fetches a completed window;
 * **bounds**: a pilot (<= PILOT_MAX_REQUESTS) may run anywhere. Anything larger
-  is refused unless the store root is on the Expansion research archive and the
-  caller passes ``allow_bulk=True``. No bulk download is possible while the disk
-  is away;
-* **assembly**: windows are merged, and overlapping dates must agree exactly
-  (a conflict is reported, never resolved silently);
+  is refused unless the caller passes ``allow_bulk=True`` AND the store root is
+  on the mounted Expansion volume: a real mount point, on its own device, with
+  the destination on that device. A directory that merely has the expected
+  path while the disk is away does not qualify, and nothing is created before
+  the check (review QT-12);
+* **status**: ``EMPTY`` only for an explicit, well-formed empty candle array. A
+  response without a candle array, or with candles that cannot be parsed, is a
+  retryable ``ERROR`` with its raw body and provenance kept (QT-03);
+* **assembly**: windows are merged, and overlapping dates must agree exactly on
+  every retained field, open interest included (a conflict is reported, never
+  resolved silently; QT-09);
 * **validation**: Upstox daily closes are compared with the held NSE bhavcopy
   (same symbol and date), with the share of matching closes, the ratio pattern
   that reveals corporate-action adjustment, and sessions missing on either side.
@@ -31,6 +37,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterable, Sequence
 
+from core.atomic_io import atomic_write_bytes, atomic_write_text
 from data import upstox_client as U
 
 PILOT_MAX_REQUESTS = 400
@@ -70,13 +77,32 @@ def plan_chunks(instrument_key: str, unit: str, interval: int, start: date, end:
     return out
 
 
+def on_archive_volume(root: str | os.PathLike) -> bool:
+    """True only if ``root`` resolves onto the MOUNTED archive volume (not a same-named plain directory)."""
+    mount = Path(BULK_ROOT_PREFIX.rstrip("/"))
+    try:
+        if not os.path.ismount(mount):
+            return False
+        resolved = Path(root).resolve()
+        resolved.relative_to(mount.resolve())
+        probe = resolved
+        while not probe.exists():
+            probe = probe.parent
+        dev = os.stat(mount).st_dev
+        return os.stat(probe).st_dev == dev and dev != os.stat("/").st_dev
+    except (OSError, ValueError):
+        return False
+
+
 class Store:
-    """Append-only, content-addressed store of raw Upstox responses."""
+    """Append-only, content-addressed store of raw Upstox responses. Nothing is created until a write."""
 
     def __init__(self, root: str | os.PathLike):
         self.root = Path(root)
-        (self.root / "raw").mkdir(parents=True, exist_ok=True)
         self.manifest = self.root / "manifest.jsonl"
+
+    def _ensure(self) -> None:
+        (self.root / "raw").mkdir(parents=True, exist_ok=True)
 
     def records(self) -> list[dict]:
         if not self.manifest.exists():
@@ -87,19 +113,19 @@ class Store:
         return {r["chunk_id"] for r in self.records() if r.get("status") in ("OK", "EMPTY")}
 
     def put_raw(self, payload: dict) -> str:
-        body = json.dumps(payload, sort_keys=True).encode()
+        self._ensure()
+        body = json.dumps(payload, sort_keys=True, default=str).encode()
         sha = hashlib.sha256(body).hexdigest()
         path = self.root / "raw" / f"{sha}.json.gz"
         if not path.exists():
-            tmp = path.with_suffix(".tmp")
-            tmp.write_bytes(gzip.compress(body))
-            os.replace(tmp, path)
+            atomic_write_bytes(path, gzip.compress(body))
         return sha
 
     def get_raw(self, sha: str) -> dict:
         return json.loads(gzip.decompress((self.root / "raw" / f"{sha}.json.gz").read_bytes()))
 
     def append(self, record: dict) -> None:
+        self._ensure()
         with self.manifest.open("a", encoding="utf-8") as fh:
             fh.write(json.dumps(record, sort_keys=True, default=str) + "\n")
             fh.flush()
@@ -110,9 +136,9 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
             allow_bulk: bool = False) -> dict:
     todo = [c for c in chunks if c.chunk_id not in store.completed()]
     if len(todo) > PILOT_MAX_REQUESTS or max_requests > PILOT_MAX_REQUESTS:
-        if not (allow_bulk and str(store.root.resolve()).startswith(BULK_ROOT_PREFIX)):
+        if not (allow_bulk and on_archive_volume(store.root)):
             raise U.UpstoxRefused(f"{len(todo)} requests exceeds the pilot bound {PILOT_MAX_REQUESTS}: bulk acquisition "
-                                  f"needs allow_bulk and a store under {BULK_ROOT_PREFIX}")
+                                  f"needs allow_bulk and a store on the mounted volume {BULK_ROOT_PREFIX}")
     report = {"planned": len(chunks), "already_done": len(chunks) - len(todo), "requested": 0, "ok": 0, "empty": 0,
               "errors": {}, "stopped": ""}
     for c in todo:
@@ -135,10 +161,23 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
                 report["stopped"] = "RATE_LIMITED"
                 break
             continue
-        candles = (resp.data or {}).get("candles") or []
-        rows, issues = U.candles_to_rows(candles)
         sha = store.put_raw({"provenance": resp.provenance, "data": resp.data})
-        status = "OK" if rows else "EMPTY"
+        candles = resp.data.get("candles") if isinstance(resp.data, dict) else None
+        if not isinstance(candles, list):
+            # No candle array is not evidence of an empty window: retryable (QT-03).
+            rec.update(status="ERROR", code="MALFORMED_RESPONSE", raw_sha256=sha, provenance=resp.provenance)
+            store.append(rec)
+            report["errors"]["MALFORMED_RESPONSE"] = report["errors"].get("MALFORMED_RESPONSE", 0) + 1
+            continue
+        rows, issues = U.candles_to_rows(candles)
+        unusable = [i for i in issues if i.startswith(("short candle", "unparseable candle"))]
+        if unusable:
+            rec.update(status="ERROR", code="MALFORMED_CANDLES", n=len(rows), issues=issues, raw_sha256=sha,
+                       provenance=resp.provenance)
+            store.append(rec)
+            report["errors"]["MALFORMED_CANDLES"] = report["errors"].get("MALFORMED_CANDLES", 0) + 1
+            continue
+        status = "OK" if rows else "EMPTY"          # EMPTY: an explicit, well-formed empty array only
         rec.update(status=status, n=len(rows), first=rows[0]["date"] if rows else None,
                    last=rows[-1]["date"] if rows else None, issues=issues, raw_sha256=sha, provenance=resp.provenance)
         store.append(rec)
@@ -158,15 +197,25 @@ def assemble(store: Store, instrument_key: str, unit: str = "days", interval: in
             held = by_ts.get(row["timestamp"])
             if held is None:
                 by_ts[row["timestamp"]] = row
-            elif any(held[k] != row[k] for k in ("open", "high", "low", "close", "volume")):
+            elif any(held[k] != row[k] for k in ("open", "high", "low", "close", "volume", "oi")):
                 conflicts.append(f"{row['timestamp']}: windows disagree")
     return [by_ts[k] for k in sorted(by_ts)], conflicts
 
 
+class BhavConflict(ValueError):
+    """Two held files give different values for the same symbol and content date."""
+
+
 def _bhav_closes(bhav_dir: str | os.PathLike, symbol: str, series: str = "EQ") -> dict[str, tuple[float, float]]:
-    """{date: (close, prev_close)} for one symbol from held sec_bhavdata_full files (content-dated)."""
+    """{date: (close, prev_close)} for one symbol from held sec_bhavdata_full files (content-dated).
+
+    Files are keyed by the date INSIDE them. Two files that disagree for the same
+    symbol and date raise ``BhavConflict`` instead of the last file silently
+    winning (QT-09); identical duplicates are fine."""
     out: dict[str, tuple[float, float]] = {}
+    origin: dict[str, str] = {}
     for f in sorted(Path(bhav_dir).glob("*.csv")):
+        found = None
         try:
             with f.open(newline="", encoding="utf-8", errors="ignore") as fh:
                 rd = csv.DictReader(fh)
@@ -174,19 +223,34 @@ def _bhav_closes(bhav_dir: str | os.PathLike, symbol: str, series: str = "EQ") -
                 for row in rd:
                     if row.get("SYMBOL", "").strip() == symbol and row.get("SERIES", "").strip() == series:
                         d = datetime.strptime(row["DATE1"].strip(), "%d-%b-%Y").date().isoformat()
-                        out[d] = (float(row["CLOSE_PRICE"]), float(row["PREV_CLOSE"]))
+                        found = (d, (float(row["CLOSE_PRICE"]), float(row["PREV_CLOSE"])))
                         break
         except (OSError, ValueError, KeyError):
             continue
+        if found is None:
+            continue
+        d, value = found
+        if d in out and out[d] != value:
+            raise BhavConflict(f"{symbol} {d}: {origin[d]} gives {out[d]}, {f.name} gives {value}")
+        out.setdefault(d, value)
+        origin.setdefault(d, f.name)
     return out
+
+
+def _paise(x: float) -> int:
+    return int(round(x * 100))
 
 
 def validate_against_bhav(rows: Sequence[dict], bhav: dict[str, tuple[float, float]], *, tick: float = 0.05) -> dict:
     """Compare Upstox daily closes with exchange closes on common dates (no repair, no adjustment)."""
     up = {r["date"]: r["close"] for r in rows}
     common = sorted(set(up) & set(bhav))
-    match = [d for d in common if abs(up[d] - bhav[d][0]) <= tick + 1e-9]
-    ratios = sorted({round(bhav[d][0] / up[d], 4) for d in common if up[d] > 0 and abs(up[d] - bhav[d][0]) > tick})
+    # ONE predicate, in integer paise, decides both the match share and the mismatch set (QT-09).
+    tol = _paise(tick)
+    mismatched = [d for d in common if abs(_paise(up[d]) - _paise(bhav[d][0])) > tol]
+    bad = set(mismatched)
+    match = [d for d in common if d not in bad]
+    ratios = sorted({round(bhav[d][0] / up[d], 4) for d in mismatched if up[d] > 0})
     lo, hi = (min(bhav), max(bhav)) if bhav else (None, None)
     return {"common_dates": len(common), "close_match_share": round(len(match) / len(common), 4) if common else None,
             "mismatch_ratios": ratios[:12], "adjusted_suspected": bool(ratios),
@@ -225,9 +289,22 @@ def main(argv: Iterable[str] | None = None) -> int:
     import argparse
     ap = argparse.ArgumentParser(description="Bounded Upstox validation pilot (read-only; Analytics Token)")
     ap.add_argument("--root", required=True, help="store directory (small; pilot only)")
-    ap.add_argument("--bhav", default=str(Path(__file__).resolve().parents[2] / "logs" / "bhav"))
+    ap.add_argument("--bhav", default=None,
+                    help="directory of held sec_bhavdata_full CSVs (default: the runtime logs/bhav)")
     ap.add_argument("--max-requests", type=int, default=60)
     args = ap.parse_args(list(argv) if argv is not None else None)
+    if args.bhav is None:
+        from core.runtime_paths import logs_path
+        try:
+            args.bhav = str(logs_path("bhav"))
+        except RuntimeError as exc:
+            print(json.dumps({"error": "RUNTIME_ROOT_UNAVAILABLE", "detail": str(exc), "hint": "pass --bhav"}))
+            return 2
+    # The pilot exists to compare with the held exchange files: no requests are
+    # spent if there is nothing to compare against.
+    if not any(Path(args.bhav).glob("*.csv")):
+        print(json.dumps({"error": "NO_HELD_BHAVCOPY", "bhav": args.bhav, "hint": "pass --bhav <dir of held CSVs>"}))
+        return 2
     client = U.UpstoxClient()
     health = client.health()
     print(json.dumps({"health": health}))
@@ -241,9 +318,12 @@ def main(argv: Iterable[str] | None = None) -> int:
         entry = {"key": key, "rows": len(rows), "first": rows[0]["date"] if rows else None,
                  "last": rows[-1]["date"] if rows else None, "conflicts": conflicts[:5]}
         if sym and rows:
-            entry["vs_held_bhavcopy"] = validate_against_bhav(rows, _bhav_closes(args.bhav, sym))
+            try:
+                entry["vs_held_bhavcopy"] = validate_against_bhav(rows, _bhav_closes(args.bhav, sym))
+            except BhavConflict as exc:
+                entry["vs_held_bhavcopy"] = {"error": f"BHAV_CONFLICT: {exc}"}
         out["series"][label] = entry
-    (Path(args.root) / "pilot_report.json").write_text(json.dumps(out, indent=1, default=str))
+    atomic_write_text(Path(args.root) / "pilot_report.json", json.dumps(out, indent=1, default=str))
     print(json.dumps(out, indent=1, default=str))
     return 0
 

@@ -141,3 +141,87 @@ def test_denominator_is_kept_and_no_learning_claim_before_the_minimum(tmp_path):
     assert ev["horizons"]["5"]["learning_claim_allowed"] is False and "36" in ev["horizons"]["5"]["learning_claim_rule"]
     assert ev["horizons"]["1"]["learning_claim_allowed"] is False
     assert "no selection" in ev["promotion"]
+
+
+# ---------------------------------------------------------------- review 9 (QT-01/02)
+def test_publication_crossing_open_is_inadmissible(tmp_path, monkeypatch):
+    """QT-01: a run that starts before the open but publishes after it is not scored."""
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    ledger = tmp_path / "ledger"
+
+    class Clock(datetime):
+        current = datetime(2026, 12, 1, 3, 44, tzinfo=timezone.utc)          # 09:14 IST
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    link = sh.os.link
+
+    def late_link(*args, **kwargs):
+        Clock.current = datetime(2026, 12, 1, 3, 46, tzinfo=timezone.utc)    # 09:16 IST
+        return link(*args, **kwargs)
+
+    monkeypatch.setattr(sh, "datetime", Clock)
+    monkeypatch.setattr(sh.os, "link", late_link)
+    sh.run(c, ledger)
+    _outcome(c, session, 1, ["2026-12-01"], {f"S{i:02d}": i / 100 for i in range(40)})
+    ev = sh.evaluate(c, ledger)["horizons"]["1"]
+    assert ev["formations"] == [] and ev["skipped"]["committed_after_window_open"] == 1
+
+
+def test_prediction_without_a_bound_receipt_is_not_scored(tmp_path):
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    ledger = tmp_path / "ledger"
+    sh.run(c, ledger, now=datetime(2026, 11, 30, 15, tzinfo=timezone.utc))
+    _outcome(c, session, 1, ["2026-12-01"], {f"S{i:02d}": i / 100 for i in range(40)})
+    receipt = ledger / "receipts" / f"{session}.json"
+    body = json.loads(receipt.read_text())
+    receipt.unlink()
+    ev = sh.evaluate(c, ledger)["horizons"]["1"]
+    assert ev["formations"] == [] and ev["skipped"]["publication_unverified"] == 1
+    receipt.write_text(json.dumps(body | {"prediction_sha256": "0" * 64}))   # bound to other bytes
+    ev = sh.evaluate(c, ledger)["horizons"]["1"]
+    assert ev["formations"] == [] and ev["skipped"]["publication_unverified"] == 1
+
+
+def _no_entry_outcome(c, session):
+    _outcome(c, session, 5, ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"],
+             {f"S{i:02d}": None for i in range(40)})
+    path = c / "outcomes" / session / "h05.json"
+    outcome = json.loads(path.read_text())
+    for row in outcome["rows"]:
+        row["status"] = "NO_ENTRY"
+    outcome["counts"] = {"NO_ENTRY": 40}
+    path.write_text(json.dumps(outcome))
+
+
+def test_unscorable_formation_does_not_unlock_claim(tmp_path, monkeypatch):
+    """QT-02: formations with no scored names keep coverage counts but never count toward a claim."""
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    ledger = tmp_path / "ledger"
+    monkeypatch.setitem(sh.MIN_FORMATIONS_FOR_CLAIM, 5, 1)
+    sh.run(c, ledger, now=NOW)
+    _no_entry_outcome(c, session)
+    result = sh.evaluate(c, ledger)["horizons"]["5"]
+    assert result["summary"] == {}
+    assert result["learning_claim_allowed"] is False
+    assert result["scoreable_formations"] == 0 and result["claim_status"] == "INSUFFICIENT"
+    f = result["formations"][0]
+    assert f["scoreable"] is False and f["outcome_status_counts"] == {"NO_ENTRY": 40} and f["eligible"] == 40
+
+
+def test_baselines_alone_never_grant_a_learning_claim(tmp_path, monkeypatch):
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    ledger = tmp_path / "ledger"
+    monkeypatch.setitem(sh.MIN_FORMATIONS_FOR_CLAIM, 5, 1)
+    sh.run(c, ledger, now=NOW)
+    _outcome(c, session, 5, ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"],
+             {f"S{i:02d}": i / 100 for i in range(40)})
+    result = sh.evaluate(c, ledger)["horizons"]["5"]
+    assert result["scoreable_formations"] == 1 and result["sample_sufficient"] is True
+    assert result["learning_claim_allowed"] is False and result["claim_status"] == "NO_LEARNER_REGISTERED"

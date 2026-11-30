@@ -132,7 +132,11 @@ filings.
 - The copyright clause permits downloading "for personal, non-commercial or
   educational purpose".
 - The acquisition *method* (automation) conflicts with the Terms of Use.
-- **Allowed:** continued private, non-redistributed analysis.
+- **Unresolved:** continued private, non-redistributed analysis of these
+  copies. The quoted clause covers *downloading* for the stated purposes; it
+  does not say that copies acquired by automation may go on being used, and
+  whether trading research is "non-commercial" is decision D2 below. Until D2,
+  use is limited to the analyses already scoped (correction, review QT-13).
 - **Not allowed:** new automated acquisition, uploads, or sharing.
 
 **Your confirmation is needed (decision D2).** Is research for your own trading

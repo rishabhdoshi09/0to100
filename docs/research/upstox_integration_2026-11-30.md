@@ -69,7 +69,9 @@ suspension".
 ## Can Upstox extend QuantTerm's qualified history? What the evidence allows
 
 **What it can add:**
-- Daily prices back to 2000 for every ISIN Upstox still serves.
+- Daily prices from **January 2000 at most**: that is the endpoint's documented
+  start, not measured coverage. Coverage is reported per instrument by the
+  pilot; any one key may start later or have gaps (correction, review QT-13).
 - ISIN-keyed series, so a ticker rename does not break the series.
 - Dated corporate actions, which could give dividend-inclusive returns.
 - Index candles (Nifty 50, Nifty 500, India VIX, and many sector indices).
@@ -101,7 +103,9 @@ predictive look is involved, and PIVOT-02 is untouched.**
 
 ## The validation pilot (bounded; ready; needs the token)
 
-`python -m research.sources.upstox_history --root <small dir> --max-requests 60`
+`python -m research.sources.upstox_history --root <small dir> --bhav /Users/apple/0to100/logs/bhav --max-requests 60`
+
+(`--bhav` names the held exchange files explicitly: with no CSVs there, the pilot stops before any request.)
 
 **Scope:** 11 fixed instruments, daily from 2000 to today, **33 requests**, well
 under every limit:

@@ -51,3 +51,24 @@ def test_collector_http_source_never_contacts_a_paused_source(monkeypatch):
     assert got.status is None and got.error == "SOURCE_PERMISSION_UNRESOLVED:nse_web"
     got = src.api("https://www.nseindia.com/api/corporates-pit-gg", {"index": "equities"})
     assert got.error == "SOURCE_PERMISSION_UNRESOLVED:nse_web"
+
+
+# ---------------------------------------------------------------- review 9 (QT-06/13)
+def test_pit_archive_follows_nse_web_override():
+    """QT-06: the collector's own PIT XML host is registered, paused by default, released by the override."""
+    from research.prospective import collector as c
+
+    url = c.PIT_XML_PREFIX + "IT_WebXMLFile_1000.xml"
+    assert SP.decision(url, allow=frozenset())[:2] == (False, "nse_web")
+    assert SP.decision(url, allow=frozenset({"nse_web"}))[:2] == (True, "nse_web")
+
+
+def test_route_docs_qualify_permission_and_coverage():
+    """QT-13: the route documents claim no more than their quoted evidence."""
+    from pathlib import Path
+
+    docs = Path(__file__).resolve().parents[1] / "docs" / "research"
+    f1 = (docs / "f1_data_routes_2026-11-30.md").read_text()
+    upstox = (docs / "upstox_integration_2026-11-30.md").read_text()
+    assert "**Allowed:** continued private, non-redistributed analysis" not in f1
+    assert "back to 2000 for every ISIN" not in upstox
