@@ -454,7 +454,7 @@ def seed_cutoff(start: date) -> datetime:
 
 def seed(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
          max_requests: int | None = None, now: datetime | None = None, guard=host_guard,
-         clock=None, progress_every: int = 200) -> dict:
+         clock=None, progress_every: int = 200, max_keys: int | None = None) -> dict:
     """One-time, resumable history seed from Upstox daily candles, every row labelled BACKFILL_NOT_PROSPECTIVE.
 
     * **Planned once**: PLAN.json (write-once) fixes the window, the master (held
@@ -494,6 +494,10 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
         source = source or UpstoxEodSource()
         master_rows, _ = source.instrument_master()
         master = ordinary_master(master_rows)
+        if max_keys is not None:                        # rehearsal only: refused on a live (non-test) root
+            if not ephemeral_test:
+                raise c.CollectorIntegrityError("max_keys is for rehearsals on an --ephemeral-test root")
+            master = master[:max_keys]
         plan = None
     keys = [REFERENCE_KEY] + [m["instrument_key"] for m in master]
     allowance = max(10, int(len(keys) * SEED_RETRY_ALLOWANCE_SHARE))
@@ -511,6 +515,7 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
         msha = _store_raw(store, ("raw", "master"), master)
         plan = {"as_of": str(as_of), "from": (as_of - timedelta(days=SEED_DAYS)).isoformat(), "master_sha256": msha,
                 "keys_sha256": c._sha(c._enc(keys)), "cap": cap, "label": SEED_LABEL, "master_wire": 1,
+                "rehearsal_max_keys": max_keys,
                 "planned_at": clock().isoformat()}
         c.write_once(plan_f, c._enc(plan))
     index_f = store.p("raw", "seed", "index.jsonl")
@@ -1042,7 +1047,7 @@ def refresh_corporate_actions(store: UpstoxStore, source, now: datetime, budget:
 
 # ----------------------------------------------------------------------- tick --
 def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False,
-         min_free_bytes: int = 2 * 1024**3, upkeep_budget: int = CA_PER_TICK) -> dict:
+         min_free_bytes: int = 2 * 1024**3, upkeep_budget: int = CA_PER_TICK, shadow_root=None) -> dict:
     root = _root(root, ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
     source = source or UpstoxEodSource()
@@ -1165,6 +1170,14 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                     res = {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, **res}
                 c.write_once(out, c._enc(res))
                 report["matured"].append({"date": str(d), "h": h, "status": res["status"]})
+        if shadow_root is not None:
+            # Shadow predictions right after the freeze, into a ledger OUTSIDE this root (never written here).
+            # A ledger failure is reported and never blocks collection.
+            try:
+                from research.prospective import shadow_upstox
+                report["shadow"] = shadow_upstox.run(root, shadow_root, now=now if ephemeral_test else None)
+            except Exception as exc:
+                report["errors"].append(f"SHADOW: {type(exc).__name__}: {str(exc)[:160]}")
         status = summarize(store)
         status["last_tick"] = report
         atomic_write_text(root / "status.json", json.dumps(status, indent=1, default=str))
@@ -1280,6 +1293,8 @@ def main(argv=None) -> int:
                             help="the owner approved this one-time bulk acquisition (~3,000 requests)")
         if name == "tick":
             sp.add_argument("--min-free-gib", type=float, default=3.0)
+            sp.add_argument("--shadow-root", default=None,
+                            help="write shadow predictions to this ledger root (outside the collector root)")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         out = init(a.root, start=date.fromisoformat(a.start), ephemeral_test=a.ephemeral_test)
@@ -1287,7 +1302,8 @@ def main(argv=None) -> int:
         out = seed(a.root, as_of=date.fromisoformat(a.as_of), owner_approved=a.owner_approved_seed,
                    ephemeral_test=a.ephemeral_test)
     elif a.cmd == "tick":
-        out = tick(a.root, ephemeral_test=a.ephemeral_test, min_free_bytes=int(a.min_free_gib * 1024**3))
+        out = tick(a.root, ephemeral_test=a.ephemeral_test, min_free_bytes=int(a.min_free_gib * 1024**3),
+                   shadow_root=a.shadow_root)
     elif a.cmd == "status":
         root = _root(a.root, ephemeral_test=a.ephemeral_test)
         f = root / "status.json"

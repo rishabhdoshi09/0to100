@@ -6,7 +6,8 @@
 
   Replace __CODE__ with the frozen reviewed checkout (git worktree add -\-detach
   at the approved SHA) and __ROOT__ with the approved durable root on internal
-  APFS (never /tmp, never /Volumes).
+  APFS (never /tmp, never /Volumes). __SHADOW__ is the shadow-prediction
+  ledger root, a sibling of __ROOT__ and never inside it.
 
   The Analytics Token is read from the host .env named by QT_HOST_ENV_FILE; it
   is never written into this file. Only upstox_api is contacted (GET-only,
@@ -31,6 +32,8 @@
     <string>__ROOT__</string>
     <string>--min-free-gib</string>
     <string>3</string>
+    <string>--shadow-root</string>
+    <string>__SHADOW__</string>
   </array>
   <key>WorkingDirectory</key>
   <string>__CODE__</string>

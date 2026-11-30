@@ -99,25 +99,45 @@ UNRESOLVED_CA_UNAVAILABLE five sessions later, never OK.
   the Upstox collector only: `fullpanel` is not changed, because its source is
   bound into panel builder digests.
 | U5b Independent review | Codex review of 6c648362..f1683377: 10 findings, 9 reproduced and fixed, 1 already fixed (`docs/audits/2026-11-30-gpt-crossreview-cycle8.md`) | **Passed** |
-| U6 Owner: "approve A2-b collector" | — | Not requested |
-| U7 Owner: "approve Upstox seed" | One-time bulk, about 3,016 requests (about 40 min paced), about 15 MB, internal SSD | Not requested |
+| U6 Owner: "approve A2-b collector" | Owner, 30 Nov 21:40 IST: approved **conditionally** on U1–U7, the morning follow-up, exact-SHA CI, a final-code rehearsal, a verified seed, memory, storage, stable power, correct launchd, integrity verification | **Conditionally approved** |
+| U7 Owner: "approve Upstox seed" | Owner, 30 Nov 21:40 IST: one-time, bounded, about 260 sessions, after the data-quality and host-resource gates. Plan: 3,016 keys plus the master; cap = plan + 1% retry allowance (3,047); 261 sessions retained | **Conditionally approved** |
+| U8 Shadow ledger | `research/prospective/shadow_upstox.py`: own spec, outside the collector root, run inside each tick after the freeze | Built, tested (7 tests) |
 
 ## Execute (only after U1–U7)
+
+**Planned start: Tue 1 Dec 2026**, the earliest session that can be collected
+after every gate.
+- Upstox serves a session's daily candle only after the evening, so the seed
+  can end at 30 Nov only when fetched on the morning of 1 Dec.
+- A seed fetched on the start day is allowed if it finishes before the start
+  session's 16:30 acquisition.
+- The return from the last seeded session (30 Nov) to the first live one
+  (1 Dec) is always withheld as SEED_BOUNDARY.
+- The 1 Dec freeze is made after its close and before the 2 Dec open. Nothing
+  is backdated.
+- If any gate fails on 1 Dec, the start moves to the next session after the
+  failure is resolved. An unused root is simply re-initialised with the new
+  start.
 
 ```zsh
 SHA=<deploy SHA with U4 green>
 NEW=/Users/apple/QuantTermResearch/code-${SHA:0:8}
 git -C /Users/apple/0to100 worktree add --detach $NEW $SHA
 ROOT=/Users/apple/QuantTermResearch/prospective-upstox
-START=<the next session whose 09:00 deadline is at least a day away>
+SHADOW=/Users/apple/QuantTermResearch/shadow-upstox
+START=2026-12-01
 cd $NEW
-QT_HOST_ENV_FILE=/Users/apple/0to100/.env /Users/apple/0to100/.venv/bin/python -m research.prospective.upstox_collector init --root $ROOT --start $START
-# U7, a separate approval: the one-time bulk seed (ends the day before START)
-QT_HOST_ENV_FILE=/Users/apple/0to100/.env /Users/apple/0to100/.venv/bin/python -m research.prospective.upstox_collector seed --root $ROOT --as-of <day before START> --owner-approved-seed
+PY=/Users/apple/0to100/.venv/bin/python; export QT_HOST_ENV_FILE=/Users/apple/0to100/.env
+$PY -m research.prospective.upstox_collector init --root $ROOT --start $START
+# U7: the one-time seed, after the morning follow-up passes, finishing before 16:30 IST on START.
+# Resumable: on a pause (power, swap, disk, rate limit) run the same command again.
+$PY -m research.prospective.upstox_collector seed --root $ROOT --as-of 2026-11-30 --owner-approved-seed
+$PY -m research.prospective.upstox_collector verify --root $ROOT          # must be ok before launchd
 PL=~/Library/LaunchAgents/com.quantterm.research.prospective-upstox.plist
-sed -e "s#__CODE__#$NEW#g" -e "s#__ROOT__#$ROOT#g" $NEW/deploy/launchd/com.quantterm.research.prospective-upstox.plist > $PL
-launchctl bootstrap gui/$(id -u) $PL
-# check: first tick exit 0; `python -m research.prospective.upstox_collector verify --root $ROOT` -> ok
+sed -e "s#__CODE__#$NEW#g" -e "s#__ROOT__#$ROOT#g" -e "s#__SHADOW__#$SHADOW#g" \
+    $NEW/deploy/launchd/com.quantterm.research.prospective-upstox.plist > $PL
+plutil -lint $PL && launchctl bootstrap gui/$(id -u) $PL
+# check: the first tick after 16:30 acquires START, freezes, writes the shadow prediction; verify -> ok
 ```
 
 **Constraints when running it:**

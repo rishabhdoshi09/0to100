@@ -599,3 +599,31 @@ def test_a_seed_on_the_start_day_must_finish_before_its_acquisition(tmp_path):
     out = X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
                  clock=lambda: next(times), guard=None)
     assert out["complete"] is False and out["paused"] == "START_CUTOFF"
+
+
+
+def test_tick_writes_shadow_predictions_after_the_freeze_outside_the_root(tmp_path, monkeypatch):
+    from research.prospective import shadow_upstox as su
+    monkeypatch.setitem(su.SPEC, "first_session", str(PROSPECTIVE[0]))
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    clock.t = evening(PROSPECTIVE[0])
+    rep = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0,
+                 upkeep_budget=500, shadow_root=tmp_path / "shadow")
+    assert rep["shadow"]["written"] == [str(PROSPECTIVE[0])] and rep["errors"] == []
+    pred = json.loads((tmp_path / "shadow" / "predictions" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert pred["eligible"] == LIQUID and pred["models"]["B4_reversal_5"]["predicted"] == LIQUID
+    assert not any(p.name == "predictions" for p in root.rglob("*"))
+    bad = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0,
+                 shadow_root=root / "inside")                                 # refused, reported, not fatal
+    assert any(e.startswith("SHADOW:") for e in bad["errors"])
+
+
+def test_rehearsal_key_limit_is_refused_on_a_live_root(tmp_path, monkeypatch):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    monkeypatch.setattr(c, "check_root", lambda path, **kw: path)
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    with pytest.raises(c.CollectorIntegrityError, match="rehearsals"):
+        X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, now=clock.t, guard=None,
+               max_keys=5)

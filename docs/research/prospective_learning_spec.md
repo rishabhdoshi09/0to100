@@ -94,3 +94,42 @@ not a new engine.
 **State:** zero predictions so far. The first covered freeze (30 Nov) was never
 made, because the collector was paused before its evening tick. That is
 recorded as a gap, not a failure.
+
+## The Upstox series ledger (30 Nov, before its first freeze)
+
+`research/prospective/shadow_upstox.py` is a **separate spec and ledger** for
+`prospective-eod-upstox/1`. It is never pooled with the NSE ledger above.
+- **Registration:** first session 2026-12-01.
+- **Same discipline:**
+  - write-once, outside the collector root;
+  - a publication receipt read after linking;
+  - scored only if published before 09:15 IST of the window's first session;
+  - non-overlapping formations;
+  - the full denominator kept.
+- **Models:** B0–B4 as above, keyed by ISIN, plus D1 (`vol_60` rank as a
+  downside predictor, p_down 0.05–0.15). Every prediction records feature
+  availability.
+- **Measures per horizon (1, 5, 20, 60):**
+  - rank IC and its null band;
+  - quintile spread;
+  - Brier skill and reliability bins;
+  - expected-excess MSE skill against the zero forecast, from the fixed map
+    e_h = 0.005·√h·(2·rank − 1);
+  - downside AUC (bottom-decile outcome) and D1 Brier skill;
+  - top-quintile and top-5 net of the collector's cost, against the basket;
+  - missing-outcome share.
+- **Learner L1:** ridge on centred feature ranks, α = 10, 15 features, refit
+  monthly.
+  - **Training:** only on h=5 outcomes whose window ended before the month
+    began.
+  - **Activation:** predicts only after **36 non-overlapping** matured h=5
+    formations (about October 2027). It is INACTIVE until then.
+  - **Coefficients:** written once, named by hash.
+- **Claim:** `LEARNING_ADDS_INFORMATION` only with ≥ 36 paired scoreable
+  formations and one-sided 95% moving-block bootstrap lower bounds of
+  mean(IC_L1 − IC_B1) > 0 and mean(IC_L1 − IC_B2) > 0. Otherwise:
+  - `NO_ACTIVE_LEARNER`;
+  - `INSUFFICIENT`;
+  - `NO_IMPROVEMENT`.
+- **Scheduling:** runs inside each collector tick, right after the freeze
+  (`--shadow-root`). A ledger failure is reported and never blocks collection.
