@@ -225,7 +225,7 @@
    "id": "O8-RECOVERY-PREP",
    "workstream": "E",
    "status": "FINDINGS_RECORDED",
-   "notes": "docs/runbooks/2026-11-29-recovery-prep-findings.md: RPEL book position has no OMS/protection lineage in the 27 Nov snapshot; the 3 ORPHANED RPEL plans are August artefacts; freeze index stale; 0 RUNNING jobs."
+   "notes": "docs/runbooks/2026-11-29-recovery-prep-findings.md: RPEL book position has no OMS/protection lineage in the 27 Nov snapshot; the 3 ORPHANED RPEL plans are August artefacts; freeze index stale; 0 RUNNING jobs. CORRECTION 30 Nov: the PaperBook RPEL row DOES carry stop 1,744.5 / target 2,316.1 (= journal); the journal cycle used adapter 'paper' with no OMS order or intent id; protection reconstruction withdrawn as unnecessary; OMS_LINEAGE_MISSING stays open pending the current production copy."
   },
   {
    "id": "H-INS-02",

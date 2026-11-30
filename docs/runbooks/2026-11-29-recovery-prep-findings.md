@@ -74,3 +74,39 @@ current production copy and your words per the 22 Nov runbook.
    as stale, never reused.
 4. **One stage at a time.** Each step runs on a disposable copy first, then
    waits for your words on the current production copy (22 Nov runbook).
+
+## Correction (30 Nov 2026, same disposable copy, read-only)
+
+**The 29 Nov table above is wrong about the book row.** The PaperBook RPEL row
+**does** carry `stop_price 1744.5` and `target_price 2316.1`, identical to the
+decision journal. The earlier read searched for `stop` and `target` keys and
+missed the `_price` names. The row also carries:
+- `max_holding_days 20`, `bars_held 5`, `last_marked_session 2026-11-20`;
+- `risk_amount ₹382.16`, with approved risk 0.38%;
+- `paper_intent_id TradeIntent-210e40c14a38fd4f`;
+- strategy `QT_RECO_ENSEMBLE`.
+
+**Lineage found on the copy:**
+- the decision freeze `dec_8d443a…` in `counterfactuals.jsonl.freeze.db`;
+- one `feature_store.db` observation;
+- the journal cycle, which records `adapter: "paper"` and no OMS order or
+  intent id.
+
+The intent id appears **only** in the book row. `orders.db` has no RPEL order.
+
+**What this changes:**
+1. **No protection reconstruction is needed for the paper book.** Its exit levels
+   are present, with provenance, in the book and the journal. The
+   `RECONSTRUCTED_FROM_DECISION_JOURNAL` plan described above is withdrawn as
+   unnecessary, and nothing should be written to the book's exit fields.
+2. **The absence of an OMS order may be the execution path, not lost records.**
+   The cycle ran on the plain paper adapter. Whether the institutional OMS
+   pipeline (`research/auto_research/providers.py`) should have been active for
+   this engine on 11 Nov is the open reconciliation question. It is answered
+   from the **current** production copy (runtime state), not inferred here.
+   `OMS_LINEAGE_MISSING` stays as an open, visible item.
+3. **Unchanged:**
+   - The August ORPHANED plans are stale and reconciled separately.
+   - The freeze-index repair stays index-only.
+   - Every production step still needs a verified current production copy and
+     your words.
