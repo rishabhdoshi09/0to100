@@ -52,3 +52,28 @@ in-sample.
 
 Earliest possible information claim: about October 2027 (h=5). Until then the
 scorecard keeps "Learning: no genuine evidence".
+
+## Shadow prediction ledger (added 30 Nov, before the first freeze)
+
+`research/prospective/shadow.py` puts the baselines above into a ledger. It is
+not a new engine.
+- **Models** (spec sha256 `1e5b0032…`): B0 no skill; B1 `mom_12_1`; B2 `dist_52wh`; plus B3 low `vol_60`
+  and B4 5-session reversal, reported only.
+- **What each model writes per freeze:**
+  - a rank;
+  - a fixed a-priori probability of beating the basket,
+    p = 0.5 + 0.2 × (rank − 0.5), so p lies between 0.4 and 0.6;
+  - the spec hash, the code hash, the freeze hash, and the time it was made;
+  - the horizons that had **already** matured when it was written.
+- **Only prediction-before-outcome pairs are scored.** A pair whose outcome
+  already existed is never evaluated.
+- **Rules:** the ledger is write-once and lives outside the collector root,
+  which it never writes. It refuses freezes before 30 Nov and refuses to
+  continue under a changed spec.
+- **Scoring:** rank IC with its null band, quintile spread, and Brier skill
+  against B0, on non-overlapping formations per horizon.
+- **The learner** (ridge, monthly refit) writes into this ledger under its own
+  model id once at least 36 h=5 formations have matured. Until then only the
+  fixed baselines run.
+- **Running it** is a manual read of the collector. Scheduling it beside the
+  collector is part of the A2 package and is not done.

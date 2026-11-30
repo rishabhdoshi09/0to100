@@ -218,8 +218,8 @@
    "id": "L1-LEARNING-FEED",
    "workstream": "B",
    "status": "DONE_PREP",
-   "notes": "research/prospective/learning_feed.py feeds matured collector outcomes into economic_ranking as PROSPECTIVE_COUNTERFACTUAL (estimate yes, fit_fixture refused).",
-   "next_task": "After >= 3 non-overlapping matured formations: run estimate() on the live root and record; no authority."
+   "notes": "research/prospective/learning_feed.py feeds matured collector outcomes into economic_ranking as PROSPECTIVE_COUNTERFACTUAL (estimate yes, fit_fixture refused). + research/prospective/shadow.py (30 Nov): frozen shadow-prediction ledger, fixed baselines B0-B4 (spec 1e5b0032), write-once outside the collector root, only prediction-before-outcome pairs scored (rank IC, quintile spread, Brier skill vs B0).",
+   "next_task": "After tonight's freeze is verified: run shadow.run once (manual) so the first prediction exists before Tuesday's h=1 maturation; scheduling is part of A2."
   },
   {
    "id": "O8-RECOVERY-PREP",
