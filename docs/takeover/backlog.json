@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 4: open-source study)",
+ "updated": "2026-11-30 (cycle 5)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -322,9 +322,9 @@
   {
    "id": "D-FUND-01",
    "workstream": "A",
-   "status": "OWNER_DECISION",
-   "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders.",
-   "next_task": "Owner approval (A1), then paced write-once acquisition to Expansion + parser."
+   "status": "BLOCKED_SOURCE_TERMS",
+   "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders. NSE Terms of Use prohibit systematic automated collection (docs/research/source_permissions_2026-11-30.md); bulk acquisition not started; parser pilot uses the 878 held filings.",
+   "next_task": "Owner decision F1: NSE research-data request / licensed feed / manual; then acquire through that channel only."
   },
   {
    "id": "H-SUE-01",
@@ -346,6 +346,12 @@
    "workstream": "E",
    "status": "DONE",
    "notes": "Codex review 752d5067..203ff2cb: 11 findings (QT-01..11) reproduced by tests and fixed in 11fc6a49."
+  },
+  {
+   "id": "F1-SOURCE-TERMS",
+   "workstream": "C",
+   "status": "OWNER_DECISION",
+   "notes": "NSE ToU prohibits automated collection; copyright permits personal non-commercial download; disclaimer allows research data <=2GB free under SEBI 20-Dec-2024 circular governed by NSE terms. Affects D-FUND-01 and existing automated access (collector, backfills, product refreshes)."
   }
  ],
  "active_services": {

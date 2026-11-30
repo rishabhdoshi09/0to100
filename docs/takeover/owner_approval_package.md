@@ -1,5 +1,24 @@
 # Owner approval package — 29 Nov 2026
 
+## ⚠ Decision F1 (30 Nov): NSE terms prohibit automated data collection
+
+NSE's Terms of Use prohibit "systematic or automated data collection activities
+(including scraping, data mining, data extraction and data harvesting)". The
+full evidence is in [source permissions](../research/source_permissions_2026-11-30.md).
+- **A1 bulk XBRL acquisition was not started.**
+- **The approved collector was left running.** Stopping it would lose today's
+  first freeze.
+- **No automated collection was expanded.**
+
+Please choose a route for fundamentals:
+- (a) an NSE research-data request (SEBI 20 Dec 2024 framework, ≤ 2 GB free);
+- (b) a licensed feed, which is a purchase;
+- (c) manual downloads only.
+
+Also decide whether existing automated access (collector, product refreshes)
+continues under your risk acceptance, pauses, or moves to an authorized channel.
+
+
 ## Cycle 3 status (read this first)
 
 **Decided earlier:**
