@@ -30,6 +30,12 @@ HISTORY = [h for h in HISTORY if h < SESSIONS[0]]
 ALL = HISTORY + SESSIONS
 
 
+
+@pytest.fixture(autouse=True)
+def _pit_log_enabled(monkeypatch):
+    """The suite exercises the successor insider log; production default leaves it off (F1)."""
+    monkeypatch.setenv("QT_COLLECTOR_PIT_LOG", "1")
+
 def _price(i, k):
     return round(100 + i * 0.5 + (k % 7) * 0.3 + (i % 5) * 0.1 * (k % 3), 2)
 
@@ -844,3 +850,34 @@ def test_review_pit_final_fetch_cannot_certify_after_deadline(tmp_path):
 
     receipt = c._acquire_pit(_store(tmp_path), day, Slow(clock, [_pit_rows(1)]), stop_at=stop, clock=clock)
     assert not receipt["complete"] and "BUDGET_EXHAUSTED" in receipt["problems"]
+
+
+def test_insider_log_is_off_by_default_pending_owner_decision_f1(monkeypatch):
+    monkeypatch.delenv("QT_COLLECTOR_PIT_LOG", raising=False)
+    assert c.optional_log_keys() == ("if",)
+    monkeypatch.setenv("QT_COLLECTOR_PIT_LOG", "1")
+    assert c.optional_log_keys() == ("if", "pit")
+    monkeypatch.setenv("QT_COLLECTOR_PIT_LOG", "yes")              # only the exact opt-in enables it
+    assert c.optional_log_keys() == ("if",)
+
+
+def test_default_tick_makes_no_insider_request_and_says_so(tmp_path, monkeypatch):
+    monkeypatch.delenv("QT_COLLECTOR_PIT_LOG", raising=False)
+    hist = _history_dir(tmp_path)
+    root = tmp_path / "root"
+    clock = Clock(None)
+    _init(root, hist, SESSIONS[0], clock)
+    seen = []
+
+    class Watch(FakeSource):
+        def api(self, url, params):
+            seen.append(url)
+            return super().api(url, params)
+
+    clock.t = evening(SESSIONS[0])
+    rep = c.tick(root, source=Watch(clock, integrated=_if_rows(2), pit=_pit_rows(3)), now=clock.t,
+                 ephemeral_test=True, min_free_bytes=0)
+    assert rep["frozen"] and c.PIT_URL not in seen and c.IF_URL in seen
+    assert {"log": "pit", "skipped": "DISABLED_PENDING_OWNER_DECISION_F1"} in rep["optional"]
+    assert not (root / "receipts" / "pit").exists() or not any((root / "receipts" / "pit").iterdir())
+    assert c.verify(root)["ok"]

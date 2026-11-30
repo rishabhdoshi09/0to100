@@ -900,6 +900,19 @@ def _open_deadlines(store: Store, now: datetime) -> list[datetime]:
     return out
 
 
+def optional_log_keys() -> tuple[str, ...]:
+    """Which optional logs run.
+
+    ``if`` (the Integrated Filing listing) is a request the deployed collector
+    already makes. ``pit`` (the successor insider listing plus every filing's
+    XML) is a NEW automated source. NSE's Terms of Use prohibit systematic
+    automated collection (docs/research/source_permissions_2026-11-30.md), so it
+    runs only when the deployment sets ``QT_COLLECTOR_PIT_LOG=1``, after the
+    owner's decision F1.
+    """
+    return ("if", "pit") if os.environ.get("QT_COLLECTOR_PIT_LOG") == "1" else ("if",)
+
+
 def optional_logs(store: Store, source, now: datetime, report: dict, *, clock=None,
                   budget_s: int | None = None) -> None:
     """Run the optional exchange logs for recent sessions lacking them, AFTER the freezes.
@@ -918,12 +931,17 @@ def optional_logs(store: Store, source, now: datetime, report: dict, *, clock=No
     if clock() >= stop_at:
         report.setdefault("optional", []).append({"skipped": "NEAR_AN_OPEN_FREEZE_DEADLINE_OR_NO_BUDGET"})
         return
+    keys = optional_log_keys()
+    if "pit" not in keys:
+        report.setdefault("optional", []).append({"log": "pit", "skipped": "DISABLED_PENDING_OWNER_DECISION_F1"})
     recent = [d for d in store.sessions() if d >= now.date() - timedelta(days=OPTIONAL_LOOKBACK_DAYS)]
     for d in recent:
         rec = store.source_receipt(d)
         if not rec or rec.get("status") != "SESSION":
             continue
         for key, fn in (("if", _acquire_integrated), ("pit", _acquire_pit)):
+            if key not in keys:
+                continue
             target = store.p("receipts", key, f"{d}.json")
             if target.exists() or (rec.get(key) is not None):       # done, or recorded in an older-format receipt
                 continue
