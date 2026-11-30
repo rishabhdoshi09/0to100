@@ -26,6 +26,27 @@ Evidence for every permission claim:
 | **D6** | **Store repair** (Stages 2 → 4; optionally 3b) | ₹0 | The walk-forward runs on repaired history | If the desk runs on Sat 5 Dec, its walk-forward spends an annual look on unrepaired history |
 | **D7** | **Collector resumption** on permitted sources (A2-b: Upstox prices + NSE RSS clocks) | ₹0 | Genuine prospective collection restarts | Every session stays SOURCE_PERMISSION_PAUSE |
 
+## Update (30 Nov, 21:15 IST)
+
+**D1 is done.** The token is live, and the Upstox-only pilot ran (57 GETs;
+`docs/research/upstox_pilot_2026-11-30.md`). What it changes:
+
+**D2 matters more than before:**
+- Upstox does not serve delisted ISINs.
+- Its corporate actions cover only about 12 months.
+- So the held NSE panels stay the only survivorship-complete history.
+- Without D2, the questions only a raw reference can answer stay open:
+  - is Upstox's close the official close?
+  - is the history split/bonus adjusted, dividend adjusted, or both?
+- The cross-source check is ready and needs `--d2-confirmed`.
+
+**D7 is prepared** as A2-b, the Upstox collector
+(`docs/runbooks/2026-11-30-collector-a2b-upstox-package.md`). It needs two
+separate sets of your words:
+- **"approve A2-b collector"** (deploy);
+- **"approve Upstox seed"**, a one-time bulk of about 3,016 requests, about
+  15 MB on the internal SSD.
+
 ## D2: what you would be confirming
 
 NSE's copyright clause permits downloading "for personal, non-commercial or

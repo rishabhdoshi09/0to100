@@ -296,3 +296,18 @@ def test_upstox_errors_leave_the_date_pending(tmp_path):
     clock.t = evening(PROSPECTIVE[0])
     rep = X.tick(root, source=Down(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
     assert rep["pending"] == [f"{PROSPECTIVE[0]}:QUOTES_UNAVAILABLE:RATE_LIMITED"] and rep["frozen"] == []
+
+
+def test_first_session_without_history_or_actions_freezes_without_crashing(tmp_path):
+    """Real rehearsal 30 Nov: a root with one session and no CA list made daily_returns object-typed (empty
+    action frames, pandas 3), and a zero-volume name then raised ZeroDivisionError inside the freeze."""
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    rows = [{"isin": f"INE{i:03d}A01011", "symbol": f"S{i:03d}", "series": "EQ", "open": 10.0, "high": 10.0,
+             "low": 10.0, "close": 10.0, "volume": 0.0 if i == 0 else 100.0} for i in range(5)]
+    store = X.UpstoxStore(root)
+    store.store_bars(START, rows)
+    assert X.actions_from_lists({}, None)["factors"]["factor"].dtype == "float64"
+    feats, meta = X.compute_features(store, START)
+    assert len(feats) == 5 and feats["ret_1"].isna().all() and meta["history_sessions"] == 1

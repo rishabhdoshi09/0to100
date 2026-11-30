@@ -9,10 +9,14 @@
 - The real instrument masters (`NSE.json.gz`, `suspended-instrument.json.gz`)
   are in `/Users/apple/QuantTermResearch/upstox-reference-20261130/`.
 
-**Not yet done:**
-- **No authenticated call has been made**, because no token exists yet.
-- Every coverage claim below is therefore documented, not measured, until the
-  pilot runs.
+**Update (30 Nov, evening):** the Analytics Token is configured and the
+Upstox-only pilot has run.
+- Measured results: `docs/research/upstox_pilot_2026-11-30.md`. Where they
+  differ from the documented claims below, the measurement wins.
+- **Delisted ISINs are not served.**
+- **Corporate actions cover only about 12 months.**
+- **Coverage per key can start well after January 2000.**
+- The comparison with the held NSE files waits for D2.
 
 ## Permission (verified, `upstox_api_usage_policy.html`)
 

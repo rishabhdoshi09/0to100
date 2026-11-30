@@ -76,7 +76,22 @@ No evaluation pools across that boundary, and that includes the shadow ledger.
 | U2 Pilot measured | `upstox_pilot_2026-11-30.md` | **Passed**, Upstox-only. Cross-source waits for D2 |
 | U3 Quote-vs-candle agreement and restatement | The 1 Dec morning follow-up: 8 keys, 30 Nov bar; 7-year re-fetch | Due 1 Dec 07:40 IST |
 | U4 Exact-SHA CI and Product Acceptance | Success at the deploy SHA itself | At deploy time |
-| U5 Rehearsal on a disposable root | init → seed (synthetic) → 5 ticks → `verify ok`; repeated on a real root with `--ephemeral-test` and **no seed** (no bulk) | Synthetic rehearsal passes (12 tests) |
+| U5 Rehearsal on a disposable root | init → seed (synthetic) → 5 ticks → `verify ok`; repeated on a real root with `--ephemeral-test` and **no seed** (no bulk) | **Passed.** 13 synthetic tests, plus one real tick at 21:04 IST 30 Nov on `/Users/apple/QuantTermResearch/rehearsal-upstox-20261130` (labelled test). Results below |
+
+**The real rehearsal tick (U5):**
+- **Requests:** 8 (1 master, 7 quote batches).
+- **Coverage:** 3,015 of 3,015 keys answered; 3,012 bars dated 30 Nov (3 names
+  did not trade).
+- **Clock skew:** 0.16 s.
+- **Freeze:** SESSION, then a FREEZE of 2,643 ordinary INE rows. All are
+  SHORT_HISTORY, as expected without a seed; 854 already clear the turnover
+  bar.
+- **Integrity:** `verify ok`.
+- **Resources:** peak RSS 141 MB; root 1.3 MB.
+- **Defect found and fixed:** a crash in `fp.daily_returns` (object dtype from
+  empty action frames under pandas 3; a zero divisor raised). It is fixed in
+  the Upstox collector only: `fullpanel` is not changed, because its source is
+  bound into panel builder digests.
 | U6 Owner: "approve A2-b collector" | — | Not requested |
 | U7 Owner: "approve Upstox seed" | One-time bulk, about 3,016 requests (about 40 min paced), about 15 MB, internal SSD | Not requested |
 

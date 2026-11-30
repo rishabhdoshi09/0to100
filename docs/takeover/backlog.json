@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 7: Upstox integration built; review 9 fixed; Expansion disconnected)",
+ "updated": "2026-11-30 (cycle 8: Upstox token live; Upstox-only pilot measured; A2-b collector prepared, not deployed)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -378,7 +378,7 @@
    "workstream": "C",
    "status": "IMPLEMENTED_COLLECTOR_GATE",
    "notes": "data/source_permissions.py: capability + permission profiles, fail closed, QT_SOURCE_ALLOW override; collector HttpSource refuses paused sources. Desk-side gate not built.",
-   "next_task": "After D1: Upstox adapter verified on real calls; desk-side gate; A2-b."
+   "next_task": "Desk-side gate (D3 b); A2-b collector prepared (runbook 2026-11-30-collector-a2b-upstox-package.md)."
   },
   {
    "id": "R10-EXPERIMENT-SELECTION",
@@ -390,9 +390,9 @@
   {
    "id": "U1-UPSTOX-INTEGRATION",
    "workstream": "C",
-   "status": "BUILT_AWAITING_TOKEN",
-   "notes": "data/upstox_client.py (read-only, Analytics Token, paced, provenance) + research/sources/upstox_history.py (resumable store, bulk guard, bhav validation); docs/research/upstox_integration_2026-11-30.md. Fundamentals CURRENT_REVISED_UNDATED; not survivorship-complete pre-2019. Codex review 9 (8f77d04c..9ae3ff08): 13 findings QT-01..13 all reproduced on 62472297 and fixed (docs/audits/2026-11-30-gpt-crossreview-cycle6-7.md); two CI guard failures on 62472297 (fixed .tmp name, hand-built logs path) fixed. Pilot command now passes --bhav explicitly.",
-   "next_task": "Owner D1: Analytics Token -> health() ok -> 33-request pilot -> record adjustment/coverage/close agreement -> A2-b collector substitution."
+   "status": "PILOT_MEASURED_UPSTOX_ONLY",
+   "notes": "data/upstox_client.py (read-only, Analytics Token, paced, provenance) + research/sources/upstox_history.py (resumable store, bulk guard, bhav validation); docs/research/upstox_integration_2026-11-30.md. Fundamentals CURRENT_REVISED_UNDATED; not survivorship-complete pre-2019. Codex review 9 (8f77d04c..9ae3ff08): 13 findings QT-01..13 all reproduced on 62472297 and fixed (docs/audits/2026-11-30-gpt-crossreview-cycle6-7.md); two CI guard failures on 62472297 (fixed .tmp name, hand-built logs path) fixed. Pilot command now passes --bhav explicitly. | 30 Nov 19:59-21:00 IST: token live (health ok); pilot 57 GETs incl. 9 unintended retries (fixed). docs/research/upstox_pilot_2026-11-30.md: delisted ISINs NOT served (UDAPI100011); CA endpoint ~12 months only; 3 of 4 pre-2003 large caps start 2003-01-01; pre-2019 special sessions and a 2004 22-session hole missing in 3-4 names; time-of-day stamps and duplicate sessions; split/bonus and dividend adjustment undetermined from one source; same-evening candle absent (quote live_ohlc has it). Defects D-1..D-7 fixed with tests. Cross-source NOT RUN (D2).",
+   "next_task": "1 Dec 07:40 IST follow-up (~11 req: quote-vs-candle 30 Nov, 7-year restatement); cross-source with --d2-confirmed only after owner D2."
   },
   {
    "id": "Q1-QUEUED-FOR-EXPANSION",
@@ -400,6 +400,13 @@
    "status": "QUEUED",
    "notes": "allocation re-run (D2); Upstox CA vs held CA; identity join for renames; acquisition beyond pilot; collector/shadow backups; D6 store-repair prerequisites.",
    "next_task": "On reconnection (AC power), run in this order, one heavy job at a time."
+  },
+  {
+   "id": "A2B-UPSTOX-COLLECTOR",
+   "workstream": "C",
+   "status": "PREPARED_NOT_DEPLOYED",
+   "notes": "research/prospective/upstox_collector.py (schema prospective-eod-upstox/1; never pooled with prospective-eod/1): quotes OHLC 1d for ~3,015 ordinary keys (7 req), bar dated the session only, calendar adjacency + Upstox Nifty 50 confirmation before maturity, CA rotation <=150/tick, seed bulk only with --owner-approved-seed. 13 synthetic tests; real rehearsal 30 Nov (ephemeral root /Users/apple/QuantTermResearch/rehearsal-upstox-20261130): 3,015/3,015 answered, 3,012 dated, skew 0.16 s, freeze 2,643 rows, verify ok, 141 MB peak. Template deploy/launchd/com.quantterm.research.prospective-upstox.plist NOT loaded.",
+   "next_task": "Gates U3 (1 Dec follow-up), U4 exact-SHA CI, then owner words U6 'approve A2-b collector' and U7 'approve Upstox seed'."
   }
  ],
  "active_services": {

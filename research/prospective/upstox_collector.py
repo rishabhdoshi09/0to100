@@ -177,8 +177,10 @@ def actions_from_lists(lists: dict[str, list], seed_as_of: date | None) -> dict[
                     unresolved.append({"symbol": isin, "ex_date": ex, "kind": f"{e['kind']}:{how}"})
             else:
                 unresolved.append({"symbol": isin, "ex_date": ex, "kind": e["kind"] or "unknown"})
-    return {"factors": pd.DataFrame(factors, columns=["symbol", "ex_date", "factor", "kind"]),
-            "dividends": pd.DataFrame(dividends, columns=["symbol", "ex_date", "amount", "kind"]),
+    # Typed even when empty: untyped empty frames make fp.daily_returns' factor/dividend columns object
+    # dtype under pandas 3, and object arithmetic raises on a zero divisor (real rehearsal, 30 Nov).
+    return {"factors": pd.DataFrame(factors, columns=["symbol", "ex_date", "factor", "kind"]).astype({"factor": "float64"}),
+            "dividends": pd.DataFrame(dividends, columns=["symbol", "ex_date", "amount", "kind"]).astype({"amount": "float64"}),
             "unresolved": pd.DataFrame(unresolved, columns=["symbol", "ex_date", "kind"])}
 
 
@@ -485,9 +487,10 @@ def compute_features(store: UpstoxStore, d: date) -> tuple[pd.DataFrame, dict]:
     panel = _panel(store, hist)
     adjacency = store.adjacency_frame(hist)
     rets = fp.daily_returns(panel, store.actions(), adjacency)
+    rets = rets.astype({"ret": "float64", "gap_ret": "float64", "intraday": "float64"})
     df = panel.merge(rets[["date", "symbol", "ret", "gap_ret", "intraday", "status"]], on=["date", "symbol"])
-    wide_r = df.pivot(index="date", columns="symbol", values="ret")
-    turn = df.pivot(index="date", columns="symbol", values="turnover_lacs")
+    wide_r = df.pivot(index="date", columns="symbol", values="ret").astype("float64")
+    turn = df.pivot(index="date", columns="symbol", values="turnover_lacs").astype("float64")
     close = df.pivot(index="date", columns="symbol", values="close")
     today = df[df["date"] == pd.Timestamp(d)].set_index("symbol")
 
@@ -570,6 +573,7 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
     freeze = json.loads(store.p("freezes", f"{d}.json").read_bytes())
     panel = _panel(store, chain)
     rets = fp.daily_returns(panel, store.actions(), store.adjacency_frame(chain))
+    rets = rets.astype({"ret": "float64", "gap_ret": "float64", "intraday": "float64"})
     rets = rets.set_index(["symbol", "date"]).sort_index()
     rows = []
     for item in (r for r in freeze["rows"] if r["eligible"]):
