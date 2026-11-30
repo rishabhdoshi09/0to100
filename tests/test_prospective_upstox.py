@@ -123,7 +123,8 @@ def setup(tmp_path, clock, **kw):
     root = tmp_path / "root"
     clock.t = evening(SEED_AS_OF, 10)
     X.init(root, start=START, ephemeral_test=True, now=clock.t)
-    out = X.seed(root, source=FakeSource(clock, **kw), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True)
+    out = X.seed(root, source=FakeSource(clock, **kw), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
+                 now=clock.t)
     return root, out
 
 
@@ -148,7 +149,10 @@ def test_init_refuses_a_past_start_and_the_seed_needs_the_owner(tmp_path):
     assert out["refused"] == "BULK_NOT_APPROVED" and out["plan"]["keys"] == N + 1
     assert src.calls == ["master"]                                    # no candle request without approval
     with pytest.raises(c.CollectorIntegrityError, match="before the first prospective"):
-        X.seed(tmp_path / "r", source=src, as_of=START, owner_approved=True, ephemeral_test=True)
+        X.seed(tmp_path / "r", source=src, as_of=START, owner_approved=True, ephemeral_test=True, now=clock.t)
+    with pytest.raises(c.CollectorIntegrityError, match="fetched before the first prospective"):
+        X.seed(tmp_path / "r", source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
+               now=evening(START, 7))
 
 
 def test_full_lifecycle_freezes_confirms_matures_and_verifies(tmp_path, monkeypatch):
@@ -311,3 +315,55 @@ def test_first_session_without_history_or_actions_freezes_without_crashing(tmp_p
     assert X.actions_from_lists({}, None)["factors"]["factor"].dtype == "float64"
     feats, meta = X.compute_features(store, START)
     assert len(feats) == 5 and feats["ret_1"].isna().all() and meta["history_sessions"] == 1
+
+
+def test_seed_never_follows_an_acquisition_and_its_fetch_date_bounds_the_actions(tmp_path):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    (root / "receipts" / "source" / f"{START}.json").write_text("{}")
+    with pytest.raises(c.CollectorIntegrityError, match="precede the first acquisition"):
+        X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
+               now=clock.t)
+    (root / "receipts" / "source" / f"{START}.json").unlink()
+    as_of = SEED_AS_OF - timedelta(days=3)                              # fetched two days after its end
+    X.seed(root, source=FakeSource(clock), as_of=as_of, owner_approved=True, ephemeral_test=True, now=clock.t)
+    store = X.UpstoxStore(root)
+    assert store.seed_basis() == clock.t.date() > as_of
+    ev = {"name": "Bonus", "expiry_date": (clock.t.date() - timedelta(days=1)).strftime("%d %b %Y"),
+          "ratio": "1:1", "event_details": [{"name": "Details", "value": "Bonus 1:1"}]}
+    assert X.actions_from_lists({"INE001A01011": [ev]}, store.seed_basis())["factors"].empty
+
+
+def test_zero_volume_bars_are_not_trades(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+
+    class Flat(FakeSource):
+        def quotes_ohlc(self, keys):
+            data, prov = super().quotes_ohlc(keys)
+            data[key(0).replace("|", ":")]["live_ohlc"]["volume"] = 0
+            return data, prov
+
+    clock.t = evening(PROSPECTIVE[0])
+    X.tick(root, source=Flat(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert rec["quotes"]["no_trade"] == 1 and rec["quotes"]["traded"] == N - 1 and rec["quotes"]["dated"] == N
+    assert "INE000A01011" not in set(X.UpstoxStore(root).bars(PROSPECTIVE[0])["isin"])
+
+
+def test_an_isin_listed_twice_in_the_master_is_left_out_not_guessed(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+
+    class Twice(FakeSource):
+        def instrument_master(self):
+            rows, prov = super().instrument_master()
+            rows.append({**rows[0], "instrument_key": "NSE_EQ|DUPLICATEKEY", "instrument_type": "BE"})
+            return rows, prov
+
+    clock.t = evening(PROSPECTIVE[0])
+    rep = X.tick(root, source=Twice(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert rec["master"]["duplicate_isins_excluded"] == ["INE000A01011"] and rep["errors"] == []
+    assert "INE000A01011" not in set(X.UpstoxStore(root).bars(PROSPECTIVE[0])["isin"])

@@ -112,6 +112,15 @@ class UpstoxStore(c.Store):
         f = self.p("receipts", "seed", "SEED.json")
         return date.fromisoformat(json.loads(f.read_bytes())["as_of"]) if f.exists() else None
 
+    def seed_basis(self) -> date | None:
+        """Last date whose corporate actions are already inside the seed candles: the later of the seed's
+        end and the day it was fetched (Upstox adjusts history once an ex-date has passed)."""
+        f = self.p("receipts", "seed", "SEED.json")
+        if not f.exists():
+            return None
+        rec = json.loads(f.read_bytes())
+        return max(date.fromisoformat(rec["as_of"]), date.fromisoformat(rec.get("fetched_on") or rec["as_of"]))
+
     def seed_adjacent(self) -> set[tuple[str, str]]:
         f = self.p("receipts", "seed", "SEED.json")
         if not f.exists():
@@ -129,7 +138,7 @@ class UpstoxStore(c.Store):
 
     def actions(self) -> dict:
         if self._actions is None:
-            self._actions = actions_from_lists(self.latest_ca_lists(), self.seed_as_of())
+            self._actions = actions_from_lists(self.latest_ca_lists(), self.seed_basis())
         return self._actions
 
     def latest_ca_lists(self) -> dict[str, list]:
@@ -318,7 +327,7 @@ def seed_plan(store: UpstoxStore, master: Sequence[dict]) -> list[str]:
 
 
 def seed(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
-         max_requests: int = MAX_SEED_REQUESTS) -> dict:
+         max_requests: int = MAX_SEED_REQUESTS, now: datetime | None = None) -> dict:
     """One-time history seed from Upstox daily candles (BACKFILL_NOT_PROSPECTIVE). Bulk: owner approval only."""
     root = c.check_root(Path(root), ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
@@ -326,6 +335,8 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
         raise c.CollectorIntegrityError("The seed must end before the first prospective session")
     if store.p("receipts", "seed", "SEED.json").exists():
         raise c.CollectorIntegrityError("Already seeded")
+    if any(store.p("receipts", "source").glob("*.json")):
+        raise c.CollectorIntegrityError("The seed must precede the first acquisition (its adjacency would be lost)")
     source = source or UpstoxEodSource()
     master, mprov = source.instrument_master()
     keys = seed_plan(store, master)
@@ -335,6 +346,10 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
                 "hint": "a one-time bulk acquisition; run with --owner-approved-seed only on the owner's words"}
     if len(keys) > max_requests:
         raise c.CollectorIntegrityError(f"{len(keys)} seed requests exceed the bound {max_requests}")
+    now = now or datetime.now(IST)
+    fetched_on = now.astimezone(IST).date()
+    if fetched_on >= date.fromisoformat(store.config["start"]):
+        raise c.CollectorIntegrityError("The seed must be fetched before the first prospective session")
     lo = (as_of - timedelta(days=SEED_DAYS)).isoformat()
     from data import upstox_client as U
     master_eq = ordinary_master(master)
@@ -391,7 +406,8 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
             store.store_bars(date.fromisoformat(d), rows, seed=True)
     report["raw"] = raws
     seeded = [d for d in ref_dates if store.p("raw", "seed_bars", f"{d}.json.gz").exists()]
-    record = {"as_of": str(as_of), "label": "BACKFILL_NOT_PROSPECTIVE", "master_sha256": mprov.get("body_sha256"),
+    record = {"as_of": str(as_of), "fetched_on": str(fetched_on), "label": "BACKFILL_NOT_PROSPECTIVE",
+              "master_sha256": mprov.get("body_sha256"),
               "reference_sessions": seeded, "report": {k: v for k, v in report.items() if k != "raw"},
               "raw_sha256": sorted(report.get("raw", []))}
     c.write_once(store.p("receipts", "seed", "SEED.json"), c._enc(record))
@@ -413,6 +429,12 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
         receipt.update(status="PENDING", reason=f"MASTER_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}")
         return receipt
     master = ordinary_master(master_rows)
+    counts: dict[str, int] = {}
+    for m in master:
+        counts[m["isin"]] = counts.get(m["isin"], 0) + 1
+    duplicate_isins = sorted(i for i, n in counts.items() if n > 1)
+    if duplicate_isins:                  # one series per ISIN: an ambiguous identity is left out, never guessed
+        master = [m for m in master if m["isin"] not in set(duplicate_isins)]
     master_sha = _store_raw(store, ("raw", "master"), master)
     keys = [REFERENCE_KEY] + [m["instrument_key"] for m in master]
     answered: dict[str, dict] = {}
@@ -444,17 +466,23 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
         bars.append({"isin": m["isin"], "symbol": m["symbol"], "series": m["series"], **bar})
     asked = len(keys) - 1
     returned = sum(1 for k in keys[1:] if k in answered)
+    dated = len(bars)
+    # A dated bar with no volume carries a price nobody traded at (measured 30 Nov: 4 flat zero-volume bars);
+    # it is not a trade, so it never enters history, entries or exits.
+    no_trade = [b for b in bars if not b["volume"] or b["volume"] <= 0]
+    bars = [b for b in bars if b["volume"] and b["volume"] > 0]
     ref_bar = bar_for(answered.get(REFERENCE_KEY, {}), d)
     last = max(provs, key=lambda p: p.get("completed_at") or p.get("fetched_at") or "")
-    quotes = {"responses": shas, "asked": asked, "returned": returned, "dated": len(bars), "undated": undated,
+    quotes = {"responses": shas, "asked": asked, "returned": returned, "dated": dated, "undated": undated,
+              "no_trade": len(no_trade), "traded": len(bars),
               "missing_sample": [k for k in keys[1:] if k not in answered][:10],
               "returned_share": round(returned / asked, 6) if asked else 0.0,
-              "dated_share": round(len(bars) / returned, 6) if returned else 0.0,
+              "dated_share": round(dated / returned, 6) if returned else 0.0,
               "reference_bar": ref_bar, "fetched_at": last.get("completed_at") or last.get("fetched_at"),
               "server_date": last.get("server_date"), "clock_skew_s": _skew(last),
               "legs": {k: int(v) for k, v in pd.Series([b["leg"] for b in bars]).value_counts().items()}}
-    receipt.update(master={"sha256": master_sha, "n": len(master), "body_sha256": mprov.get("body_sha256")},
-                   quotes=quotes)
+    receipt.update(master={"sha256": master_sha, "n": len(master), "body_sha256": mprov.get("body_sha256"),
+                           "duplicate_isins_excluded": duplicate_isins[:20]}, quotes=quotes)
     if not asked or quotes["returned_share"] < MIN_RETURNED_SHARE:
         receipt.update(status="PENDING", reason="QUOTES_INCOMPLETE")
         return receipt
