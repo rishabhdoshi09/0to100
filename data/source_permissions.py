@@ -1,0 +1,159 @@
+"""Capability and permission profile of every external data source, with a fail-closed check.
+
+Each profile states what a source can supply and what its owner's terms allow,
+with the evidence file the status rests on
+(docs/research/f1_data_routes_2026-11-30.md; pages preserved with SHA-256 in
+/Users/apple/QuantTermResearch/source-terms-20261130b/).
+
+Automated requests are allowed only to sources whose status is PERMITTED or
+INVITED_AUTOMATION. UNRESOLVED and PROHIBITED sources are refused, and so is
+any host this registry does not know. The only way through is an explicit,
+deploy-time owner override: ``QT_SOURCE_ALLOW=<source_id>,...``, visible in the
+service definition. A refusal names the source and its status, so a caller can
+record the precise blocked-source condition rather than a network error.
+
+This module only decides; it does not fetch.
+"""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+
+PERMITTED = "PERMITTED"                    # the provider's terms allow this automated use
+INVITED_AUTOMATION = "INVITED_AUTOMATION"  # the provider publishes it for automatic retrieval (RSS)
+UNRESOLVED = "UNRESOLVED"                  # permission not established: paused
+PROHIBITED = "PROHIBITED"                  # the terms forbid it
+
+ALLOWED_STATUSES = frozenset({PERMITTED, INVITED_AUTOMATION})
+
+
+class SourcePermissionBlocked(RuntimeError):
+    def __init__(self, url: str, source_id: str, status: str, reason: str):
+        super().__init__(f"SOURCE_PERMISSION_{status}:{source_id}: {reason}")
+        self.url, self.source_id, self.status, self.reason = url, source_id, status, reason
+
+
+@dataclass(frozen=True)
+class SourceProfile:
+    source_id: str
+    hosts: tuple[str, ...]
+    status: str
+    capabilities: tuple[str, ...]
+    retention: str
+    use: str
+    cost: str
+    evidence: str
+    path_prefixes: tuple[str, ...] = field(default=())     # empty: the whole host
+
+    def matches(self, host: str, path: str) -> int:
+        """Match strength (0 = no match); a path-prefix match beats a host match."""
+        if host not in self.hosts:
+            return 0
+        if not self.path_prefixes:
+            return 1
+        return 2 if any(path.startswith(p) for p in self.path_prefixes) else 0
+
+
+SOURCES: tuple[SourceProfile, ...] = (
+    SourceProfile(
+        "nse_rss", ("nsearchives.nseindia.com", "www.nseindia.com"), INVITED_AUTOMATION,
+        ("announcement_clocks", "financial_result_clocks", "board_meetings", "insider_disclosures",
+         "sast", "corporate_action_notices", "shareholding_notices"),
+        retention="not stated", use="not stated", cost="free",
+        evidence="static_rss-feed.html: 'RSS subscriptions enable users to automatically receive content'",
+        path_prefixes=("/content/RSS/",)),
+    SourceProfile(
+        "nse_web", ("www.nseindia.com", "nsearchives.nseindia.com", "archives.nseindia.com"), UNRESOLVED,
+        ("historical_prices", "daily_market_data", "financial_statements", "corporate_actions",
+         "corporate_announcements", "insider_disclosures", "index_data", "intraday_quotes"),
+        retention="personal download allowed (copyright clause); automated storage not",
+        use="personal, non-commercial (copyright clause)", cost="free",
+        evidence="nse-terms-of-use: 'prohibited to conduct any systematic or automated data collection'"),
+    SourceProfile(
+        "nse_indices", ("www.niftyindices.com", "niftyindices.com"), UNRESOLVED, ("index_data",),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+    SourceProfile(
+        "bse_web", ("www.bseindia.com", "api.bseindia.com", "bseindia.com"), UNRESOLVED,
+        ("corporate_announcements", "corporate_actions", "financial_statements"),
+        retention="not reviewed", use="not reviewed", cost="free; bulk corporate data is licensed",
+        evidence="no public bulk-download licence found"),
+    SourceProfile(
+        "upstox_api", ("api.upstox.com", "api-v2.upstox.com"), PERMITTED,
+        ("historical_prices", "daily_market_data", "index_data", "intraday_quotes"),
+        retention="long term, no limit, private use", use="private analysis, backtesting, ML research, paper trading",
+        cost="free (standard plan); Upstox account required",
+        evidence="upstox_api_usage_policy.html: 'You do not need a separate NSE, BSE or exchange market data "
+                 "licence for private use through Upstox APIs'"),
+    SourceProfile(
+        "kite_api", ("api.kite.trade",), PERMITTED,
+        ("historical_prices", "intraday_quotes", "daily_market_data", "index_data"),
+        retention="NO permanent database unless Zerodha expressly permits (terms 4(b))",
+        use="personal trading interface; not fully automated trading (2(e))", cost="Rs 500/month (Connect)",
+        evidence="kite_terms.html 4(b): 'build databases, or otherwise create permanent copies'"),
+    SourceProfile(
+        "google_finance", ("www.google.com", "google.com"), UNRESOLVED, ("intraday_quotes",),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="scrape fallback; terms not reviewed"),
+    SourceProfile(
+        "yahoo_finance", ("query1.finance.yahoo.com", "query2.finance.yahoo.com", "finance.yahoo.com"),
+        UNRESOLVED, ("historical_prices", "intraday_quotes"),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+    SourceProfile(
+        "screener", ("www.screener.in", "screener.in"), UNRESOLVED, ("financial_statements",),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+    SourceProfile(
+        "news_web", ("www.moneycontrol.com", "news.google.com", "html.duckduckgo.com", "api.marketaux.com",
+                     "rbi.org.in", "www.pib.gov.in", "www.sebi.gov.in"),
+        UNRESOLVED, ("news",), retention="not reviewed", use="not reviewed", cost="varies",
+        evidence="terms not reviewed"),
+    SourceProfile(
+        "telegram_bot", ("api.telegram.org",), PERMITTED, ("message_delivery",),
+        retention="n/a", use="owner's own bot", cost="free", evidence="owner's bot token; not a data source"),
+    SourceProfile(
+        "deepseek_api", ("api.deepseek.com",), PERMITTED, ("language_model",),
+        retention="n/a", use="owner's API key", cost="metered", evidence="owner's API key; not a data source"),
+)
+
+
+def profile_for(url: str) -> SourceProfile | None:
+    parts = urlsplit(url)
+    host, path = (parts.hostname or "").lower(), parts.path or "/"
+    best, strength = None, 0
+    for p in SOURCES:
+        s = p.matches(host, path)
+        if s > strength:
+            best, strength = p, s
+    return best
+
+
+def owner_overrides(env: dict | None = None) -> frozenset[str]:
+    raw = (env if env is not None else os.environ).get("QT_SOURCE_ALLOW", "")
+    return frozenset(s.strip() for s in raw.split(",") if s.strip())
+
+
+def decision(url: str, *, allow: frozenset[str] | None = None) -> tuple[bool, str, str, str]:
+    """(allowed, source_id, status, reason) for one automated request."""
+    p = profile_for(url)
+    if p is None:
+        return False, "unknown", UNRESOLVED, "host not in the source registry (fail closed)"
+    if p.status in ALLOWED_STATUSES:
+        return True, p.source_id, p.status, p.evidence
+    if p.source_id in (owner_overrides() if allow is None else allow):
+        return True, p.source_id, p.status, "owner override QT_SOURCE_ALLOW"
+    return False, p.source_id, p.status, p.evidence
+
+
+def require(url: str, *, allow: frozenset[str] | None = None) -> SourceProfile:
+    ok, sid, status, reason = decision(url, allow=allow)
+    if not ok:
+        raise SourcePermissionBlocked(url, sid, status, reason)
+    return profile_for(url)  # type: ignore[return-value]
+
+
+def capability_table() -> list[dict]:
+    """Which sources can supply each capability, and whether automation is currently allowed."""
+    caps = sorted({c for p in SOURCES for c in p.capabilities})
+    return [{"capability": c,
+             "allowed_sources": [p.source_id for p in SOURCES if c in p.capabilities and p.status in ALLOWED_STATUSES],
+             "paused_sources": [p.source_id for p in SOURCES if c in p.capabilities and p.status not in ALLOWED_STATUSES]}
+            for c in caps]

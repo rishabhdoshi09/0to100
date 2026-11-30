@@ -56,3 +56,14 @@ def test_share_of_years_behind_uses_compounded_leg_returns():
     nav = pd.Series([100.0, 100.0, 100.0], index=days)
     benchmark = pd.Series([0.50, -0.40], index=days[1:])
     assert al.metrics(nav, benchmark)["share_of_years_behind_benchmark"] == 0.0
+
+
+def test_downside_and_utilisation_reports_every_benchmark():
+    idx = pd.bdate_range("2020-01-01", periods=300)
+    nav = pd.Series(np.linspace(100_000, 90_000, 300), index=idx)
+    inv = pd.Series(45_000.0, index=idx)
+    out = al.downside_and_utilisation(nav, inv, {"cash": pd.Series(0.0, index=idx),
+                                                 "nifty50": pd.Series(0.0005, index=idx)})
+    assert out["worst_12m_return"] < 0 and out["max_drawdown"] < 0
+    assert 0.45 <= out["mean_invested_share"] <= 0.51
+    assert set(k for k in out if k.startswith("vs_")) == {"vs_cash", "vs_nifty50"}

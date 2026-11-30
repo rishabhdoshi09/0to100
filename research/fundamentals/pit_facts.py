@@ -337,3 +337,53 @@ def ytd_continuity(previous: Mapping[str, Any], current: Mapping[str, Any],
     cur = current.get("facts") or {}
     out = {k: _close(base[k] + cur[k], cur_ytd[k]) for k in fields if k in base and k in cur and k in cur_ytd}
     return out or None
+
+
+def earnings_measure(record: Mapping[str, Any]) -> tuple[float | None, str]:
+    """H-SUE-01's pre-registered earnings measure E, with the rule that produced it.
+
+    * profit before exceptional items and tax when the filing reports it;
+    * banks (banking taxonomy, no such line): PBT;
+    * otherwise PBT only when the filing reports NO exceptional-item line, so
+      that a pre-exceptional figure is never silently replaced by a
+      post-exceptional one.
+
+    Returns (None, reason) when E cannot be formed; never a filled value.
+    """
+    f = record.get("facts") or {}
+    tags = record.get("source_tags") or {}
+    if isinstance(f.get("pbt_before_exceptional"), (int, float)):
+        return float(f["pbt_before_exceptional"]), "PBT_BEFORE_EXCEPTIONAL"
+    if tags.get("revenue") == "InterestEarned" and isinstance(f.get("pbt"), (int, float)):
+        return float(f["pbt"]), "BANK_PBT"
+    if "exceptional_items" not in f and isinstance(f.get("pbt"), (int, float)):
+        return float(f["pbt"]), "PBT_NO_EXCEPTIONAL_LINE"
+    return None, "NO_PRE_EXCEPTIONAL_MEASURE"
+
+
+def quality_grade(record: Mapping[str, Any], continuity: Mapping[str, bool] | None = None) -> dict[str, Any]:
+    """A fixed, transparent quality grade per filing (A best .. D unusable).
+
+    D: the filing is EXCLUDED (any gate failed).
+    C: passed the gates, but fewer than 2 accounting identities were testable, or
+       the clock is not exchange dissemination.
+    B: passed with >= 2 identities, but cross-filing continuity failed or could
+       not be tested.
+    A: passed with >= 2 identities and continuity held.
+    Flags (for example EPS_ZERO_WITH_PROFIT) are carried, not scored.
+    """
+    checks = record.get("identity_checks") or {}
+    tested = len(checks)
+    src = record.get("public_time_source") or ""
+    dissemination = src in ("exchdisstime", "broadcast_Date", "revised_Date")
+    if record.get("status") != OK:
+        grade = "D"
+    elif tested < 2 or not dissemination:
+        grade = "C"
+    elif not continuity or not all(continuity.values()):
+        grade = "B"
+    else:
+        grade = "A"
+    return {"grade": grade, "identities_tested": tested, "identities_passed": sum(bool(v) for v in checks.values()),
+            "continuity": dict(continuity) if continuity else None, "clock_source": src,
+            "flags": list(record.get("flags") or []), "reasons": list(record.get("reasons") or [])}

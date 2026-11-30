@@ -1,5 +1,7 @@
 # Owner approval package — 29 Nov 2026
 
+> **Latest, 30 Nov:** every open decision is consolidated in [decision_package_2026-11-30.md](decision_package_2026-11-30.md) (D1–D7).
+
 ## ⚠ Decision F1 (30 Nov): NSE terms prohibit automated data collection
 
 NSE's Terms of Use prohibit "systematic or automated data collection activities

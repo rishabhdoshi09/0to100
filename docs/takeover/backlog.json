@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 5: H-INS-02 spent; XBRL pilot; H-SUE-01 draft)",
+ "updated": "2026-11-30 (cycle 6: F1 route, source permissions, desk suspended)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -128,8 +128,9 @@
   {
    "id": "O1-ACTIVATE-COLLECTOR",
    "workstream": "C",
-   "status": "ACTIVE",
-   "next_task": "Verify Monday 30 Nov evening freeze, Tuesday h=1 maturation and verify; 5-session soak."
+   "status": "PAUSED_SOURCE_PERMISSION",
+   "next_task": "Verify Monday 30 Nov evening freeze, Tuesday h=1 maturation and verify; 5-session soak.",
+   "notes": " Paused 30 Nov 10:16:47 (NSE automated access unresolved); record /Users/apple/QuantTermResearch/jobs/collector_pause_20261130.json."
   },
   {
    "id": "O2-KITE-LOGIN",
@@ -225,7 +226,7 @@
    "id": "O8-RECOVERY-PREP",
    "workstream": "E",
    "status": "FINDINGS_RECORDED",
-   "notes": "docs/runbooks/2026-11-29-recovery-prep-findings.md: RPEL book position has no OMS/protection lineage in the 27 Nov snapshot; the 3 ORPHANED RPEL plans are August artefacts; freeze index stale; 0 RUNNING jobs. CORRECTION 30 Nov: the PaperBook RPEL row DOES carry stop 1,744.5 / target 2,316.1 (= journal); the journal cycle used adapter 'paper' with no OMS order or intent id; protection reconstruction withdrawn as unnecessary; OMS_LINEAGE_MISSING stays open pending the current production copy."
+   "notes": "docs/runbooks/2026-11-29-recovery-prep-findings.md: RPEL book position has no OMS/protection lineage in the 27 Nov snapshot; the 3 ORPHANED RPEL plans are August artefacts; freeze index stale; 0 RUNNING jobs. CORRECTION 30 Nov: the PaperBook RPEL row DOES carry stop 1,744.5 / target 2,316.1 (= journal); the journal cycle used adapter 'paper' with no OMS order or intent id; protection reconstruction withdrawn as unnecessary; OMS_LINEAGE_MISSING stays open pending the current production copy. 30 Nov: RPEL OMS gap = real defect (adapter not installed on empty book), fixed in dae5da9f; exits settle (sync_paper_close no-op without OMS owner)."
   },
   {
    "id": "H-INS-02",
@@ -333,7 +334,7 @@
   {
    "id": "D-FUND-01",
    "workstream": "A",
-   "status": "BLOCKED_SOURCE_TERMS",
+   "status": "BLOCKED_NO_AFFORDABLE_FIRST_RELEASE_SOURCE",
    "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders. NSE Terms of Use prohibit systematic automated collection (docs/research/source_permissions_2026-11-30.md); bulk acquisition not started; parser pilot uses the 878 held filings. PILOT (30 Nov, held only): 878/878 parse; identities 875/878; cross-filing YTD continuity 339/371; parser v3 fixes 4 defects (period_start 646/878, tag-order PAT, YTD-as-quarter hazard, IF cash flows); research layer research/fundamentals/pit_facts.py; 75,725 usable original keys ~3.5 GB raw / ~0.3 GB gzip; 2018-2023 legacy taxonomy UNMEASURED (none held). docs/research/xbrl_parser_pilot_2026-11-30.md",
    "next_task": "Owner decision F1: NSE research-data request / licensed feed / manual; then acquire through that channel only."
   },
@@ -341,7 +342,7 @@
    "id": "H-SUE-01",
    "workstream": "A",
    "status": "DRAFT_PREREGISTRATION",
-   "notes": "docs/research/h_sue_01_preregistration.md: accounting (not consensus) surprise; SUE4 on pre-exceptional PBT (rupees, not EPS); top quintile vs middle-quintile announcers matched on liquidity, momentum and EAR; entry day +2; 60 sessions; programme-level Holm over 6 hypotheses (99.17% bound). Counts: 5,445 eligible >=10cr announcements, 42 event months; MDE ~0.7 pp/month: likely INCONCLUSIVE historically.",
+   "notes": "docs/research/h_sue_01_preregistration.md: accounting (not consensus) surprise; SUE4 on pre-exceptional PBT (rupees, not EPS); top quintile vs middle-quintile announcers matched on liquidity, momentum and EAR; entry day +2; 60 sessions; programme-level Holm over 6 hypotheses (99.17% bound). Counts: 5,445 eligible >=10cr announcements, 42 event months; MDE ~0.7 pp/month: likely INCONCLUSIVE historically. v2 design (continuous slope, characteristic-adjusted, one gated family): MDE ~0.35 pp/mo. BLOCKED_DATA (no affordable first-release source).",
    "dependencies": [
     "D-FUND-01"
    ],
@@ -362,8 +363,8 @@
   {
    "id": "F1-SOURCE-TERMS",
    "workstream": "C",
-   "status": "OWNER_DECISION",
-   "notes": "NSE ToU prohibits automated collection; copyright permits personal non-commercial download; disclaimer allows research data <=2GB free under SEBI 20-Dec-2024 circular governed by NSE terms. Affects D-FUND-01 and existing automated access (collector, backfills, product refreshes)."
+   "status": "ROUTE_FOUND_OWNER_DECISIONS",
+   "notes": "docs/research/f1_data_routes_2026-11-30.md: Upstox standard API (Rs0) permits private storage/backtest/paper; Kite bars permanent DBs; NSE research data academic-only; NSE EOD Corporate Data Rs5 lakh/yr; NSE RSS invited (clocks only). Decisions D1-D7 in docs/takeover/decision_package_2026-11-30.md."
   },
   {
    "id": "P3-CORE-ACTIVE-ASSESSMENT",
@@ -371,6 +372,20 @@
    "status": "DOCUMENTED",
    "notes": "docs/research/core_active_assessment_2026-11-30.md: no-skill structures, 2015-19 and 2020-25. Approved S0 trails the Nifty 500 proxy by 8.3-8.9 pp/yr (57-63% cash); the only core allowed today (10% ETF) recovers ~1 pp; a 50% core cuts it to 0.5-4 pp but drawdowns reach -29% to -38%.",
    "next_task": "Owner decision (advice only): ETF exemption from the 10% name cap, a core risk rule and a core weight; nothing changed."
+  },
+  {
+   "id": "S1-SOURCE-PERMISSION-REGISTRY",
+   "workstream": "C",
+   "status": "IMPLEMENTED_COLLECTOR_GATE",
+   "notes": "data/source_permissions.py: capability + permission profiles, fail closed, QT_SOURCE_ALLOW override; collector HttpSource refuses paused sources. Desk-side gate not built.",
+   "next_task": "After D1: Upstox adapter verified on real calls; desk-side gate; A2-b."
+  },
+  {
+   "id": "R10-EXPERIMENT-SELECTION",
+   "workstream": "A",
+   "status": "DONE",
+   "notes": "research/autonomy/experiment_selection.py; queue graded: no proposal worth a look (BLOCKED_DATA / BLOCKED_PERMISSION / UNDERPOWERED / REPEAT).",
+   "next_task": "Wire into the autonomy discovery programme with a deploy."
   }
  ],
  "active_services": {

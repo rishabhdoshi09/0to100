@@ -209,7 +209,27 @@ class HttpSource:
             _t.sleep(gap)
         self._last = _t.monotonic()
 
+    @staticmethod
+    def _permission_refusal(url: str) -> Fetched | None:
+        """A source whose automated-access permission is not established is never contacted.
+
+        The refusal is recorded as ``SOURCE_PERMISSION_<status>:<source>``, a
+        precise blocked-source condition rather than a network error
+        (data/source_permissions.py; NSE's Terms of Use prohibit automated
+        collection, so NSE web hosts are UNRESOLVED unless the owner sets
+        QT_SOURCE_ALLOW=nse_web in the service definition).
+        """
+        from data import source_permissions as SP
+        ok, sid, status, _ = SP.decision(url)
+        if ok:
+            return None
+        return Fetched(url, None, b"", None, None, datetime.now(timezone.utc).isoformat(),
+                       f"SOURCE_PERMISSION_{status}:{sid}")
+
     def archive(self, url: str) -> Fetched:
+        refused = self._permission_refusal(url)
+        if refused is not None:
+            return refused
         self._wait()
         try:
             resp = self._r.get(url, headers=_ARCHIVE_HEADERS, timeout=25, allow_redirects=False)
@@ -221,6 +241,9 @@ class HttpSource:
                        resp.headers.get("Date"), done)
 
     def api(self, url: str, params: dict) -> Fetched:
+        refused = self._permission_refusal(url)
+        if refused is not None:
+            return refused
         from data.corporate_actions import _nse_session
         if self._api is None:
             self._api = _nse_session()

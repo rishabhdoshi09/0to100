@@ -77,3 +77,20 @@ not a new engine.
   fixed baselines run.
 - **Running it** is a manual read of the collector. Scheduling it beside the
   collector is part of the A2 package and is not done.
+
+## Independent verification of the shadow ledger (30 Nov, after review QT-C5-04, -09 and -13)
+
+| Requirement | How it is met | Test |
+| --- | --- | --- |
+| Frozen before any relevant outcome | Admissible only if `computed_at` precedes 09:15 IST of the outcome's first window session. File existence is never the test, so a delayed or manual run is skipped as `committed_after_window_open`, never backdated | `test_outcome_published_during_prediction_blocks_scoring`, `test_prediction_before_the_window_open_is_admissible` |
+| Exact decision time and horizon | `computed_at` per file; horizons fixed in the spec (1/5/20/60); window from the bound outcome | ditto |
+| Only authorized information | Inputs are the collector's frozen features only. The collector is **paused** for unresolved NSE permission, so no new freezes or predictions are made. A substitute source starts a **new** spec and ledger, and is never pooled | `test_ledger_refuses_a_changed_spec` |
+| Immutable model versions | `spec_sha256` (registered in `SPEC.json`) plus `code_sha256` per file; evaluation refuses a changed or mixed spec | `test_evaluation_refuses_a_changed_spec` |
+| Full eligible denominator | Every eligible name is predicted (a missing feature is counted). At evaluation, `eligible`, `with_excess` and `outcome_status_counts` per formation; names without an outcome are counted, never scored as zero | `test_denominator_is_kept_and_no_learning_claim_before_the_minimum` |
+| Calibration and ranking vs frozen baselines | Rank IC with its null band, quintile spread, and Brier skill against B0; B1–B4 are never refit | `test_only_predictions_made_before_their_outcome_are_scored` |
+| No premature promotion | Evaluation reports `learning_claim_allowed: false` until 36 (h=5) or 24 (h=20) non-overlapping formations; `promotion: none` | ditto |
+| Gaps recorded honestly | Sessions without a freeze (SOURCE_PERMISSION_PAUSE from 30 Nov) produce no prediction. They are listed in the takeover record and the collector's MISSED records | — |
+
+**State:** zero predictions so far. The first covered freeze (30 Nov) was never
+made, because the collector was paused before its evening tick. That is
+recorded as a gap, not a failure.

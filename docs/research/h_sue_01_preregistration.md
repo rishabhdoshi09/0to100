@@ -224,3 +224,62 @@ That look needs its own authorization.
 
 One historical look, on the bound hash, filings manifest and panel. The result
 is immutable and grants no paper, live or promotion authority.
+
+## Proposed design v2: more power with no outcome seen (30 Nov; still DRAFT)
+
+**Why.** The v1 design's MDE, about 0.7 pp/month at programme-level Holm, sits
+above plausible drift magnitudes. Each change below is fixed **before any data
+is acquired or any outcome computed**, and is justified only by statistical
+efficiency. None is chosen from performance.
+
+1. **Continuous surprise instead of top-quintile vs middle.** Regress each
+   announcer's 60-session characteristic-adjusted return on its centred SUE rank
+   (−0.5 … 0.5), with the controls as covariates; the estimand is the slope.
+
+   **Relative efficiency, under a linear effect with equal residual variance
+   and dependence:**
+   - v1 compares the top quintile (mean rank 0.4) with matched middle-quintile
+     controls (mean rank 0): t ≈ 0.4·b·√n / (σ·√5.5) = 0.171·b·√n/σ.
+   - The slope uses all n: t ≈ b·√n / (σ·√12) = 0.289·b·√n/σ.
+   - **That is 1.69× the t, so the MDE falls by about 41%.**
+2. **Characteristic-adjusted outcomes, to remove unexplained factor exposure.**
+   - Each event's return is measured net of its matched characteristic
+     benchmark: the liquidity-tercile × momentum-tercile × sector portfolio,
+     with weights fixed at the event.
+   - It also nets out a fitted market beta from the 250 sessions **before**
+     the event.
+   - If market, size and momentum explain R² ≈ 0.3 of 60-session variance, σ
+     falls by √0.7 ≈ 0.84, so **the MDE falls by about 16% more.** The R² is an
+     assumption, to be replaced by the pre-event value measured on the panel
+     before freezing.
+3. **Controls stay EAR-matched.** The EAR rank enters as a covariate and as the
+   matching key for the balance diagnostics, so "beyond the price reaction"
+   keeps its meaning.
+4. **Dependence-aware inference.**
+   - Standard errors are clustered by calendar month of the event, the
+     cross-sectional common shock.
+   - The headline bound is the stationary block bootstrap of the monthly
+     slope series.
+   - The overlap-robust test (`research/overlap_inference`) applies to the
+     60-session windows.
+   - With fewer than 20 independent blocks the test is not run (UNDERPOWERED).
+5. **One gated family, not two.** Revenue surprise becomes reported, not gated.
+   The programme Holm family shrinks from 6 hypotheses to 5: a one-sided
+   99.0% bound instead of 99.17%.
+6. **Event-conditioned secondary test, reported:** the abnormal return in the
+   three sessions around the **next** quarterly announcement, regressed on this
+   quarter's SUE rank (Bernard and Thomas 1990).
+   - Short, non-overlapping windows carry little noise.
+   - The ≥ ₹2 cr universe (9,491 events) is reported in parallel. Its costs are
+     higher, and the economics are judged separately.
+
+**Combined estimate.** 0.7 × 0.59 × 0.84 ≈ **0.35 pp/month-equivalent at
+programme-level Holm.** That still sits at the edge of plausible effects. The
+honest reading:
+- v2 **halves** the MDE;
+- it does not make a historical look likely to ADVANCE;
+- its greatest value remains a clean REJECT if the slope is ≤ 0.
+
+**Unchanged, and the real blocker:** no affordable, legitimate source of
+first-release values exists (`docs/research/f1_data_routes_2026-11-30.md`).
+v2 is frozen only once data exists, and A4 remains unspent and unauthorized.

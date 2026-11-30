@@ -1,0 +1,53 @@
+"""Source permission registry: fail closed, explicit overrides, collector never contacts a paused source."""
+from __future__ import annotations
+
+import pytest
+
+from data import source_permissions as SP
+
+
+def test_nse_rss_is_invited_but_the_nse_website_is_paused():
+    ok, sid, status, _ = SP.decision("https://nsearchives.nseindia.com/content/RSS/Financial_Results.xml", allow=frozenset())
+    assert (ok, sid, status) == (True, "nse_rss", SP.INVITED_AUTOMATION)
+    ok, sid, status, _ = SP.decision("https://nsearchives.nseindia.com/content/cm/BhavCopy_NSE_CM_0_0_0_20261130_F_0000.csv.zip",
+                                     allow=frozenset())
+    assert (ok, sid, status) == (False, "nse_web", SP.UNRESOLVED)
+    ok, sid, _, _ = SP.decision("https://www.nseindia.com/api/corporates-pit-gg", allow=frozenset())
+    assert (ok, sid) == (False, "nse_web")
+
+
+def test_unknown_hosts_fail_closed_and_overrides_are_explicit():
+    assert SP.decision("https://example-data-vendor.test/x", allow=frozenset())[:3] == (False, "unknown", SP.UNRESOLVED)
+    assert SP.decision("https://www.nseindia.com/api/x", allow=frozenset({"nse_web"}))[0] is True
+    assert SP.owner_overrides({"QT_SOURCE_ALLOW": " nse_web , bse_web "}) == {"nse_web", "bse_web"}
+    assert SP.owner_overrides({}) == frozenset()
+    with pytest.raises(SP.SourcePermissionBlocked) as e:
+        SP.require("https://www.screener.in/company/TCS/", allow=frozenset())
+    assert e.value.source_id == "screener" and "SOURCE_PERMISSION_UNRESOLVED" in str(e.value)
+
+
+def test_permitted_apis_pass_and_every_capability_has_a_profile():
+    assert SP.decision("https://api.upstox.com/v3/historical-candle/x", allow=frozenset())[:3] == (True, "upstox_api", SP.PERMITTED)
+    assert SP.decision("https://api.kite.trade/quote", allow=frozenset())[0] is True
+    caps = {row["capability"]: row for row in SP.capability_table()}
+    for c in ("historical_prices", "daily_market_data", "financial_statements", "corporate_actions",
+              "corporate_announcements", "insider_disclosures", "index_data", "intraday_quotes"):
+        assert c in caps
+    assert caps["financial_statements"]["allowed_sources"] == []           # stated gap: no permitted source today
+    assert "upstox_api" in caps["historical_prices"]["allowed_sources"]
+
+
+def test_collector_http_source_never_contacts_a_paused_source(monkeypatch):
+    from research.prospective import collector as c
+
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    src = c.HttpSource(pace_s=0)
+
+    def boom(*a, **k):
+        raise AssertionError("network must not be touched for a paused source")
+
+    monkeypatch.setattr(src._r, "get", boom)
+    got = src.archive("https://nsearchives.nseindia.com/content/cm/x.zip")
+    assert got.status is None and got.error == "SOURCE_PERMISSION_UNRESOLVED:nse_web"
+    got = src.api("https://www.nseindia.com/api/corporates-pit-gg", {"index": "equities"})
+    assert got.error == "SOURCE_PERMISSION_UNRESOLVED:nse_web"

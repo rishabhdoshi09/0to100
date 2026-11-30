@@ -207,3 +207,24 @@ def test_a_lineage_member_without_a_clock_withholds_the_key():
     t = pf.first_release_table([clean, no_clock])
     assert t[("ABC", date(2025, 9, 30), "Standalone")]["status"] == "UNORDERED_LINEAGE"
     assert pf.known_at(t, "ABC", "Standalone", datetime(2026, 1, 1)) == []
+
+
+def test_earnings_measure_follows_the_preregistered_rule():
+    rec = _rec("1", "05-Nov-2025 17:03:35")
+    assert pf.earnings_measure(rec) == (pytest.approx(15.0), "PBT_BEFORE_EXCEPTIONAL")
+    no_line = pf.filing_record(_legacy(seq="2"), _xml(ProfitBeforeExceptionalItemsAndTax=None, ExceptionalItemsBeforeTax=None))
+    assert pf.earnings_measure(no_line) == (pytest.approx(15.0), "PBT_NO_EXCEPTIONAL_LINE")
+    has_exc = pf.filing_record(_legacy(seq="3"), _xml(ProfitBeforeExceptionalItemsAndTax=None, ExceptionalItemsBeforeTax=-20_000_000,
+                                                      ProfitBeforeTax=130_000_000))
+    assert pf.earnings_measure(has_exc) == (None, "NO_PRE_EXCEPTIONAL_MEASURE")     # never swapped for post-exceptional PBT
+
+
+def test_quality_grade_is_fixed_and_transparent():
+    good = _rec("1", "05-Nov-2025 17:03:35")
+    assert pf.quality_grade(good, {"revenue": True, "pat": True})["grade"] == "A"
+    assert pf.quality_grade(good, None)["grade"] == "B"
+    assert pf.quality_grade(good, {"revenue": False})["grade"] == "B"
+    bad = _rec("2", "05-Nov-2025 17:03:35", _xml(ProfitLossForPeriodFromContinuingOperations=1_260_130_000))
+    assert pf.quality_grade(bad)["grade"] == "D"
+    late_clock = pf.filing_record(_legacy(seq="4", dis=None), _xml())
+    assert pf.quality_grade(late_clock)["grade"] == "D"                              # excluded: not a dissemination clock

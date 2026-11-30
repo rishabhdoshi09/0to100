@@ -58,6 +58,11 @@ SHADOW_SPEC = {
 }
 
 
+#: Minimum non-overlapping formations before ANY learning claim (docs/research/prospective_learning_spec.md).
+#: Evaluation-side only: not part of the registered prediction spec.
+MIN_FORMATIONS_FOR_CLAIM = {5: 36, 20: 24}
+
+
 def spec_sha256() -> str:
     return hashlib.sha256(json.dumps(SHADOW_SPEC, sort_keys=True).encode()).hexdigest()
 
@@ -164,12 +169,14 @@ def evaluate(collector_root, out_root) -> dict:
     registered = json.loads((oroot / "SPEC.json").read_text()).get("spec_sha256")
     if registered != spec_sha256():
         raise ValueError("ledger spec differs from the current spec: evaluate under the registered spec only")
-    out = {"spec_sha256": spec_sha256(), "horizons": {}}
+    out = {"spec_sha256": spec_sha256(), "horizons": {},
+           "promotion": "none: this ledger grants no selection, paper or live authority"}
     preds = sorted((oroot / "predictions").glob("*.json"))
     for h in SHADOW_SPEC["horizons"]:
         per = []
         last_matured = date.min
-        skipped = {"outcome_before_prediction": 0, "immature": 0, "overlap": 0, "binding": 0}
+        skipped = {"outcome_before_prediction": 0, "committed_after_window_open": 0, "immature": 0,
+                   "overlap": 0, "binding": 0}
         for pf in preds:
             pred = json.loads(pf.read_text())
             if pred.get("spec_sha256") != registered:
@@ -189,7 +196,7 @@ def evaluate(collector_root, out_root) -> dict:
                 skipped["binding"] += 1
                 continue
             if datetime.fromisoformat(pred["computed_at"]) >= _cutoff(res["window"][0]):
-                skipped["outcome_before_prediction"] += 1   # committed after the return began
+                skipped["committed_after_window_open"] += 1   # a late or manual run: never backdated
                 continue
             day = date.fromisoformat(session)
             if day <= last_matured:
@@ -197,7 +204,11 @@ def evaluate(collector_root, out_root) -> dict:
                 continue
             last_matured = date.fromisoformat(res["window"][-1])
             ex = {r["symbol"]: r["excess"] for r in res["rows"] if r.get("excess") is not None}
-            row = {"session": session}
+            # The full eligible denominator is kept: names without a usable outcome
+            # (NO_ENTRY, unresolved, exit unavailable) are counted, never scored as zero.
+            row = {"session": session, "eligible": pred.get("eligible"),
+                   "outcome_rows": len(res.get("rows") or []), "with_excess": len(ex),
+                   "outcome_status_counts": res.get("counts") or {}}
             b0 = None
             for mid, m in pred["models"].items():
                 d = pd.DataFrame(m["rows"])
@@ -219,7 +230,7 @@ def evaluate(collector_root, out_root) -> dict:
                 row[mid] = {"n": len(d), "rank_ic": ic, "null_band": 1.96 / np.sqrt(len(d) - 1),
                             "quintile_spread": spread, "brier": brier}
             for mid, v in row.items():
-                if isinstance(v, dict) and mid != "B0_no_skill" and b0:
+                if mid in SHADOW_SPEC["models"] and mid != "B0_no_skill" and isinstance(v, dict) and b0:
                     v["brier_skill"] = 1 - v["brier"] / b0
             per.append(row)
         summ = {}
@@ -234,5 +245,11 @@ def evaluate(collector_root, out_root) -> dict:
                              if len(ics) > 2 else None,
                              "mean_quintile_spread": float(np.mean([v["quintile_spread"] for v in vals])),
                              "mean_brier_skill": float(np.nanmean([v.get("brier_skill", np.nan) for v in vals]))}
-        out["horizons"][str(h)] = {"formations": per, "summary": summ, "skipped": skipped}
+        need = MIN_FORMATIONS_FOR_CLAIM.get(h)
+        out["horizons"][str(h)] = {
+            "formations": per, "summary": summ, "skipped": skipped,
+            "learning_claim_allowed": bool(need) and len(per) >= need,
+            "learning_claim_rule": (f"at least {need} non-overlapping formations (prospective_learning_spec.md)"
+                                    if need else "no claim is pre-specified at this horizon"),
+        }
     return out

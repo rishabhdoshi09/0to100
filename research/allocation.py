@@ -82,3 +82,28 @@ def metrics(nav: pd.Series, benchmark_daily: pd.Series | None = None) -> dict:
         bench = (1 + b).groupby(b.index.year).prod()
         out["share_of_years_behind_benchmark"] = float((own < bench).mean())
     return out
+
+
+def downside_and_utilisation(nav: pd.Series, invested: pd.Series | None = None,
+                             benchmarks: dict[str, pd.Series] | None = None) -> dict:
+    """Downside risk, capital utilisation and benchmark sensitivity of one account NAV.
+
+    * worst rolling 252-session return, and the 5% CVaR of daily returns;
+    * mean invested share (``invested`` = rupees in positions, core included);
+    * for each benchmark (daily returns): annual excess, tracking error and the
+      share of calendar years behind, so that no single benchmark or the
+      2015-2025 rising market is the only yardstick.
+    """
+    r = nav.pct_change().dropna()
+    roll = (nav / nav.shift(252) - 1).dropna()
+    q = r.quantile(0.05) if len(r) else np.nan
+    out = {"worst_12m_return": float(roll.min()) if len(roll) else None,
+           "cvar_5pct_daily": float(r[r <= q].mean()) if len(r) else None,
+           "max_drawdown": float((nav / nav.cummax() - 1).min())}
+    if invested is not None:
+        inv = (invested.reindex(nav.index).ffill().fillna(0.0) / nav).clip(lower=0)
+        out["mean_invested_share"] = float(inv.mean())
+    for name, bench in (benchmarks or {}).items():
+        m = metrics(nav, bench)
+        out[f"vs_{name}"] = {k: m[k] for k in ("excess_annual", "tracking_error_annual", "share_of_years_behind_benchmark")}
+    return out

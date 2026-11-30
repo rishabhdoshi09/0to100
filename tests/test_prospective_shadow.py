@@ -93,7 +93,8 @@ def test_outcome_published_during_prediction_blocks_scoring(tmp_path, monkeypatc
 
     monkeypatch.setattr(sh, "predict", publish_before_commit)
     sh.run(c, ledger, now=datetime(2026, 12, 1, 12, tzinfo=timezone.utc))      # after 1 Dec 09:15 IST
-    assert sh.evaluate(c, ledger)["horizons"]["1"]["formations"] == []
+    ev = sh.evaluate(c, ledger)["horizons"]["1"]
+    assert ev["formations"] == [] and ev["skipped"]["committed_after_window_open"] == 1
 
 
 def test_prediction_before_the_window_open_is_admissible(tmp_path):
@@ -126,3 +127,17 @@ def test_shadow_refuses_predictions_symlink_into_collector(tmp_path):
     with pytest.raises((ValueError, OSError)):
         sh.run(c, ledger, now=NOW)
     assert not (c / "missed" / f"{session}.json").exists()
+
+
+def test_denominator_is_kept_and_no_learning_claim_before_the_minimum(tmp_path):
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    sh.run(c, tmp_path / "ledger", now=datetime(2026, 11, 30, 15, tzinfo=timezone.utc))
+    ex = {f"S{i:02d}": i / 100 for i in range(30)}                     # 10 of 40 eligible names lack an outcome
+    _outcome(c, session, 5, ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04", "2026-12-07"], ex)
+    ev = sh.evaluate(c, tmp_path / "ledger")
+    f = ev["horizons"]["5"]["formations"][0]
+    assert (f["eligible"], f["with_excess"]) == (40, 30)
+    assert ev["horizons"]["5"]["learning_claim_allowed"] is False and "36" in ev["horizons"]["5"]["learning_claim_rule"]
+    assert ev["horizons"]["1"]["learning_claim_allowed"] is False
+    assert "no selection" in ev["promotion"]
