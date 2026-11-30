@@ -37,7 +37,7 @@ from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Callable, Mapping, Sequence
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 from data import source_permissions as SP
 
@@ -49,8 +49,8 @@ CLIENT_VERSION = "upstox_client.v1"
 # Read-only market-data endpoints the Analytics Token supports (analytics-token page:
 # Market Quote, Historical Data, Market Information, Fundamentals, News; GET only).
 _ALLOWED_PATHS = tuple(re.compile(p) for p in (
-    r"^/v3/historical-candle/[A-Za-z0-9_]+\|[^/]+/(minutes|hours|days|weeks|months)/\d{1,3}/\d{4}-\d{2}-\d{2}(/\d{4}-\d{2}-\d{2})?$",
-    r"^/v3/historical-candle/intraday/[A-Za-z0-9_]+\|[^/]+/(minutes|hours|days)/\d{1,3}$",
+    r"^/v3/historical-candle/[A-Z0-9_]+\|[A-Za-z0-9 _&.\-]+/(minutes|hours|days|weeks|months)/\d{1,3}/\d{4}-\d{2}-\d{2}(/\d{4}-\d{2}-\d{2})?$",
+    r"^/v3/historical-candle/intraday/[A-Z0-9_]+\|[A-Za-z0-9 _&.\-]+/(minutes|hours|days)/\d{1,3}$",
     r"^/v3/market-quote/(quotes|ohlc|ltp)$",
     r"^/v2/market/holidays(/\d{4}-\d{2}-\d{2})?$",
     r"^/v2/market/timings/\d{4}-\d{2}-\d{2}$",
@@ -153,19 +153,23 @@ class UpstoxClient:
     # ------------------------------------------------------------ plumbing
     @staticmethod
     def _check_path(path: str) -> None:
-        if not any(p.match(path) for p in _ALLOWED_PATHS):
+        # Parameters travel only through ``params``: a query, fragment or escape in the path is refused
+        # so that the allowlisted path is exactly the path requested.
+        if any(ch in path for ch in "?#%\\") or ".." in path:
+            raise UpstoxRefused(f"path must not carry a query, fragment, escape or traversal: {path}")
+        if not any(p.fullmatch(path) for p in _ALLOWED_PATHS):
             raise UpstoxRefused(f"not an allowlisted read-only market-data path: {path}")
 
     def _get(self, path: str, params: Mapping[str, Any] | None = None, *, auth: bool = True) -> Response:
         if path.startswith("http"):
             raise UpstoxRefused("pass a path, not a URL")
-        self._check_path(path.split("?")[0])
+        self._check_path(path)
         if self._consecutive_429 >= MAX_CONSECUTIVE_429:
             raise UpstoxRefused("rate-limit circuit open: stop and wait for the windows to reset")
         if auth and not self._token:
             raise UpstoxRefused(f"no Analytics Token configured ({TOKEN_ENV})")
         # '|' in instrument keys is sent percent-encoded (%7C), as in Upstox's own examples.
-        url = BASE + path.replace("|", "%7C") + (("?" + urlencode(params, safe=",")) if params else "")
+        url = BASE + quote(path, safe="/_.-&") + (("?" + urlencode(params, safe=",")) if params else "")
         SP.require(url)
         headers = {"Accept": "application/json"}
         if auth:

@@ -186,3 +186,19 @@ def test_corporate_actions_keep_dates_and_never_infer():
     assert (div["ex_date"], div["announced"], div["amount"]) == ("2025-08-14", "2025-04-25", 5.5)
     assert ev[0]["status"] == "UNRESOLVED"
     assert len(issues) == 2                                   # undated dividend and ratio-less split are reported, not guessed
+
+
+def test_instrument_keys_cannot_smuggle_queries_or_paths():
+    c, _ = _client([])
+    for key in ("NSE_EQ|X?x=", "NSE_EQ|X#frag", "NSE_EQ|X%2F..", "NSE_EQ|../../v2/order", "nse_eq|lower"):
+        with pytest.raises(U.UpstoxRefused):
+            c.historical_candles(key, "days", 1, "2025-01-03")
+    with pytest.raises(U.UpstoxRefused):
+        c._get("/v2/news?category=positions")                     # params only through `params`
+    assert c._s.calls == []
+
+
+def test_index_keys_with_spaces_are_allowed_and_encoded():
+    c, _ = _client([FakeResp(200, OK_CANDLES)])
+    c.historical_candles("NSE_INDEX|Nifty 50", "days", 1, "2025-01-03", "2025-01-01")
+    assert c._s.calls[0][0] == "https://api.upstox.com/v3/historical-candle/NSE_INDEX%7CNifty%2050/days/1/2025-01-03/2025-01-01"
