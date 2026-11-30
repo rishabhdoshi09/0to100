@@ -256,9 +256,9 @@
   {
    "id": "C2-COLLECTOR-PIT-LOG",
    "workstream": "C",
-   "status": "V2_IMPLEMENTED_NOT_DEPLOYED",
-   "notes": "Successor listing read twice + every filing XML from the official archive prefix, content-addressed, reused when held, budgeted; complete needs all XMLs; verify covers them (15006e50).",
-   "next_task": "Exact-SHA CI; disposable-root rehearsal; owner approval to redeploy (the restructure also closes a latent freeze risk in the deployed Integrated Filing log)."
+   "status": "A2_PACKAGE_PREPARED",
+   "notes": "docs/runbooks/2026-11-30-collector-a2-package.md. Insider log OFF unless QT_COLLECTOR_PIT_LOG=1 (F1: a new automated source); default adds no new request type. Offline rehearsal on copies of the 27 Nov root: old and new verify ok before/after a new-code tick; rollback compatible. Suite 45/45 at a9b754b5. CA parser fixes change features on affected ex-dates (code identity in every freeze).",
+   "next_task": "G1 tonight, G2 Tue, G3 Fri soak; then exact-SHA CI, rehearsal on a live-root copy, and request A2 once."
   },
   {
    "id": "D4-RENAME-BRIDGING",
