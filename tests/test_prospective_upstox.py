@@ -128,11 +128,14 @@ def setup(tmp_path, clock, **kw):
     return root, out
 
 
-def run(root, days, clock, **kw):
+def run(root, days, clock, upkeep=500, **kw):
+    """One tick per evening. Production ticks every 15 minutes, so a day's CA upkeep covers every eligible
+    name; one synthetic tick a day gets the same coverage through a larger per-tick budget."""
     reps = []
     for d in days:
         clock.t = evening(d)
-        reps.append(X.tick(root, source=FakeSource(clock, **kw), now=clock.t, ephemeral_test=True, min_free_bytes=0))
+        reps.append(X.tick(root, source=FakeSource(clock, **kw), now=clock.t, ephemeral_test=True, min_free_bytes=0,
+                           upkeep_budget=upkeep))
     return reps
 
 
@@ -265,7 +268,7 @@ def test_actions_apply_only_confirmed_factors_and_never_inside_the_seed():
 def test_ca_rotation_is_bounded_and_flags_large_moves_first(tmp_path):
     clock = Clock()
     root, _ = setup(tmp_path, clock)
-    run(root, PROSPECTIVE[:1], clock)
+    run(root, PROSPECTIVE[:1], clock, upkeep=X.CA_PER_TICK)
     store = X.UpstoxStore(root)
     held = {r["isin"] for r in store.ca_index()}
     assert len(held) == X.CA_PER_TICK                                   # the tick's own upkeep is bounded
@@ -281,7 +284,7 @@ def test_tampered_bars_are_detected(tmp_path):
     clock = Clock()
     root, _ = setup(tmp_path, clock)
     run(root, PROSPECTIVE[:2], clock)
-    f = root / "raw" / "bars" / f"{PROSPECTIVE[0]}.json.gz"
+    f = X.UpstoxStore(root).bars_path(PROSPECTIVE[0])
     rows = json.loads(gzip.decompress(f.read_bytes()))
     rows[0]["close"] += 1
     f.write_bytes(gzip.compress(json.dumps(rows).encode()))
@@ -311,7 +314,11 @@ def test_first_session_without_history_or_actions_freezes_without_crashing(tmp_p
     rows = [{"isin": f"INE{i:03d}A01011", "symbol": f"S{i:03d}", "series": "EQ", "open": 10.0, "high": 10.0,
              "low": 10.0, "close": 10.0, "volume": 0.0 if i == 0 else 100.0} for i in range(5)]
     store = X.UpstoxStore(root)
-    store.store_bars(START, rows)
+    sha = store.store_bars(START, rows)
+    assert store.history_sessions() == []                             # bars without a receipt are an orphan
+    c.write_once(root / "receipts" / "source" / f"{START}.json",
+                 c._enc({"date": str(START), "status": "SESSION", "bars_sha256": sha}))
+    store.invalidate()
     assert X.actions_from_lists({}, None)["factors"]["factor"].dtype == "float64"
     feats, meta = X.compute_features(store, START)
     assert len(feats) == 5 and feats["ret_1"].isna().all() and meta["history_sessions"] == 1
@@ -367,3 +374,135 @@ def test_an_isin_listed_twice_in_the_master_is_left_out_not_guessed(tmp_path):
     rec = json.loads((root / "receipts/source" / f"{PROSPECTIVE[0]}.json").read_text())
     assert rec["master"]["duplicate_isins_excluded"] == ["INE000A01011"] and rep["errors"] == []
     assert "INE000A01011" not in set(X.UpstoxStore(root).bars(PROSPECTIVE[0])["isin"])
+
+
+# ------------------------------------------------ Codex review of 6c648362..f1683377 (UPX-01..10)
+def test_upx01_maturity_cannot_bridge_an_orphan_bar(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    d, orphan, later = PROSPECTIVE[:3]
+    run(root, [d], clock)
+    clock.t = evening(orphan)
+    store = X.UpstoxStore(root)
+    assert X.acquire(store, orphan, FakeSource(clock), clock.t)["status"] == "SESSION"
+    assert store.source_receipt(orphan) is None                       # stopped before tick persisted it
+    run(root, PROSPECTIVE[3:10], clock)                                 # long enough for every confirmation
+    out = root / "outcomes" / str(d) / "h01.json"
+    assert out.exists() and json.loads(out.read_bytes())["status"] != "MATURED"
+
+
+def test_upx02_maturity_requires_corporate_action_coverage(tmp_path):
+    class NoActions(FakeSource):
+        def corporate_actions(self, isin):
+            raise U.UpstoxError("unavailable", status=500, code="HTTP_500")
+
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    for d in PROSPECTIVE[:7]:
+        clock.t = evening(d)
+        X.tick(root, source=NoActions(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    out = root / "outcomes" / str(PROSPECTIVE[0]) / "h05.json"
+    assert not out.exists() or not any(r["status"] == "OK" for r in json.loads(out.read_bytes()).get("rows", []))
+
+
+@pytest.mark.parametrize(("ratio", "copies", "expected"), [("N/A", 1, []), ("1:1", 2, [2.0])])
+def test_upx03_share_factors_require_agreement_and_one_event(ratio, copies, expected):
+    event = {"name": "Bonus", "expiry_date": "10 Nov 2026", "ratio": ratio,
+             "event_details": [{"name": "Details", "value": "Bonus 1:1"}]}
+    actions = X.actions_from_lists({"INE001A01011": [event] * copies}, None)
+    assert actions["factors"]["factor"].tolist() == expected
+
+
+def test_upx04_seed_cannot_be_acquired_after_prospective_start(tmp_path, monkeypatch):
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=evening(SEED_AS_OF, 10))
+    clock = Clock(evening(START))
+
+    class LateClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.t.astimezone(tz)
+
+    monkeypatch.setattr(X, "datetime", LateClock)
+    with pytest.raises(c.CollectorIntegrityError):
+        X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True)
+
+
+def test_upx05_freeze_published_after_deadline_is_never_chained(tmp_path, monkeypatch):
+    from pathlib import Path
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    d = PROSPECTIVE[0]
+    deadline = c.freeze_deadline(d)
+    clock.t = deadline - timedelta(minutes=11)
+
+    class TestClock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return clock.t.astimezone(tz)
+
+    replace = c.os.replace
+
+    def delayed_replace(src, dst):
+        if Path(dst) == root / "freezes" / f"{d}.json":
+            clock.t = deadline + timedelta(seconds=1)
+        return replace(src, dst)
+
+    monkeypatch.setattr(X, "datetime", TestClock)
+    monkeypatch.setattr(c, "check_root", lambda path, **kw: path)
+    monkeypatch.setattr(c.os, "replace", delayed_replace)
+    try:
+        X.tick(root, source=FakeSource(clock), now=clock.t, min_free_bytes=0)
+    except c.CollectorIntegrityError:
+        pass
+    assert not any(r["kind"] == "FREEZE" and r["session"] == str(d) for r in X.UpstoxStore(root).chain())
+
+
+def test_upx07_seed_budget_includes_the_master(tmp_path, monkeypatch):
+    import sys
+    monkeypatch.setattr(sys.modules[__name__], "N", 1)
+    root = tmp_path / "root"
+    clock = Clock(evening(SEED_AS_OF, 10))
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    src = FakeSource(clock)
+    try:
+        X.seed(root, source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, max_requests=2,
+               now=clock.t)
+    except c.CollectorIntegrityError:
+        pass
+    assert len(src.calls) <= 2
+
+
+def test_upx07_failed_reference_spot_checks_consume_budget(tmp_path):
+    class SpotFailures(FakeSource):
+        def candles(self, k, frm, to):
+            if k != X.REFERENCE_KEY:
+                self.calls.append(("candles", k, frm, to))
+                raise U.UpstoxError("unavailable", status=500, code="HTTP_500")
+            return super().candles(k, frm, to)
+
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:1], clock)
+    clock.t = evening(PROSPECTIVE[1])
+    src = SpotFailures(clock)
+    X.confirm_reference(X.UpstoxStore(root), src, clock.t, budget=2)
+    assert len(src.calls) <= 2
+
+
+def test_upx08_a_missing_session_gets_one_chained_missed(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    gap = PROSPECTIVE[2]
+    run(root, PROSPECTIVE[2:4], clock, drop=[key(i) for i in range(12)])
+    run(root, PROSPECTIVE[4:6], clock)
+    assert sum(e["kind"] == "MISSED" and e["session"] == str(gap) for e in X.UpstoxStore(root).chain()) == 1
+
+
+def test_upx09_collector_refuses_a_root_inside_a_checkout(tmp_path):
+    import subprocess
+    repo = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    with pytest.raises(c.CollectorIntegrityError, match="checkout"):
+        X.init(repo / "root", start=START, ephemeral_test=True, now=evening(SEED_AS_OF, 10))

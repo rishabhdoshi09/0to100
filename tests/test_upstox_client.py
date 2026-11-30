@@ -352,3 +352,20 @@ def test_instrument_file_can_filter_while_parsing():
     with pytest.raises(U.UpstoxError) as e:
         c.instrument_file("NSE.json.gz", keep=lambda r: True)              # truncated array
     assert e.value.code == "PARSER_CHANGED"
+
+
+# ------------------------------------------------ Codex review (UPX-07/10)
+def test_upx07_candle_budget_counts_wire_retries(tmp_path):
+    from research.sources import upstox_history as H
+    client, _ = _client([FakeResp(429), FakeResp(200, OK_CANDLES)])
+    chunk = H.Chunk("NSE_EQ|INE848E01016", "days", 1, "2025-01-01", "2025-01-03")
+    H.acquire(client, H.Store(tmp_path), [chunk], max_requests=1)
+    assert len(client._s.calls) <= 1
+
+
+@pytest.mark.parametrize("body", [b'{"rows":[{}]}', b"[{} {}]", b"[{}] garbage"])
+def test_upx10_filtered_master_rejects_invalid_top_level_array(body):
+    client, _ = _client([FakeResp(200, raw=gzip.compress(body))])
+    with pytest.raises(U.UpstoxError) as exc:
+        client.instrument_file("NSE.json.gz", keep=lambda row: True)
+    assert exc.value.code == "PARSER_CHANGED"

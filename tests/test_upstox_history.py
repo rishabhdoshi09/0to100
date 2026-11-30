@@ -367,7 +367,11 @@ def test_window_reaching_its_fetch_date_is_provisional_and_refetched(tmp_path):
             "to_date": "2026-11-30", "status": "OK"}
     st.append({**base, "recorded_at": "2026-11-30T15:07:00+00:00"})            # 20:37 IST on the end date
     assert "k" not in st.completed()
-    st.append({**base, "recorded_at": "2026-11-30T19:00:00+00:00"})            # 00:30 IST on 1 Dec
+    # Review UPX-06: midnight alone is no evidence of coverage. Without a settled reference window covering
+    # it, a fetch at 00:30 IST the next day stays retryable; one two days after the end date settles it.
+    st.append({**base, "recorded_at": "2026-11-30T19:00:00+00:00", "last": "2026-11-27"})   # 00:30 IST 1 Dec
+    assert "k" not in st.completed()
+    st.append({**base, "recorded_at": "2026-12-02T03:00:00+00:00", "last": "2026-11-30"})
     assert "k" in st.completed()
 
 
@@ -382,3 +386,50 @@ def test_restatement_compares_fetches_of_one_window(tmp_path):
     rs = H.restatement(st, "NSE_EQ|X")
     assert rs["windows_refetched"] == 1 and rs["sessions_compared"] == 2 and rs["sessions_changed"] == 1
     assert rs["changed_sample"][0]["date"] == "2020-01-03" and rs["sessions_added"] == 1
+
+
+# ------------------------------------------------ Codex review (UPX-06/07/09)
+def test_upx06_after_midnight_window_with_missing_final_session_stays_retryable(tmp_path):
+    store = H.Store(tmp_path)
+    ref = H.Chunk("NSE_INDEX|Nifty 50", "days", 1, "2020-01-02", "2020-01-03")
+    equity = H.Chunk("NSE_EQ|X", "days", 1, ref.from_date, ref.to_date)
+    client = FakeClient({(ref.instrument_key, ref.from_date, ref.to_date): [_c("2020-01-02", 10), _c("2020-01-03", 11)],
+                         (equity.instrument_key, equity.from_date, equity.to_date): [_c("2020-01-02", 10)]})
+    H.acquire(client, store, [ref, equity])
+    assert equity.chunk_id not in store.completed()
+
+
+def test_upx07_recent_probe_cannot_spend_past_the_candle_budget(tmp_path, monkeypatch):
+    monkeypatch.setattr(U, "UpstoxClient", PilotClient)
+    args = ["--root", str(tmp_path / "s")]
+    assert H.main(args) == 0
+    assert H.main(args + ["--max-requests", "0", "--recent-probe", "2026-11-30", "--probe-keys", "1"]) == 0
+    assert not any(call[0] == "candles" for call in PilotClient.calls if isinstance(call, tuple))
+
+
+def test_upx07_failed_quote_attempt_consumes_the_daily_slot(tmp_path):
+    from datetime import datetime, timezone
+
+    class Down(PilotClient):
+        def quotes(self, *args, **kwargs):
+            self.calls.append("quote")
+            raise U.UpstoxError("unavailable", status=500, code="HTTP_500")
+
+    client, store = Down(), H.Store(tmp_path)
+    now = datetime(2026, 11, 30, 12, tzinfo=timezone.utc)
+    for _ in range(2):
+        H.fetch_quote_check(client, store, ["NSE_INDEX|Nifty 50"], now=now)
+    assert client.calls == ["quote"]
+
+
+def test_upx09_online_pilot_does_not_store_raw_payloads_in_checkout(tmp_path, monkeypatch):
+    import subprocess
+    repo = tmp_path / "checkout"
+    subprocess.run(["git", "init", "-q", str(repo)], check=True)
+    monkeypatch.chdir(repo)
+    monkeypatch.setattr(U, "UpstoxClient", PilotClient)
+    try:
+        H.main(["--root", "upstox-pilot"])
+    except U.UpstoxRefused:
+        pass
+    assert not list(repo.rglob("*.json.gz"))

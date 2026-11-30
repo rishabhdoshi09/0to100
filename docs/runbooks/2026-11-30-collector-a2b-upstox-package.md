@@ -40,12 +40,18 @@ No evaluation pools across that boundary, and that includes the shadow ledger.
 | Clock | NSE server `Date` | Upstox server `Date` (now in the client's provenance) |
 | Freeze, MISSED, chain, maturity, verify | as before | Same rules, same deadlines (09:00 IST next session; 10-minute margin) |
 
-**Daily request budget:**
+**Daily request budget (after review UPX-02):**
 - 1 master;
 - 7 quotes;
 - 6 reference and spot checks;
-- ≤ 150 corporate-action lists;
-- about **165 GETs**, all under the 80% pacing of 500/min.
+- about 850 corporate-action lists, one per eligible name per session, at
+  most 150 per tick.
+- About **865 GETs** in all, under the 80% pacing of 500/min and 2,000 per
+  30 min.
+
+The per-name daily list is what lets an outcome mature with dividends
+accounted for. A name whose list cannot be fetched settles
+UNRESOLVED_CA_UNAVAILABLE five sessions later, never OK.
 
 **Storage:** about 120 KB per session of bars plus raw responses, roughly
 60 MB per year. The disk floor is 3 GiB free, as for the NSE collector.
@@ -92,6 +98,7 @@ No evaluation pools across that boundary, and that includes the shadow ledger.
   empty action frames under pandas 3; a zero divisor raised). It is fixed in
   the Upstox collector only: `fullpanel` is not changed, because its source is
   bound into panel builder digests.
+| U5b Independent review | Codex review of 6c648362..f1683377: 10 findings, 9 reproduced and fixed, 1 already fixed (`docs/audits/2026-11-30-gpt-crossreview-cycle8.md`) | **Passed** |
 | U6 Owner: "approve A2-b collector" | — | Not requested |
 | U7 Owner: "approve Upstox seed" | One-time bulk, about 3,016 requests (about 40 min paced), about 15 MB, internal SSD | Not requested |
 

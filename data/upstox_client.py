@@ -240,6 +240,14 @@ class UpstoxClient:
         self._limiter = limiter or shared_limiter()
         self._timeout = timeout
         self._max_retries = max_retries
+        # Every wire attempt (retries included) is counted; a caller may cap them (review UPX-07).
+        self.wire_sent = 0
+        self.wire_cap: int | None = None
+
+    def _spend(self) -> None:
+        if self.wire_cap is not None and self.wire_sent >= self.wire_cap:
+            raise UpstoxRefused("request budget exhausted")
+        self.wire_sent += 1
 
     # ------------------------------------------------------------ plumbing
     @staticmethod
@@ -282,6 +290,7 @@ class UpstoxClient:
         safe_params = {str(k): _redact(str(v), self._token) for k, v in (params or {}).items()}
         attempt = 0
         while True:
+            self._spend()
             lim.acquire()
             fetched_at = datetime.now(timezone.utc).isoformat()
             try:
@@ -386,6 +395,7 @@ class UpstoxClient:
             raise UpstoxRefused(f"unknown instrument file {name}")
         url = ASSETS + name
         SP.require(url)
+        self._spend()
         self._limiter.acquire()
         try:
             resp = self._s.get(url, headers={"Accept": "application/octet-stream"}, timeout=self._timeout,
@@ -426,18 +436,37 @@ class UpstoxClient:
 
 
 def _iter_json_array(text: str):
-    """The elements of one top-level JSON array, decoded one at a time."""
+    """The elements of exactly one top-level JSON array, decoded one at a time (review UPX-10).
+
+    The array must be the whole document: elements are separated by single
+    commas, and nothing but whitespace may follow the closing bracket."""
     dec = json.JSONDecoder()
-    i = text.index("[") + 1
+    ws = " \t\r\n"
     n = len(text)
+    i = 0
+    while i < n and text[i] in ws:
+        i += 1
+    if i >= n or text[i] != "[":
+        raise ValueError("not a top-level JSON array")
+    i += 1
+    first = True
     while True:
-        while i < n and text[i] in " \t\r\n,":
+        while i < n and text[i] in ws:
             i += 1
         if i >= n:
             raise ValueError("unterminated JSON array")
         if text[i] == "]":
+            if text[i + 1:].strip(ws):
+                raise ValueError("content after the top-level array")
             return
+        if not first:
+            if text[i] != ",":
+                raise ValueError("missing separator between array elements")
+            i += 1
+            while i < n and text[i] in ws:
+                i += 1
         obj, i = dec.raw_decode(text, i)
+        first = False
         yield obj
 
 

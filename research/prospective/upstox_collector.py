@@ -73,6 +73,7 @@ SPOT_CHECKS = 5
 REF_LOOKBACK_DAYS = 20
 REF_LOOKAHEAD_DAYS = 10
 SEED_DAYS = 400
+CA_GRACE_SESSIONS = 5                 # after this many sessions past a window, rows without CA coverage settle UNRESOLVED
 MAX_SEED_REQUESTS = 4000
 
 FEATURE_SPEC = {k: v for k, v in c.FEATURE_SPEC.items() if not k.startswith("deliv_")}
@@ -87,13 +88,30 @@ class UpstoxStore(c.Store):
     """The collector Store (chain, receipts, sessions) over Upstox bars instead of NSE archives."""
 
     def history_sessions(self) -> list[date]:
-        days = {date.fromisoformat(f.name[:10]) for sub in ("bars", "seed_bars")
-                for f in self.p("raw", sub).glob("*.json.gz")}
-        return sorted(days)
+        """Committed history only: receipted SESSION dates and the seed's recorded sessions.
+
+        A bar file whose receipt was never written (a crash between the two) is
+        an orphan and never history (review UPX-01)."""
+        return sorted(set(self.sessions()) | set(self.seed_bars()))
+
+    def seed_record(self) -> dict | None:
+        f = self.p("receipts", "seed", "SEED.json")
+        return json.loads(f.read_bytes()) if f.exists() else None
+
+    def seed_bars(self) -> dict[date, str]:
+        rec = self.seed_record() or {}
+        return {date.fromisoformat(d): sha for d, sha in (rec.get("bars") or {}).items()}
 
     def bars_path(self, d: date) -> Path:
-        live = self.p("raw", "bars", f"{d}.json.gz")
-        return live if live.exists() else self.p("raw", "seed_bars", f"{d}.json.gz")
+        rec = self.source_receipt(d)
+        if rec is not None and rec.get("status") == "SESSION":
+            sha = rec["bars_sha256"]
+            new = self.p("raw", "bars", str(d), f"{sha}.json.gz")
+            return new if new.exists() else self.p("raw", "bars", f"{d}.json.gz")     # pre-UPX-01 layout
+        sha = self.seed_bars().get(d)
+        if sha is None:
+            raise FileNotFoundError(f"no committed bars for {d}")
+        return self.p("raw", "seed_bars", str(d), f"{sha}.json.gz")
 
     def bars_bytes(self, d: date) -> bytes:
         return gzip.decompress(self.bars_path(d).read_bytes())
@@ -104,9 +122,11 @@ class UpstoxStore(c.Store):
         return pd.DataFrame(rows, columns=cols)
 
     def store_bars(self, d: date, rows: list[dict], *, seed: bool = False) -> str:
+        """Content-addressed; only the receipt (or SEED.json) that names the digest makes it history."""
         raw = c._enc(sorted(rows, key=lambda r: r["isin"]))
-        c.write_once(self.p("raw", "seed_bars" if seed else "bars", f"{d}.json.gz"), gzip.compress(raw, mtime=0))
-        return c._sha(raw)
+        sha = c._sha(raw)
+        c.write_once(self.p("raw", "seed_bars" if seed else "bars", str(d), f"{sha}.json.gz"), gzip.compress(raw, mtime=0))
+        return sha
 
     def seed_as_of(self) -> date | None:
         f = self.p("receipts", "seed", "SEED.json")
@@ -122,11 +142,46 @@ class UpstoxStore(c.Store):
         return max(date.fromisoformat(rec["as_of"]), date.fromisoformat(rec.get("fetched_on") or rec["as_of"]))
 
     def seed_adjacent(self) -> set[tuple[str, str]]:
-        f = self.p("receipts", "seed", "SEED.json")
-        if not f.exists():
+        rec = self.seed_record()
+        if not rec:
             return set()
-        ref = json.loads(f.read_bytes())["reference_sessions"]
+        ref = rec["reference_sessions"]
         return set(zip(ref, ref[1:]))
+
+    def ca_coverage(self) -> dict[str, tuple[date, str]]:
+        """ISIN -> (IST date of its latest successful CA list, that list's digest)."""
+        out: dict[str, tuple[date, str]] = {}
+        for rec in self.ca_index():
+            if rec.get("status") != "OK":
+                continue
+            try:
+                day = datetime.fromisoformat(rec["fetched_at"]).astimezone(IST).date()
+            except (KeyError, TypeError, ValueError):
+                continue
+            if rec["isin"] not in out or day >= out[rec["isin"]][0]:
+                out[rec["isin"]] = (day, rec["sha256"])
+        return out
+
+    def publish_receipt(self, d: date) -> dict | None:
+        f = self.p("receipts", "publish", f"{d}.json")
+        return json.loads(f.read_bytes()) if f.exists() else None
+
+    def recover_chain(self) -> None:
+        """A freeze file not yet chained is chained only with an on-time publication receipt (UPX-05).
+
+        Otherwise it is moved to quarantine/: before its deadline the freeze is
+        simply rebuilt; after it, the tick records MISSED."""
+        self.repair_chain_framing()
+        known = {(e["kind"], e["session"]) for e in self.chain()}
+        for f in sorted(self.p("freezes").glob("*.json")):
+            if ("FREEZE", f.name[:10]) in known:
+                continue
+            pub = self.publish_receipt(date.fromisoformat(f.name[:10]))
+            ok = (pub is not None and pub.get("freeze_sha256") == c._sha(f.read_bytes())
+                  and pub.get("on_time") is True)
+            if not ok:
+                _quarantine(self, f, "UNCHAINED_WITHOUT_ON_TIME_PUBLICATION")
+        super().recover_chain()
 
     def ref_receipt(self, d: date) -> dict | None:
         f = self.p("receipts", "ref", f"{d}.json")
@@ -172,7 +227,14 @@ def actions_from_lists(lists: dict[str, list], seed_as_of: date | None) -> dict[
     factors, dividends, unresolved = [], [], []
     for isin, data in lists.items():
         events, _ = U.corporate_actions_to_events(data if isinstance(data, list) else [])
-        for e in events:
+        seen: set = set()
+        unique = []
+        for e in events:                    # one row per distinct published action (UPX-03)
+            k = (e["kind"], e["ex_date"], str(e.get("ratio")), e.get("amount"), str(e.get("details")))
+            if k not in seen:
+                seen.add(k)
+                unique.append(e)
+        for e in unique:
             ex = date.fromisoformat(e["ex_date"])
             if seed_as_of is not None and ex <= seed_as_of:
                 continue                    # already inside the adjusted seed candles: never applied twice
@@ -180,12 +242,22 @@ def actions_from_lists(lists: dict[str, list], seed_as_of: date | None) -> dict[
                 dividends.append({"symbol": isin, "ex_date": ex, "amount": float(e["amount"]), "kind": "dividend"})
             elif e["kind"] in ("bonus", "split"):
                 factor, how = share_factor(e)
-                if factor and factor > 1 and how in ("RATIO_AND_DETAILS_AGREE", "DETAILS_ONLY"):
+                if factor and factor > 1 and how == "RATIO_AND_DETAILS_AGREE":
                     factors.append({"symbol": isin, "ex_date": ex, "factor": float(factor), "kind": e["kind"]})
                 else:
                     unresolved.append({"symbol": isin, "ex_date": ex, "kind": f"{e['kind']}:{how}"})
             else:
                 unresolved.append({"symbol": isin, "ex_date": ex, "kind": e["kind"] or "unknown"})
+    # Two different share factors on one ex-date for one ISIN are withheld, never multiplied (UPX-03).
+    by_key: dict[tuple, list[dict]] = {}
+    for f in factors:
+        by_key.setdefault((f["symbol"], f["ex_date"]), []).append(f)
+    factors = []
+    for (sym, ex), group in by_key.items():
+        if len(group) == 1:
+            factors.append(group[0])
+        else:
+            unresolved.append({"symbol": sym, "ex_date": ex, "kind": "conflicting_share_factors"})
     # Typed even when empty: untyped empty frames make fp.daily_returns' factor/dividend columns object
     # dtype under pandas 3, and object arithmetic raises on a zero divisor (real rehearsal, 30 Nov).
     return {"factors": pd.DataFrame(factors, columns=["symbol", "ex_date", "factor", "kind"]).astype({"factor": "float64"}),
@@ -262,6 +334,24 @@ def _skew(prov: dict) -> float | None:
         return None
 
 
+def _quarantine(store: UpstoxStore, f: Path, reason: str) -> None:
+    dest = store.p("quarantine", f"{f.stem}.{c._sha(f.read_bytes())[:12]}{f.suffix}")
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    import os
+    os.replace(f, dest)
+    with open(store.p("log", "quarantine.jsonl"), "a") as fh:
+        fh.write(json.dumps({"file": str(f.relative_to(store.root)), "moved_to": str(dest.relative_to(store.root)),
+                             "reason": reason}, sort_keys=True) + "\n")
+
+
+def _root(root, *, ephemeral_test: bool) -> Path:
+    """The collector's root check, plus: never inside a Git checkout (raw payloads; public repo, UPX-09)."""
+    from research.sources.upstox_history import inside_checkout
+    if inside_checkout(root):
+        raise c.CollectorIntegrityError("Root is inside a Git checkout: raw Upstox payloads never go there")
+    return c.check_root(Path(root), ephemeral_test=ephemeral_test)
+
+
 def _store_raw(store: UpstoxStore, sub: Sequence[str], payload: Any) -> str:
     raw = c._enc(payload)
     sha = c._sha(raw)
@@ -293,7 +383,7 @@ def due_dates(store: UpstoxStore, now: datetime) -> list[date]:
 
 # ----------------------------------------------------------------------- init --
 def init(root, *, start: date, ephemeral_test=False, cost_bps=c.DEFAULT_COST_BPS, now: datetime | None = None) -> dict:
-    root = c.check_root(Path(root), ephemeral_test=ephemeral_test)
+    root = _root(root, ephemeral_test=ephemeral_test)
     now = now or datetime.now(IST)
     if now >= c.freeze_deadline(start):
         raise c.CollectorIntegrityError("Start session's freeze deadline has passed; it can never be prospective")
@@ -315,7 +405,8 @@ def init(root, *, start: date, ephemeral_test=False, cost_bps=c.DEFAULT_COST_BPS
                                   "session is strictly after T; outcomes never feed back into the freeze.")}
     config_bytes = json.dumps(config, indent=1, sort_keys=True).encode()
     for sub in ("raw/bars", "raw/seed_bars", "raw/quotes", "raw/master", "raw/ref", "raw/seed", "ca/raw",
-                "receipts/source", "receipts/ref", "receipts/seed", "freezes", "missed", "outcomes", "log"):
+                "receipts/source", "receipts/ref", "receipts/seed", "receipts/publish", "freezes", "missed",
+                "outcomes", "quarantine", "log"):
         (root / sub).mkdir(parents=True, exist_ok=True)
     c.write_once(root / "CONFIG.json", config_bytes)
     return {"root": str(root), "config_sha256": c._sha(config_bytes), "seeded": False}
@@ -329,7 +420,7 @@ def seed_plan(store: UpstoxStore, master: Sequence[dict]) -> list[str]:
 def seed(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
          max_requests: int = MAX_SEED_REQUESTS, now: datetime | None = None) -> dict:
     """One-time history seed from Upstox daily candles (BACKFILL_NOT_PROSPECTIVE). Bulk: owner approval only."""
-    root = c.check_root(Path(root), ephemeral_test=ephemeral_test)
+    root = _root(root, ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
     if as_of >= date.fromisoformat(store.config["start"]):
         raise c.CollectorIntegrityError("The seed must end before the first prospective session")
@@ -344,8 +435,8 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
     if not owner_approved:
         return {"refused": "BULK_NOT_APPROVED", "plan": plan,
                 "hint": "a one-time bulk acquisition; run with --owner-approved-seed only on the owner's words"}
-    if len(keys) > max_requests:
-        raise c.CollectorIntegrityError(f"{len(keys)} seed requests exceed the bound {max_requests}")
+    if len(keys) + 1 > max_requests:                                 # the master already spent one (UPX-07)
+        raise c.CollectorIntegrityError(f"{len(keys) + 1} seed requests exceed the bound {max_requests}")
     now = now or datetime.now(IST)
     fetched_on = now.astimezone(IST).date()
     if fetched_on >= date.fromisoformat(store.config["start"]):
@@ -397,18 +488,23 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
             arr[row_of[d], col[key]] = bar
     if not ref_dates or arr is None:
         raise c.CollectorIntegrityError("Reference index candles unavailable: seed adjacency cannot be proven")
+    seed_shas: dict[str, str] = {}
     for i, d in enumerate(ref_dates):
         have = ~np.isnan(arr[i, :, 3])
         rows = [{"isin": master_eq[j]["isin"], "symbol": master_eq[j]["symbol"], "series": master_eq[j]["series"],
                  "open": float(arr[i, j, 0]), "high": float(arr[i, j, 1]), "low": float(arr[i, j, 2]),
                  "close": float(arr[i, j, 3]), "volume": float(arr[i, j, 4])} for j in np.flatnonzero(have)]
         if rows:
-            store.store_bars(date.fromisoformat(d), rows, seed=True)
+            seed_shas[d] = store.store_bars(date.fromisoformat(d), rows, seed=True)
     report["raw"] = raws
-    seeded = [d for d in ref_dates if store.p("raw", "seed_bars", f"{d}.json.gz").exists()]
-    record = {"as_of": str(as_of), "fetched_on": str(fetched_on), "label": "BACKFILL_NOT_PROSPECTIVE",
+    seeded = [d for d in ref_dates if d in seed_shas]
+    done_on = datetime.now(IST).astimezone(IST).date() if now is None else fetched_on
+    if done_on >= date.fromisoformat(store.config["start"]):
+        raise c.CollectorIntegrityError("The seed finished on or after the first prospective session")
+    record = {"as_of": str(as_of), "fetched_on": str(max(fetched_on, done_on)), "label": "BACKFILL_NOT_PROSPECTIVE",
               "master_sha256": mprov.get("body_sha256"),
-              "reference_sessions": seeded, "report": {k: v for k, v in report.items() if k != "raw"},
+              "reference_sessions": seeded, "bars": seed_shas,
+              "report": {k: v for k, v in report.items() if k != "raw"},
               "raw_sha256": sorted(report.get("raw", []))}
     c.write_once(store.p("receipts", "seed", "SEED.json"), c._enc(record))
     return {"seeded_sessions": len(seeded), **{k: v for k, v in report.items() if k != "raw"}}
@@ -422,9 +518,9 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     if verdict == "HOLIDAY":
         return {"date": str(d), "status": "NOT_A_SESSION", "reason": "CALENDAR_HOLIDAY", "calendar": verdict}
     receipt: dict = {"date": str(d), "calendar": verdict, "requests": 0}
+    receipt["requests"] += 1                                         # attempts, not successes (UPX-07)
     try:
         master_rows, mprov = source.instrument_master()
-        receipt["requests"] += 1
     except (U.UpstoxError, U.UpstoxRefused) as exc:
         receipt.update(status="PENDING", reason=f"MASTER_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}")
         return receipt
@@ -440,9 +536,9 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     answered: dict[str, dict] = {}
     shas, provs = [], []
     for i in range(0, len(keys), QUOTE_BATCH):
+        receipt["requests"] += 1
         try:
             data, prov = source.quotes_ohlc(keys[i:i + QUOTE_BATCH])
-            receipt["requests"] += 1
         except (U.UpstoxError, U.UpstoxRefused) as exc:
             receipt.update(status="PENDING", reason=f"QUOTES_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}",
                            master={"sha256": master_sha, "n": len(master)})
@@ -587,18 +683,29 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
     after = [s for s in sessions if s > d][:h]
     if len(after) < h:
         return None
-    for s in after:
+    for prev, s in zip([d] + after, after):
+        # Both receipts must name the ACTUAL preceding session of this window (UPX-01).
         adj = (store.source_receipt(s) or {}).get("adjacency") or {}
-        if not adj.get("adjacent"):
+        if not adj.get("adjacent") or adj.get("prior") != str(prev):
             return {"status": "UNRESOLVED_MISSING_SESSION", "window": [str(x) for x in after], "at": str(s)}
         ref = store.ref_receipt(s)
         if ref is None:
             return None                                  # Upstox's own candles have not confirmed it yet
-        if not ref.get("confirmed"):
+        if not ref.get("confirmed") or ref.get("prior") != str(prev):
             return {"status": "UNRESOLVED_MISSING_SESSION", "window": [str(x) for x in after], "at": str(s),
                     "reason": "REFERENCE_DID_NOT_CONFIRM"}
     chain = [d] + after
     freeze = json.loads(store.p("freezes", f"{d}.json").read_bytes())
+    # Corporate-action coverage through the window end for every eligible name (UPX-02): a list fetched on or
+    # after the last window session holds any action with an ex-date inside the window. Until then the
+    # outcome waits; after CA_GRACE_SESSIONS more sessions, names still uncovered settle UNRESOLVED.
+    cover = store.ca_coverage()
+    eligible = [r["isin"] for r in freeze["rows"] if r["eligible"]]
+    uncovered = {i for i in eligible if i not in cover or cover[i][0] < after[-1]}
+    if uncovered:
+        later = [x for x in sessions if x > after[-1]]
+        if len(later) < CA_GRACE_SESSIONS:
+            return None
     panel = _panel(store, chain)
     rets = fp.daily_returns(panel, store.actions(), store.adjacency_frame(chain))
     rets = rets.astype({"ret": "float64", "gap_ret": "float64", "intraday": "float64"})
@@ -606,6 +713,9 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
     rows = []
     for item in (r for r in freeze["rows"] if r["eligible"]):
         key = item["isin"]
+        if key in uncovered:
+            rows.append({"isin": key, "status": "UNRESOLVED_CA_UNAVAILABLE", "gross": None})
+            continue
         try:
             path = rets.loc[key]
         except KeyError:
@@ -639,6 +749,7 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
             "window": [str(x) for x in after], "entry": "open of first window session (bar-simulated)",
             "coverage": round(coverage, 6), "basket_gross": c._clean(basket), "status": "MATURED",
             "bars_sha256": {str(s): c._sha(store.bars_bytes(s)) for s in chain}, "rows": rows,
+            "ca_sha256": {i: cover[i][1] for i in eligible if i in cover and i not in uncovered},
             "counts": pd.Series([r["status"] for r in rows]).value_counts().to_dict() if rows else {}}
 
 
@@ -657,9 +768,9 @@ def confirm_reference(store: UpstoxStore, source, now: datetime, budget: int) ->
         prior = (rec.get("adjacency") or {}).get("prior")
         lo = (s - timedelta(days=REF_LOOKBACK_DAYS)).isoformat()
         hi = min(today - timedelta(days=1), s + timedelta(days=REF_LOOKAHEAD_DAYS)).isoformat()
+        budget -= 1                                       # every attempt is debited (UPX-07)
         try:
             data, prov = source.candles(REFERENCE_KEY, lo, hi)
-            budget -= 1
         except (U.UpstoxError, U.UpstoxRefused) as exc:
             out.append({"session": str(s), "error": getattr(exc, "code", "REFUSED")})
             break
@@ -679,9 +790,9 @@ def confirm_reference(store: UpstoxStore, source, now: datetime, budget: int) ->
         for r in sample:
             if budget <= 0:
                 break
+            budget -= 1
             try:
                 sd, _ = source.candles(f"NSE_EQ|{r.isin}", s.isoformat(), s.isoformat())
-                budget -= 1
             except (U.UpstoxError, U.UpstoxRefused) as exc:
                 checks.append({"isin": r.isin, "error": getattr(exc, "code", "REFUSED")})
                 continue
@@ -728,9 +839,20 @@ def refresh_corporate_actions(store: UpstoxStore, source, now: datetime, budget:
     def due(i):
         f = fetched.get(i)
         return f is None or f < stale_before or (i in flagged and f < session_close)
-    order = sorted((i for i in cands if due(i)), key=lambda i: (i not in flagged, fetched.get(i, epoch), i))
-    rep = {"requested": 0, "ok": 0, "errors": {}, "flagged": len(flagged)}
+    # Names an outcome is waiting for come first: eligible in the latest freeze and not covered through the
+    # latest session (one fetch a day settles every pending window of that name).
+    needed: set[str] = set()
+    freezes = sorted(store.p("freezes").glob("*.json"))
+    if freezes:
+        latest_freeze = json.loads(freezes[-1].read_bytes())
+        cover = store.ca_coverage()
+        needed = {r["isin"] for r in latest_freeze["rows"]
+                  if r["eligible"] and (r["isin"] not in cover or cover[r["isin"]][0] < hist[-1])}
+    order = sorted((i for i in set(cands) | needed if i in needed or due(i)),
+                   key=lambda i: (i not in needed, i not in flagged, fetched.get(i, epoch), i))
+    rep = {"requested": 0, "ok": 0, "errors": {}, "flagged": len(flagged), "needed": len(needed)}
     for isin in order[:budget]:
+        rep["requested"] += 1                              # attempts, not successes (UPX-07)
         try:
             data, prov = source.corporate_actions(isin)
         except (U.UpstoxError, U.UpstoxRefused) as exc:
@@ -739,7 +861,6 @@ def refresh_corporate_actions(store: UpstoxStore, source, now: datetime, budget:
             if code == "RATE_LIMITED" or isinstance(exc, U.UpstoxRefused):
                 break
             continue
-        rep["requested"] += 1
         ok = isinstance(data, list)
         sha = _store_raw(store, ("ca", "raw"), data if ok else {"malformed": data})
         line = {"isin": isin, "fetched_at": prov.get("completed_at") or now.astimezone(timezone.utc).isoformat(),
@@ -755,7 +876,7 @@ def refresh_corporate_actions(store: UpstoxStore, source, now: datetime, budget:
 # ----------------------------------------------------------------------- tick --
 def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False,
          min_free_bytes: int = 2 * 1024**3, upkeep_budget: int = CA_PER_TICK) -> dict:
-    root = c.check_root(Path(root), ephemeral_test=ephemeral_test)
+    root = _root(root, ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
     source = source or UpstoxEodSource()
     now = now or datetime.now(IST)
@@ -783,6 +904,20 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                 store.invalidate()
                 report["fetched"].append({"date": str(d), "status": rec["status"]})
         start = date.fromisoformat(store.config["start"])
+        # A verified session never collected gets exactly one chained MISSED (UPX-08).
+        for f in sorted(store.p("receipts", "source").glob("*.json")):
+            d = date.fromisoformat(f.name[:10])
+            if d < start or store.p("freezes", f"{d}.json").exists() or store.p("missed", f"{d}.json").exists():
+                continue
+            if json.loads(f.read_bytes()).get("status") != "SESSION_MISSING":
+                continue
+            deadline = c.freeze_deadline(d, store.cv)
+            payload = c._enc({"schema": SCHEMA, "kind": "MISSED", "session": str(d), "reason": "SESSION_MISSING",
+                              "deadline": deadline.isoformat(), "detected_at": now.isoformat(),
+                              "prev_sha256": store.chain_tail()})
+            c.write_once(store.p("missed", f"{d}.json"), payload)
+            store.chain_append("MISSED", str(d), payload)
+            report["missed"].append({"date": str(d), "reason": "SESSION_MISSING"})
         for d in (s for s in store.sessions() if s >= start):
             if store.p("freezes", f"{d}.json").exists() or store.p("missed", f"{d}.json").exists():
                 continue
@@ -815,7 +950,24 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                 freeze["committed_at"] = commit.isoformat()
                 freeze["clock_skew_s"] = skew
                 payload = c._enc(freeze)
-                c.write_once(store.p("freezes", f"{d}.json"), payload)
+                target = store.p("freezes", f"{d}.json")
+                c.write_once(target, payload)
+                # The time that counts is sampled AFTER the file is visible (UPX-05).
+                published = datetime.now(IST) if not ephemeral_test else now
+                on_time = published < deadline
+                c.write_once(store.p("receipts", "publish", f"{d}.json"),
+                             c._enc({"session": str(d), "freeze_sha256": c._sha(payload),
+                                     "published_at": published.isoformat(), "deadline": deadline.isoformat(),
+                                     "on_time": on_time}))
+                if not on_time:
+                    _quarantine(store, target, "PUBLISHED_AFTER_DEADLINE")
+                    missed = c._enc({"schema": SCHEMA, "kind": "MISSED", "session": str(d),
+                                     "reason": "PUBLISHED_AFTER_DEADLINE", "deadline": deadline.isoformat(),
+                                     "detected_at": published.isoformat(), "prev_sha256": store.chain_tail()})
+                    c.write_once(store.p("missed", f"{d}.json"), missed)
+                    store.chain_append("MISSED", str(d), missed)
+                    report["missed"].append({"date": str(d), "reason": "PUBLISHED_AFTER_DEADLINE"})
+                    continue
                 store.chain_append("FREEZE", str(d), payload)
                 report["frozen"].append({"date": str(d), "denominator": freeze["denominator"],
                                          "eligible": freeze["eligible"]})
@@ -897,6 +1049,9 @@ def verify(root) -> dict:
             problems.append(f"{sub}/{e['session']} does not extend its predecessor")
         prev = e["sha256"]
         if e["kind"] == "FREEZE":
+            pub = store.publish_receipt(date.fromisoformat(e["session"]))
+            if pub is None or pub.get("freeze_sha256") != e["sha256"] or pub.get("on_time") is not True:
+                problems.append(f"freeze {e['session']}: no on-time publication receipt")
             src = store.p("receipts", "source", f"{e['session']}.json")
             if not src.exists() or c._sha(src.read_bytes()) != rec["source_receipt_sha256"]:
                 problems.append(f"freeze {e['session']}: source receipt changed or missing")
@@ -951,7 +1106,7 @@ def main(argv=None) -> int:
     elif a.cmd == "tick":
         out = tick(a.root, ephemeral_test=a.ephemeral_test, min_free_bytes=int(a.min_free_gib * 1024**3))
     elif a.cmd == "status":
-        root = c.check_root(Path(a.root), ephemeral_test=a.ephemeral_test)
+        root = _root(a.root, ephemeral_test=a.ephemeral_test)
         f = root / "status.json"
         out = json.loads(f.read_text()) if f.exists() else summarize(UpstoxStore(root))
     else:

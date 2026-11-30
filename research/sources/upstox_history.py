@@ -116,6 +116,43 @@ def provisional(record: dict) -> bool:
     return fetched <= date.fromisoformat(to)
 
 
+REFERENCE_KEY = "NSE_INDEX|Nifty 50"
+
+
+def inside_checkout(path: str | os.PathLike) -> bool:
+    """True when ``path`` resolves inside a Git checkout or worktree: raw provider payloads never go there,
+    where one ``git add -A`` would stage them (review UPX-09; the repository is public)."""
+    probe = Path(path).expanduser().resolve()
+    for parent in (probe, *probe.parents):
+        if (parent / ".git").exists():
+            return True
+    return False
+
+
+def _fetched_ist(record: dict) -> date | None:
+    try:
+        return datetime.fromisoformat(record["recorded_at"]).astimezone(IST).date()
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
+def _reference_settled(r: dict) -> bool:
+    """A reference window is final once it holds its end date, or was fetched two days after it."""
+    if provisional(r):
+        return False
+    fetched = _fetched_ist(r)
+    return r.get("last") == r.get("to_date") or bool(fetched and fetched >= date.fromisoformat(r["to_date"])
+                                                     + timedelta(days=2))
+
+
+def _stable(fetches: list[dict]) -> bool:
+    """Two post-end fetches on different IST days with the same coverage: the gap is real, not a lag."""
+    seen: dict[tuple, set] = {}
+    for r in fetches:
+        seen.setdefault((r.get("n"), r.get("first"), r.get("last")), set()).add(_fetched_ist(r))
+    return any(len(days) >= 2 for days in seen.values())
+
+
 class Store:
     """Append-only, content-addressed store of raw Upstox responses. Nothing is created until a write."""
 
@@ -132,17 +169,65 @@ class Store:
         return [json.loads(line) for line in self.manifest.read_text().splitlines() if line.strip()]
 
     def completed(self, *, retry_not_served: bool = False) -> set[str]:
+        """Windows that need no further request.
+
+        A candle window is complete only when its coverage is established
+        (review UPX-06), not merely because the calendar date changed. It must
+        have been fetched after its end date, AND:
+        - its last bar reaches the last session of a settled reference-index
+          window covering it; OR
+        - two fetches on different days after the end date returned the same
+          coverage (a suspension, not a publication lag); OR
+        - with no covering reference, it was fetched at least two days after
+          its end date.
+        """
+        records = self.records()
+        refs = self._reference_windows(records)
+        post: dict[str, list[dict]] = {}
+        for r in records:
+            if r.get("status") in ("OK", "EMPTY") and r.get("to_date") and not provisional(r):
+                post.setdefault(r["chunk_id"], []).append(r)
         out = set()
-        for r in self.records():
+        for r in records:
             status = r.get("status")
             # A recorded unrecognised-key answer is terminal whether it was written as NOT_SERVED or, before
             # that status existed, as ERROR with the documented code.
             not_served = status == "NOT_SERVED" or (status == "ERROR" and r.get("code") in NOT_SERVED_CODES)
-            if status in ("OK", "EMPTY") and provisional(r):
-                continue
-            if status in ("OK", "EMPTY") or (not_served and not retry_not_served):
+            if not_served and not retry_not_served:
                 out.add(r["chunk_id"])
+            elif status in ("OK", "EMPTY"):
+                if not r.get("to_date"):
+                    out.add(r["chunk_id"])                       # auxiliary records (corporate actions, quotes)
+                elif self._window_complete(r, refs, post.get(r["chunk_id"], [])):
+                    out.add(r["chunk_id"])
         return out
+
+    def _reference_windows(self, records: list[dict]) -> list[tuple[str, str, list[str]]]:
+        """(from, to, session dates) of each reference-index window whose own coverage is settled."""
+        out = []
+        for r in records:
+            if (r.get("instrument_key") != REFERENCE_KEY or r.get("status") != "OK" or not r.get("to_date")
+                    or not _reference_settled(r)):
+                continue
+            rows, _ = U.candles_to_rows((self.get_raw(r["raw_sha256"])["data"] or {}).get("candles") or [])
+            out.append((r.get("from_date") or "", r["to_date"], sorted(x["date"] for x in rows)))
+        return out
+
+    @staticmethod
+    def _window_complete(r: dict, refs: list[tuple[str, str, list[str]]], post_fetches: list[dict]) -> bool:
+        if provisional(r):
+            return False
+        if r.get("instrument_key") == REFERENCE_KEY:
+            return _reference_settled(r)
+        frm, to = r.get("from_date") or "", r["to_date"]
+        for rf, rt, dates in refs:
+            if rf <= frm and rt >= to:                          # a settled reference covers this window
+                inside = [d for d in dates if frm <= d <= to]
+                if not inside:
+                    return True                                  # no session in the window: nothing missing
+                return (r.get("last") or "") >= inside[-1] or _stable(post_fetches)
+        fetched = _fetched_ist(r)
+        return bool(fetched and fetched >= date.fromisoformat(to) + timedelta(days=2)) or _stable(post_fetches)
 
     def put_raw(self, payload: dict) -> str:
         self._ensure()
@@ -175,6 +260,20 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
                                   f"needs allow_bulk and a store on the mounted volume {BULK_ROOT_PREFIX}")
     report = {"planned": len(chunks), "already_done": len(chunks) - len(todo), "requested": 0, "ok": 0, "empty": 0,
               "not_served": 0, "errors": {}, "stopped": ""}
+    # The bound is on wire attempts, retries included, when the client counts them (review UPX-07).
+    capped = hasattr(client, "wire_sent")
+    saved_cap = getattr(client, "wire_cap", None)
+    if capped:
+        client.wire_cap = client.wire_sent + max_requests
+    try:
+        _acquire_loop(client, store, todo, max_requests, report)
+    finally:
+        if capped:
+            client.wire_cap = saved_cap
+    return report
+
+
+def _acquire_loop(client, store: Store, todo: list[Chunk], max_requests: int, report: dict) -> None:
     for c in todo:
         if report["requested"] >= max_requests:
             report["stopped"] = "MAX_REQUESTS"
@@ -221,7 +320,6 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
                    last=rows[-1]["date"] if rows else None, issues=issues, raw_sha256=sha, provenance=resp.provenance)
         store.append(rec)
         report["ok" if rows else "empty"] += 1
-    return report
 
 
 SESSION_UNITS = ("days", "weeks", "months")
@@ -461,7 +559,7 @@ def fetch_quote_check(client: U.UpstoxClient, store: Store, keys: Sequence[str],
         raise U.UpstoxRefused(f"between 1 and {QUOTE_MAX_KEYS} keys")
     ist = (now or datetime.now(timezone.utc)).astimezone(timezone(timedelta(hours=5, minutes=30)))
     cid = f"market-quote/ohlc/1d/{ist.date()}"
-    if cid in store.completed():
+    if any(r.get("chunk_id") == cid for r in store.records()):      # one ATTEMPT per IST day (UPX-07)
         return {"requested": 0, "already_done": True}
     try:
         resp = client.quotes(keys, kind="ohlc", interval="1d")
@@ -532,6 +630,10 @@ def main(argv: Iterable[str] | None = None) -> int:
         if not any(Path(args.bhav).glob("*.csv")):
             print(json.dumps({"error": "NO_HELD_BHAVCOPY", "bhav": args.bhav, "hint": "pass --bhav <dir of held CSVs>"}))
             return 2
+    if inside_checkout(args.root):
+        print(json.dumps({"error": "ROOT_INSIDE_CHECKOUT", "root": args.root,
+                          "hint": "raw provider payloads never go inside a Git checkout (the repository is public)"}))
+        return 2
     store = Store(args.root)
     requests = {"health": 0, "historical_candles": 0, "corporate_actions": 0, "market_quote": 0}
     out: dict = {"mode": "offline" if args.offline else "online", "requests": requests}
@@ -545,10 +647,11 @@ def main(argv: Iterable[str] | None = None) -> int:
             return 2
         out["acquire"] = acquire(client, store, pilot_chunks(end=pilot_end(store)), max_requests=args.max_requests)
         requests["historical_candles"] = out["acquire"]["requested"]
-        if args.recent_probe:
+        left = max(0, args.max_requests - out["acquire"]["requested"])     # one candle budget for both (UPX-07)
+        if args.recent_probe and left:
             served = [key for _, key, _ in PILOT_INSTRUMENTS if assemble(store, key)[0]][:max(0, args.probe_keys)]
             probe = recent_probe_chunks(date.fromisoformat(args.recent_probe), served)
-            out["recent_probe"] = acquire(client, store, probe, max_requests=len(probe))
+            out["recent_probe"] = acquire(client, store, probe, max_requests=min(left, len(probe)))
             out["recent_probe"]["keys"] = served
             requests["historical_candles"] += out["recent_probe"]["requested"]
         if args.corporate_actions:
