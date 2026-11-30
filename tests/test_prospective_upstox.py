@@ -1,0 +1,298 @@
+"""Upstox-sourced prospective collector (A2-b, prepared): full lifecycle on a synthetic source. No network."""
+from __future__ import annotations
+
+import gzip
+import json
+from datetime import date, datetime, time, timedelta, timezone
+from email.utils import format_datetime
+
+import pytest
+
+from data import upstox_client as U
+from research.prospective import collector as c
+from research.prospective import upstox_collector as X
+
+IST = X.IST
+N = 240
+LIQUID = 200
+CV = c.calendar_view()
+ALL = [date(2026, 1, 1) + timedelta(days=i) for i in range(365)]
+ALL = [d for d in ALL if c.calendar_says(d, CV) == "SESSION"]
+START = date(2026, 11, 2)
+PROSPECTIVE = [d for d in ALL if START <= d <= date(2026, 11, 20)]
+SEED_AS_OF = START - timedelta(days=1)
+
+
+@pytest.fixture(autouse=True)
+def _short_seed(monkeypatch):
+    """About 85 seeded sessions: enough history for eligibility (60), a third of the runtime."""
+    monkeypatch.setattr(X, "SEED_DAYS", 125)
+
+
+def key(i):
+    return f"NSE_EQ|INE{i:03d}A01011"
+
+
+def price(i, k):
+    return round(100 + i * 0.5 + (k % 7) * 0.3 + (i % 5) * 0.1 * (k % 3), 2)
+
+
+def bar(i, d):
+    k = ALL.index(d)
+    prev = price(i, k - 1) if k else price(i, 0)
+    cl = price(i, k)
+    vol = 2_000_000 if i < LIQUID else 5_000
+    return {"open": prev, "high": max(prev, cl) + 0.5, "low": min(prev, cl) - 0.5, "close": cl, "volume": vol}
+
+
+def ts(d):
+    return int(datetime.combine(d, time(0, 0), IST).timestamp() * 1000)
+
+
+class Clock:
+    def __init__(self, t=None):
+        self.t = t
+
+
+class FakeSource:
+    """Upstox as measured: quotes carry today's bar after the close; candles serve a day only from the next day."""
+
+    def __init__(self, clock, *, drop=(), skew_s=0, stale=False, ca=None, ref_skip=()):
+        self.clock, self.drop, self.skew, self.stale = clock, set(drop), skew_s, stale
+        self.ca, self.ref_skip = ca or {}, set(ref_skip)
+        self.calls = []
+
+    def _prov(self):
+        now = self.clock.t
+        return {"source_id": "upstox_api", "completed_at": now.astimezone(timezone.utc).isoformat(),
+                "server_date": format_datetime((now - timedelta(seconds=self.skew)).astimezone(timezone.utc),
+                                               usegmt=True), "body_sha256": "f" * 64}
+
+    def instrument_master(self):
+        self.calls.append("master")
+        rows = [{"segment": "NSE_EQ", "instrument_type": "EQ", "isin": f"INE{i:03d}A01011", "instrument_key": key(i),
+                 "trading_symbol": f"S{i:03d}", "name": f"S{i}"} for i in range(N)]
+        rows.append({"segment": "NSE_INDEX", "instrument_type": "INDEX", "instrument_key": X.REFERENCE_KEY})
+        return rows, self._prov()
+
+    def _live(self):
+        now = self.clock.t.astimezone(IST)
+        done = [d for d in ALL if d < now.date() or (d == now.date() and now.time() >= time(9, 15))]
+        live = done[-1]
+        if self.stale:
+            live = done[-2]
+        return live, done[done.index(live) - 1]
+
+    def quotes_ohlc(self, keys):
+        self.calls.append(("quotes", len(keys)))
+        live, prev = self._live()
+        out = {}
+        for k in keys:
+            if k in self.drop:
+                continue
+            i = None if k == X.REFERENCE_KEY else int(k[-9:-6])
+            mk = (lambda d: {"open": 25000.0, "high": 25100.0, "low": 24900.0, "close": 25050.0, "volume": 0,
+                             "ts": ts(d)}) if i is None else (lambda d: {**bar(i, d), "ts": ts(d)})
+            out[k.replace("|", ":")] = {"instrument_token": k, "last_price": mk(live)["close"],
+                                        "live_ohlc": mk(live), "prev_ohlc": mk(prev)}
+        return out, self._prov()
+
+    def candles(self, k, frm, to):
+        self.calls.append(("candles", k, frm, to))
+        today = self.clock.t.astimezone(IST).date()
+        days = [d for d in ALL if frm <= d.isoformat() <= to and d < today]
+        if k == X.REFERENCE_KEY:
+            days = [d for d in days if d not in self.ref_skip]
+            rows = [[f"{d}T00:00:00+05:30", 25000.0, 25100.0, 24900.0, 25050.0, 0, 0] for d in days]
+        else:
+            i = int(k[-9:-6])
+            rows = [[f"{d}T00:00:00+05:30", *(bar(i, d)[f] for f in ("open", "high", "low", "close", "volume")), 0]
+                    for d in days]
+        return {"candles": rows[::-1]}, self._prov()
+
+    def corporate_actions(self, isin):
+        self.calls.append(("ca", isin))
+        return self.ca.get(isin, []), self._prov()
+
+
+def evening(d, hh=19):
+    return datetime.combine(d, time(hh, 0), IST)
+
+
+def setup(tmp_path, clock, **kw):
+    root = tmp_path / "root"
+    clock.t = evening(SEED_AS_OF, 10)
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    out = X.seed(root, source=FakeSource(clock, **kw), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True)
+    return root, out
+
+
+def run(root, days, clock, **kw):
+    reps = []
+    for d in days:
+        clock.t = evening(d)
+        reps.append(X.tick(root, source=FakeSource(clock, **kw), now=clock.t, ephemeral_test=True, min_free_bytes=0))
+    return reps
+
+
+def test_init_refuses_a_past_start_and_the_seed_needs_the_owner(tmp_path):
+    clock = Clock(evening(PROSPECTIVE[3]))
+    with pytest.raises(c.CollectorIntegrityError, match="never be prospective"):
+        X.init(tmp_path / "r", start=PROSPECTIVE[0], ephemeral_test=True, now=clock.t)
+    clock.t = evening(SEED_AS_OF, 10)
+    X.init(tmp_path / "r", start=START, ephemeral_test=True, now=clock.t)
+    cfg = json.loads((tmp_path / "r" / "CONFIG.json").read_text())
+    assert cfg["schema"] == X.SCHEMA != c.SCHEMA and "deliv_pct_5" not in cfg["features"]
+    src = FakeSource(clock)
+    out = X.seed(tmp_path / "r", source=src, as_of=SEED_AS_OF, ephemeral_test=True)
+    assert out["refused"] == "BULK_NOT_APPROVED" and out["plan"]["keys"] == N + 1
+    assert src.calls == ["master"]                                    # no candle request without approval
+    with pytest.raises(c.CollectorIntegrityError, match="before the first prospective"):
+        X.seed(tmp_path / "r", source=src, as_of=START, owner_approved=True, ephemeral_test=True)
+
+
+def test_full_lifecycle_freezes_confirms_matures_and_verifies(tmp_path, monkeypatch):
+    monkeypatch.setattr(c, "HttpSource", lambda *a, **k: (_ for _ in ()).throw(AssertionError("NSE host contacted")))
+    clock = Clock()
+    root, seeded = setup(tmp_path, clock)
+    assert seeded["seeded_sessions"] >= 80 and seeded["errors"] == {}
+    reps = run(root, PROSPECTIVE, clock)
+    status = json.loads((root / "status.json").read_text())
+    assert status["freezes"] == len(PROSPECTIVE) and status["missed"] == []
+    assert all(r["requests"] <= 2 for r in reps)                       # master + one quote batch per session
+    first = json.loads((root / "freezes" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert first["source"] == "upstox_api" and first["denominator"] == N and first["eligible"] == LIQUID
+    assert {tuple(r["reasons"]) for r in first["rows"] if not r["eligible"]} == {("ILLIQUID",)}
+    rec = json.loads((root / "receipts/source" / f"{PROSPECTIVE[1]}.json").read_text())
+    assert rec["adjacency"]["adjacent"] and rec["quotes"]["returned_share"] == 1.0
+    ref = json.loads((root / "receipts/ref" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert ref["confirmed"] is True and all(ch.get("close_diff", 0) == 0 for ch in ref["checks"][1:])
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
+    h5 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h05.json").read_text())
+    assert h1["status"] == "MATURED" and h1["window"] == [str(PROSPECTIVE[1])]
+    assert h5["counts"] == {"OK": LIQUID} and h5["basket_gross"] is not None
+    assert X.verify(root)["ok"]
+    before = {p: p.read_bytes() for p in root.rglob("*.json") if p.parent.name != "log" and p.name != "status.json"}
+    again = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert again["frozen"] == [] and all(p.read_bytes() == b for p, b in before.items())
+
+
+def test_incomplete_quotes_stay_pending_then_the_next_session_recovers_the_bar(tmp_path):
+    """The next evening's quote carries the missed session as prev_ohlc: history is recovered, the freeze is not."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    gap = PROSPECTIVE[2]
+    dropped = [key(i) for i in range(12)]                              # 5% of keys silently omitted
+    rep = run(root, [gap], clock, drop=dropped)[0]
+    assert rep["pending"] and "QUOTES_INCOMPLETE" in rep["pending"][0]
+    rep = run(root, PROSPECTIVE[3:4], clock)[0]
+    rec = json.loads((root / "receipts/source" / f"{gap}.json").read_text())
+    assert rec["status"] == "SESSION" and rec["quotes"]["legs"] == {"prev_ohlc": N}
+    assert {"date": str(gap), "reason": "QUOTES_FETCHED_AFTER_DEADLINE"} in rep["missed"]
+    nxt = json.loads((root / "receipts/source" / f"{PROSPECTIVE[3]}.json").read_text())
+    assert nxt["adjacency"]["adjacent"] is True
+
+
+def test_a_session_never_recovered_is_missing_and_breaks_adjacency(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    gap = PROSPECTIVE[2]
+    dropped = [key(i) for i in range(12)]
+    run(root, PROSPECTIVE[2:4], clock, drop=dropped)                   # incomplete two evenings running
+    run(root, PROSPECTIVE[4:6], clock)
+    hole = json.loads((root / "receipts/source" / f"{gap}.json").read_text())
+    after = json.loads((root / "receipts/source" / f"{PROSPECTIVE[3]}.json").read_text())
+    assert hole["status"] == "SESSION_MISSING" and after["status"] == "SESSION"
+    assert after["adjacency"]["adjacent"] is False                     # the calendar session in between is absent
+
+
+def test_bars_not_dated_this_session_are_never_used(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    rep = run(root, PROSPECTIVE[:1], clock, stale=True)[0]
+    assert rep["frozen"] == [] and "BARS_NOT_DATED_THIS_SESSION" in rep["pending"][0]
+
+
+def test_late_acquisition_uses_prev_leg_and_is_an_immutable_miss(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    d = PROSPECTIVE[0]
+    clock.t = datetime.combine(PROSPECTIVE[1], time(11, 0), IST)        # next session, market open
+    rep = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    rec = json.loads((root / "receipts/source" / f"{d}.json").read_text())
+    assert rec["status"] == "SESSION" and rec["quotes"]["legs"] == {"prev_ohlc": N}
+    assert rep["missed"] == [{"date": str(d), "reason": "QUOTES_FETCHED_AFTER_DEADLINE"}]
+
+
+def test_untrusted_clock_refuses_the_freeze(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    rep = run(root, PROSPECTIVE[:1], clock, skew_s=600)[0]
+    assert rep["missed"] == [{"date": str(PROSPECTIVE[0]), "reason": "CLOCK_UNTRUSTED"}]
+
+
+def test_reference_that_skips_a_session_is_recorded_not_waited_on(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:4], clock, ref_skip={PROSPECTIVE[1]})
+    ref = json.loads((root / "receipts/ref" / f"{PROSPECTIVE[1]}.json").read_text())
+    assert ref["confirmed"] is False
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
+    assert h1["status"] == "UNRESOLVED_MISSING_SESSION" and h1["reason"] == "REFERENCE_DID_NOT_CONFIRM"
+
+
+def test_actions_apply_only_confirmed_factors_and_never_inside_the_seed():
+    ev = lambda name, ex, ratio=None, amount=None, details=None: {
+        "name": name, "expiry_date": ex, "ratio": ratio, "amount": amount,
+        "event_details": [{"name": "Details", "value": details}] if details else []}
+    lists = {"INE001A01011": [ev("Bonus", "10 Nov 2026", ratio="1:1", details="Bonus 1:1"),
+                              ev("Dividend", "12 Nov 2026", amount=5.0),
+                              ev("Bonus", "20 Oct 2026", ratio="1:1", details="Bonus 1:1")],      # inside the seed
+             "INE002A01011": [ev("Split", "11 Nov 2026", ratio="10:1")],                            # ratio alone
+             "INE003A01011": [ev("Rights", "13 Nov 2026", ratio="1:5")]}
+    a = X.actions_from_lists(lists, date(2026, 11, 1))
+    assert a["factors"][["symbol", "factor"]].values.tolist() == [["INE001A01011", 2.0]]
+    assert a["dividends"]["amount"].tolist() == [5.0]
+    assert sorted(a["unresolved"]["kind"]) == ["rights", "split:RATIO_ASSUMED_FORMAT"]
+
+
+def test_ca_rotation_is_bounded_and_flags_large_moves_first(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:1], clock)
+    store = X.UpstoxStore(root)
+    held = {r["isin"] for r in store.ca_index()}
+    assert len(held) == X.CA_PER_TICK                                   # the tick's own upkeep is bounded
+    src = FakeSource(clock)
+    rep = X.refresh_corporate_actions(store, src, clock.t, budget=7)
+    assert rep["requested"] == 7 and len([x for x in src.calls if x[0] == "ca"]) == 7
+    rep2 = X.refresh_corporate_actions(store, src, clock.t, budget=500)
+    assert rep2["requested"] == N - len(held) - 7                       # fresh lists are never re-fetched
+    assert X.refresh_corporate_actions(store, src, clock.t, budget=500)["requested"] == 0
+
+
+def test_tampered_bars_are_detected(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    f = root / "raw" / "bars" / f"{PROSPECTIVE[0]}.json.gz"
+    rows = json.loads(gzip.decompress(f.read_bytes()))
+    rows[0]["close"] += 1
+    f.write_bytes(gzip.compress(json.dumps(rows).encode()))
+    v = X.verify(root)
+    assert not v["ok"] and any("bars" in p for p in v["problems"])
+
+
+def test_upstox_errors_leave_the_date_pending(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+
+    class Down(FakeSource):
+        def quotes_ohlc(self, keys):
+            raise U.UpstoxError("rate limited", status=429, code="RATE_LIMITED")
+
+    clock.t = evening(PROSPECTIVE[0])
+    rep = X.tick(root, source=Down(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["pending"] == [f"{PROSPECTIVE[0]}:QUOTES_UNAVAILABLE:RATE_LIMITED"] and rep["frozen"] == []
