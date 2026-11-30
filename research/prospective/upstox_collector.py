@@ -193,7 +193,8 @@ class UpstoxEodSource:
         self.c = client
 
     def instrument_master(self):
-        return self.c.instrument_file("NSE.json.gz")
+        return self.c.instrument_file(
+            "NSE.json.gz", keep=lambda r: r.get("segment") == "NSE_EQ" and r.get("instrument_type") in ORDINARY_TYPES)
 
     def quotes_ohlc(self, keys):
         r = self.c.quotes(keys, kind="ohlc", interval="1d")

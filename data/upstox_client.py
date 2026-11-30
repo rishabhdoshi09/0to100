@@ -376,8 +376,12 @@ class UpstoxClient:
     def search_instruments(self, query: str, **params) -> Response:
         return self._get("/v2/instruments/search", {"query": query, **params})
 
-    def instrument_file(self, name: str) -> tuple[list, dict]:
-        """Public BOD instrument master (no token)."""
+    def instrument_file(self, name: str, keep: Callable[[dict], bool] | None = None) -> tuple[list, dict]:
+        """Public BOD instrument master (no token).
+
+        ``keep`` filters rows while parsing, element by element, so only the kept
+        rows are ever built (the full NSE file is 85,845 rows: about 270 MB peak
+        when parsed whole, measured 30 Nov)."""
         if name not in _INSTRUMENT_FILES:
             raise UpstoxRefused(f"unknown instrument file {name}")
         url = ASSETS + name
@@ -397,7 +401,10 @@ class UpstoxClient:
             raise UpstoxError(f"instrument file {name}: HTTP {resp.status_code}", status=resp.status_code, code=code,
                               provenance=prov)
         try:
-            return json.loads(gzip.decompress(body)), prov
+            text = gzip.decompress(body).decode("utf-8")
+            if keep is None:
+                return json.loads(text), prov
+            return [row for row in _iter_json_array(text) if isinstance(row, dict) and keep(row)], prov
         except (OSError, EOFError, ValueError):
             raise UpstoxError(f"instrument file {name} is not gzip JSON", status=200, code="PARSER_CHANGED",
                               provenance=prov) from None
@@ -416,6 +423,22 @@ class UpstoxClient:
             return {"source": "upstox_api", "ok": False, "status": exc.status,
                     "code": _safe_code(exc.code, self._token),
                     "class": classify_failure(_redact(str(exc), self._token), status_code=exc.status)}
+
+
+def _iter_json_array(text: str):
+    """The elements of one top-level JSON array, decoded one at a time."""
+    dec = json.JSONDecoder()
+    i = text.index("[") + 1
+    n = len(text)
+    while True:
+        while i < n and text[i] in " \t\r\n,":
+            i += 1
+        if i >= n:
+            raise ValueError("unterminated JSON array")
+        if text[i] == "]":
+            return
+        obj, i = dec.raw_decode(text, i)
+        yield obj
 
 
 # ---------------------------------------------------------------- normalisers

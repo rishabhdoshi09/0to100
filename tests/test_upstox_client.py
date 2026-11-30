@@ -339,3 +339,16 @@ def test_provenance_records_the_server_date_header_for_clock_checks():
     assert r.provenance["server_date"] == "Mon, 30 Nov 2026 14:37:16 GMT"
     _, prov = c.instrument_file("NSE.json.gz")
     assert prov["server_date"] == "Mon, 30 Nov 2026 14:37:17 GMT"
+
+
+def test_instrument_file_can_filter_while_parsing():
+    rows = [{"segment": "NSE_EQ", "instrument_type": "EQ", "isin": "INE002A01018"},
+            {"segment": "NSE_FO", "instrument_type": "FUT"}, {"segment": "NSE_EQ", "instrument_type": "SG"}]
+    body = gzip.compress(json.dumps(rows, indent=1).encode())
+    c, _ = _client([FakeResp(200, raw=body), FakeResp(200, raw=body), FakeResp(200, raw=gzip.compress(b"[{}, "))])
+    full, _ = c.instrument_file("NSE.json.gz")
+    kept, prov = c.instrument_file("NSE.json.gz", keep=lambda r: r.get("instrument_type") == "EQ")
+    assert kept == [r for r in full if r.get("instrument_type") == "EQ"] and prov["body_sha256"]
+    with pytest.raises(U.UpstoxError) as e:
+        c.instrument_file("NSE.json.gz", keep=lambda r: True)              # truncated array
+    assert e.value.code == "PARSER_CHANGED"

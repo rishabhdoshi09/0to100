@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QuantTerm research-only EOD prospective collector, Upstox-sourced (A2-b).
+  TEMPLATE: NOT LOADED. Activation needs the owner's words; see
+  docs/runbooks/2026-11-30-collector-a2b-upstox-package.md.
+
+  Replace __CODE__ with the frozen reviewed checkout (git worktree add -\-detach
+  at the approved SHA) and __ROOT__ with the approved durable root on internal
+  APFS (never /tmp, never /Volumes).
+
+  The Analytics Token is read from the host .env named by QT_HOST_ENV_FILE; it
+  is never written into this file. Only upstox_api is contacted (GET-only,
+  read-only token); no broker session, no production paths, no NSE web host.
+  One short tick every 15 minutes; launchd runs a missed interval on wake.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.quantterm.research.prospective-upstox</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/nice</string>
+    <string>-n</string>
+    <string>10</string>
+    <string>/Users/apple/0to100/.venv/bin/python</string>
+    <string>-m</string>
+    <string>research.prospective.upstox_collector</string>
+    <string>tick</string>
+    <string>--root</string>
+    <string>__ROOT__</string>
+    <string>--min-free-gib</string>
+    <string>3</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__CODE__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key>
+    <string>__CODE__</string>
+    <key>QT_HOST_ENV_FILE</key>
+    <string>/Users/apple/0to100/.env</string>
+    <key>KITE_API_KEY</key>
+    <string></string>
+    <key>KITE_ACCESS_TOKEN</key>
+    <string></string>
+    <key>TELEGRAM_BOT_TOKEN</key>
+    <string></string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>900</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__ROOT__/log/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__ROOT__/log/launchd.err.log</string>
+</dict>
+</plist>
