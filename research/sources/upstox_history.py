@@ -94,6 +94,28 @@ def on_archive_volume(root: str | os.PathLike) -> bool:
         return False
 
 
+# Upstox's documented answer for a key it does not recognise (historical-candle page: "The instrument key you
+# provided doesn't match any of the recognized keys in the system"). Definitive, so never silently re-requested.
+NOT_SERVED_CODES = frozenset({"UDAPI100011"})
+
+
+IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def provisional(record: dict) -> bool:
+    """A window fetched on or before its own end date (IST) may still gain that day's bar: not final.
+
+    Measured 30 Nov 2026: at 20:37 IST the day's daily candle was not yet served."""
+    to, at = record.get("to_date"), record.get("recorded_at")
+    if not to or not at:
+        return False
+    try:
+        fetched = datetime.fromisoformat(at).astimezone(IST).date()
+    except ValueError:
+        return True
+    return fetched <= date.fromisoformat(to)
+
+
 class Store:
     """Append-only, content-addressed store of raw Upstox responses. Nothing is created until a write."""
 
@@ -109,8 +131,18 @@ class Store:
             return []
         return [json.loads(line) for line in self.manifest.read_text().splitlines() if line.strip()]
 
-    def completed(self) -> set[str]:
-        return {r["chunk_id"] for r in self.records() if r.get("status") in ("OK", "EMPTY")}
+    def completed(self, *, retry_not_served: bool = False) -> set[str]:
+        out = set()
+        for r in self.records():
+            status = r.get("status")
+            # A recorded unrecognised-key answer is terminal whether it was written as NOT_SERVED or, before
+            # that status existed, as ERROR with the documented code.
+            not_served = status == "NOT_SERVED" or (status == "ERROR" and r.get("code") in NOT_SERVED_CODES)
+            if status in ("OK", "EMPTY") and provisional(r):
+                continue
+            if status in ("OK", "EMPTY") or (not_served and not retry_not_served):
+                out.add(r["chunk_id"])
+        return out
 
     def put_raw(self, payload: dict) -> str:
         self._ensure()
@@ -133,14 +165,16 @@ class Store:
 
 
 def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, max_requests: int = PILOT_MAX_REQUESTS,
-            allow_bulk: bool = False) -> dict:
-    todo = [c for c in chunks if c.chunk_id not in store.completed()]
+            allow_bulk: bool = False, retry_not_served: bool = False, refetch: bool = False) -> dict:
+    """``refetch`` re-requests completed windows too (restatement checks); never more than ``max_requests``."""
+    done = set() if refetch else store.completed(retry_not_served=retry_not_served)
+    todo = [c for c in chunks if c.chunk_id not in done]
     if len(todo) > PILOT_MAX_REQUESTS or max_requests > PILOT_MAX_REQUESTS:
         if not (allow_bulk and on_archive_volume(store.root)):
             raise U.UpstoxRefused(f"{len(todo)} requests exceeds the pilot bound {PILOT_MAX_REQUESTS}: bulk acquisition "
                                   f"needs allow_bulk and a store on the mounted volume {BULK_ROOT_PREFIX}")
     report = {"planned": len(chunks), "already_done": len(chunks) - len(todo), "requested": 0, "ok": 0, "empty": 0,
-              "errors": {}, "stopped": ""}
+              "not_served": 0, "errors": {}, "stopped": ""}
     for c in todo:
         if report["requested"] >= max_requests:
             report["stopped"] = "MAX_REQUESTS"
@@ -154,6 +188,11 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
             report["stopped"] = f"REFUSED: {exc}"
             break
         except U.UpstoxError as exc:
+            if exc.code in NOT_SERVED_CODES:
+                rec.update(status="NOT_SERVED", code=exc.code, http_status=exc.status, provenance=exc.provenance)
+                store.append(rec)
+                report["not_served"] += 1
+                continue
             rec.update(status="ERROR", code=exc.code, http_status=exc.status, provenance=exc.provenance)
             store.append(rec)
             report["errors"][exc.code] = report["errors"].get(exc.code, 0) + 1
@@ -185,21 +224,70 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
     return report
 
 
+SESSION_UNITS = ("days", "weeks", "months")
+
+
 def assemble(store: Store, instrument_key: str, unit: str = "days", interval: int = 1) -> tuple[list[dict], list[str]]:
-    """Merge completed windows for one series; overlapping timestamps must agree exactly."""
-    by_ts: dict[str, dict] = {}
+    """Merge completed windows for one series; overlapping bars must agree exactly.
+
+    Daily, weekly and monthly bars are keyed by their session DATE: Upstox stamps
+    some daily candles with a time of day (``T09:15``) and others at midnight
+    (measured 30 Nov 2026), so a timestamp key would count one session twice
+    when windows overlap. Intraday bars stay keyed by the full timestamp."""
+    field = "date" if unit in SESSION_UNITS else "timestamp"
+    by_key: dict[str, dict] = {}
     conflicts: list[str] = []
     for r in store.records():
         if (r.get("instrument_key"), r.get("unit"), r.get("interval"), r.get("status")) != (instrument_key, unit, interval, "OK"):
             continue
         rows, _ = U.candles_to_rows((store.get_raw(r["raw_sha256"])["data"] or {}).get("candles") or [])
         for row in rows:
-            held = by_ts.get(row["timestamp"])
+            held = by_key.get(row[field])
             if held is None:
-                by_ts[row["timestamp"]] = row
+                by_key[row[field]] = row
             elif any(held[k] != row[k] for k in ("open", "high", "low", "close", "volume", "oi")):
-                conflicts.append(f"{row['timestamp']}: windows disagree")
-    return [by_ts[k] for k in sorted(by_ts)], conflicts
+                # Two bars for one session with different values, across windows or inside one response
+                # (measured 30 Nov: India VIX 2015, Tata Consumer 2015-12-31). Neither is chosen as true:
+                # the kept bar is marked so that every consumer can exclude the session.
+                held["conflict"] = True
+                conflicts.append(f"{row[field]}: two bars disagree ({r['chunk_id']})")
+    return [by_key[k] for k in sorted(by_key)], conflicts
+
+
+def restatement(store: Store, instrument_key: str, unit: str = "days", interval: int = 1) -> dict:
+    """Compare repeated fetches of the same window: did Upstox change bars it had already served?
+
+    For each window fetched more than once, the latest fetch is compared with the
+    first, session by session, on every retained field."""
+    field = "date" if unit in SESSION_UNITS else "timestamp"
+    fetches: dict[str, list[dict]] = {}
+    for r in store.records():
+        if (r.get("instrument_key"), r.get("unit"), r.get("interval"), r.get("status")) == (instrument_key, unit, interval, "OK"):
+            fetches.setdefault(r["chunk_id"], []).append(r)
+    compared = changed = added = removed = 0
+    sample: list[dict] = []
+    refetched = 0
+    for cid, recs in fetches.items():
+        if len(recs) < 2:
+            continue
+        refetched += 1
+        def bars(rec):
+            rows, _ = U.candles_to_rows((store.get_raw(rec["raw_sha256"])["data"] or {}).get("candles") or [])
+            return {row[field]: row for row in rows}
+        first, last = bars(recs[0]), bars(recs[-1])
+        added += len(set(last) - set(first))
+        removed += len(set(first) - set(last))
+        for k in sorted(set(first) & set(last)):
+            compared += 1
+            a, b = first[k], last[k]
+            diff = {f: (a[f], b[f]) for f in ("open", "high", "low", "close", "volume", "oi") if a[f] != b[f]}
+            if diff:
+                changed += 1
+                if len(sample) < 12:
+                    ratio = round(b["close"] / a["close"], 6) if a["close"] else None
+                    sample.append({"date": k, "close_ratio_new_over_old": ratio, "fields": sorted(diff)})
+    return {"windows_refetched": refetched, "sessions_compared": compared, "sessions_changed": changed,
+            "sessions_added": added, "sessions_removed": removed, "changed_sample": sample}
 
 
 class BhavConflict(ValueError):
@@ -285,46 +373,219 @@ def pilot_chunks(start: date = date(2000, 1, 1), end: date | None = None) -> lis
     return out
 
 
+def pilot_end(store: Store) -> date:
+    """The pilot's fixed end: the last window already planned in the store, else today.
+
+    Pinning it makes a later run resume the same 33 windows instead of planning
+    a new final window each day and re-fetching it."""
+    keys = {key for _, key, _ in PILOT_INSTRUMENTS}
+    ends = [r["to_date"] for r in store.records()
+            if r.get("instrument_key") in keys and r.get("unit") == "days" and r.get("from_date") == "2019-12-27"]
+    return date.fromisoformat(max(ends)) if ends else date.today()
+
+
+RECENT_PROBE_DAYS = 7
+
+
+def recent_probe_chunks(end: date, keys: Sequence[str]) -> list[Chunk]:
+    """One short daily window per key ending at ``end``: is the latest session served yet, and are the
+    sessions already held re-served with identical values (restatement check)? One request per key."""
+    return [Chunk(k, "days", 1, (end - timedelta(days=RECENT_PROBE_DAYS - 1)).isoformat(), end.isoformat())
+            for k in keys]
+
+
+# Auxiliary, Upstox-only evidence for the capability profile (each bounded and counted).
+CA_MAX_REQUESTS = 10           # one corporate-action list per pilot equity ISIN (8 today)
+QUOTE_MAX_KEYS = 500
+
+
+def pilot_equity_isins() -> list[str]:
+    return [key.split("|", 1)[1] for _, key, _ in PILOT_INSTRUMENTS if key.startswith("NSE_EQ|")]
+
+
+def _record_aux(store: Store, chunk_id: str, kind: str, resp: U.Response | None, *, extra: dict,
+                error: U.UpstoxError | None = None, expect=list) -> str:
+    rec = {"chunk_id": chunk_id, "kind": kind, "recorded_at": datetime.now(timezone.utc).isoformat(), **extra}
+    if error is not None:
+        rec.update(status="ERROR", code=error.code, http_status=error.status, provenance=error.provenance)
+    else:
+        sha = store.put_raw({"provenance": resp.provenance, "data": resp.data})
+        if not isinstance(resp.data, expect):
+            rec.update(status="ERROR", code="MALFORMED_RESPONSE", raw_sha256=sha, provenance=resp.provenance)
+        else:
+            rec.update(status="OK" if resp.data else "EMPTY", n=len(resp.data), raw_sha256=sha,
+                       provenance=resp.provenance)
+    store.append(rec)
+    return rec["status"]
+
+
+def fetch_corporate_actions(client: U.UpstoxClient, store: Store, isins: Sequence[str], *,
+                            max_requests: int = CA_MAX_REQUESTS) -> dict:
+    """Upstox's own dated corporate-action list per ISIN (resumable; never more than ``max_requests``)."""
+    if max_requests > CA_MAX_REQUESTS:
+        raise U.UpstoxRefused(f"corporate-action requests are bounded at {CA_MAX_REQUESTS}")
+    done = store.completed()
+    rep = {"requested": 0, "ok": 0, "empty": 0, "errors": {}, "stopped": ""}
+    for isin in isins:
+        cid = f"fundamentals/{isin}/corporate-actions"
+        if cid in done:
+            continue
+        if rep["requested"] >= max_requests:
+            rep["stopped"] = "MAX_REQUESTS"
+            break
+        rep["requested"] += 1
+        try:
+            resp = client.fundamentals(isin, "corporate-actions")
+        except U.UpstoxRefused as exc:
+            rep["stopped"] = f"REFUSED: {exc}"
+            break
+        except U.UpstoxError as exc:
+            _record_aux(store, cid, "corporate_actions", None, extra={"isin": isin}, error=exc)
+            rep["errors"][exc.code] = rep["errors"].get(exc.code, 0) + 1
+            if exc.code == "RATE_LIMITED":
+                rep["stopped"] = "RATE_LIMITED"
+                break
+            continue
+        status = _record_aux(store, cid, "corporate_actions", resp, extra={"isin": isin})
+        if status == "ERROR":
+            rep["errors"]["MALFORMED_RESPONSE"] = rep["errors"].get("MALFORMED_RESPONSE", 0) + 1
+        else:
+            rep[status.lower()] += 1
+    return rep
+
+
+def fetch_quote_check(client: U.UpstoxClient, store: Store, keys: Sequence[str], *, now: datetime | None = None) -> dict:
+    """One market-quote OHLC (1d) request for the pilot keys, at most once per IST calendar day."""
+    keys = list(keys)
+    if not 1 <= len(keys) <= QUOTE_MAX_KEYS:
+        raise U.UpstoxRefused(f"between 1 and {QUOTE_MAX_KEYS} keys")
+    ist = (now or datetime.now(timezone.utc)).astimezone(timezone(timedelta(hours=5, minutes=30)))
+    cid = f"market-quote/ohlc/1d/{ist.date()}"
+    if cid in store.completed():
+        return {"requested": 0, "already_done": True}
+    try:
+        resp = client.quotes(keys, kind="ohlc", interval="1d")
+    except U.UpstoxError as exc:
+        _record_aux(store, cid, "quote_ohlc", None, extra={"keys": keys, "ist_fetch": ist.isoformat()}, error=exc)
+        return {"requested": 1, "error": exc.code}
+    status = _record_aux(store, cid, "quote_ohlc", resp, extra={"keys": keys, "ist_fetch": ist.isoformat()},
+                         expect=dict)
+    return {"requested": 1, "status": status}
+
+
+def aux_payloads(store: Store, kind: str) -> list[tuple[dict, object]]:
+    """(manifest record, data) for every successful auxiliary response of ``kind``, oldest first."""
+    out = []
+    for r in store.records():
+        if r.get("kind") == kind and r.get("status") in ("OK", "EMPTY"):
+            out.append((r, store.get_raw(r["raw_sha256"])["data"]))
+    return out
+
+
 def main(argv: Iterable[str] | None = None) -> int:
+    """The pilot, in two separately reported parts.
+
+    * **Upstox-only capability validation** (default): coverage, gaps against
+      Upstox's own index calendar, delisted-key availability, split/bonus
+      behaviour at Upstox's own dated corporate actions, index coverage and
+      cross-endpoint agreement. No held exchange file is opened.
+    * **Cross-source validation** (``--cross-source``): closes compared with the
+      held NSE bhavcopy. Continued use of those copies is owner decision D2, so
+      this part runs only with ``--d2-confirmed`` (passed once the owner has
+      confirmed D2), and it stops before any request otherwise.
+    """
     import argparse
+    from research.sources import upstox_capability as CAP
     ap = argparse.ArgumentParser(description="Bounded Upstox validation pilot (read-only; Analytics Token)")
     ap.add_argument("--root", required=True, help="store directory (small; pilot only)")
+    ap.add_argument("--max-requests", type=int, default=60, help="historical-candle requests in this run")
+    ap.add_argument("--corporate-actions", action="store_true",
+                    help=f"also fetch Upstox's corporate actions for the pilot equities (<= {CA_MAX_REQUESTS} requests)")
+    ap.add_argument("--quote-check", action="store_true",
+                    help="also fetch one market-quote OHLC (1d) for the pilot keys (1 request)")
+    ap.add_argument("--offline", action="store_true", help="no requests: re-analyse what the store holds")
+    ap.add_argument("--recent-probe", default=None, metavar="YYYY-MM-DD",
+                    help=f"also re-fetch a {RECENT_PROBE_DAYS}-day window ending on this date for each key served "
+                         "so far (one request per key; restatement and latest-session availability)")
+    ap.add_argument("--probe-keys", type=int, default=len(PILOT_INSTRUMENTS),
+                    help="probe only the first N served keys (the reference index first)")
+    ap.add_argument("--cross-source", action="store_true",
+                    help="also compare with held NSE bhavcopy (owner decision D2 must be confirmed)")
+    ap.add_argument("--d2-confirmed", action="store_true",
+                    help="the owner has confirmed continued private use of the held NSE copies (D2)")
     ap.add_argument("--bhav", default=None,
-                    help="directory of held sec_bhavdata_full CSVs (default: the runtime logs/bhav)")
-    ap.add_argument("--max-requests", type=int, default=60)
+                    help="cross-source only: directory of held sec_bhavdata_full CSVs (default: the runtime logs/bhav)")
     args = ap.parse_args(list(argv) if argv is not None else None)
-    if args.bhav is None:
-        from core.runtime_paths import logs_path
-        try:
-            args.bhav = str(logs_path("bhav"))
-        except RuntimeError as exc:
-            print(json.dumps({"error": "RUNTIME_ROOT_UNAVAILABLE", "detail": str(exc), "hint": "pass --bhav"}))
+    if args.cross_source:
+        if not args.d2_confirmed:
+            print(json.dumps({"error": "D2_UNRESOLVED", "detail": "cross-source validation reads the held NSE "
+                              "copies; run it only after the owner confirms D2 (--d2-confirmed)"}))
             return 2
-    # The pilot exists to compare with the held exchange files: no requests are
-    # spent if there is nothing to compare against.
-    if not any(Path(args.bhav).glob("*.csv")):
-        print(json.dumps({"error": "NO_HELD_BHAVCOPY", "bhav": args.bhav, "hint": "pass --bhav <dir of held CSVs>"}))
-        return 2
-    client = U.UpstoxClient()
-    health = client.health()
-    print(json.dumps({"health": health}))
-    if not health.get("ok"):
-        return 2
-    store = Store(args.root)
-    rep = acquire(client, store, pilot_chunks(), max_requests=args.max_requests)
-    out = {"acquire": rep, "series": {}}
-    for label, key, sym in PILOT_INSTRUMENTS:
-        rows, conflicts = assemble(store, key)
-        entry = {"key": key, "rows": len(rows), "first": rows[0]["date"] if rows else None,
-                 "last": rows[-1]["date"] if rows else None, "conflicts": conflicts[:5]}
-        if sym and rows:
+        if args.bhav is None:
+            from core.runtime_paths import logs_path
             try:
-                entry["vs_held_bhavcopy"] = validate_against_bhav(rows, _bhav_closes(args.bhav, sym))
+                args.bhav = str(logs_path("bhav"))
+            except RuntimeError as exc:
+                print(json.dumps({"error": "RUNTIME_ROOT_UNAVAILABLE", "detail": str(exc), "hint": "pass --bhav"}))
+                return 2
+        # Nothing to compare against: no requests are spent.
+        if not any(Path(args.bhav).glob("*.csv")):
+            print(json.dumps({"error": "NO_HELD_BHAVCOPY", "bhav": args.bhav, "hint": "pass --bhav <dir of held CSVs>"}))
+            return 2
+    store = Store(args.root)
+    requests = {"health": 0, "historical_candles": 0, "corporate_actions": 0, "market_quote": 0}
+    out: dict = {"mode": "offline" if args.offline else "online", "requests": requests}
+    if not args.offline:
+        client = U.UpstoxClient()
+        health = client.health()
+        requests["health"] = 1
+        out["health"] = health
+        print(json.dumps({"health": health}))
+        if not health.get("ok"):
+            return 2
+        out["acquire"] = acquire(client, store, pilot_chunks(end=pilot_end(store)), max_requests=args.max_requests)
+        requests["historical_candles"] = out["acquire"]["requested"]
+        if args.recent_probe:
+            served = [key for _, key, _ in PILOT_INSTRUMENTS if assemble(store, key)[0]][:max(0, args.probe_keys)]
+            probe = recent_probe_chunks(date.fromisoformat(args.recent_probe), served)
+            out["recent_probe"] = acquire(client, store, probe, max_requests=len(probe))
+            out["recent_probe"]["keys"] = served
+            requests["historical_candles"] += out["recent_probe"]["requested"]
+        if args.corporate_actions:
+            out["corporate_actions_fetch"] = fetch_corporate_actions(client, store, pilot_equity_isins())
+            requests["corporate_actions"] = out["corporate_actions_fetch"]["requested"]
+        if args.quote_check:
+            out["quote_fetch"] = fetch_quote_check(client, store, [k for _, k, _ in PILOT_INSTRUMENTS])
+            requests["market_quote"] = out["quote_fetch"]["requested"]
+    series = {}
+    for label, key, _ in PILOT_INSTRUMENTS:
+        rows, conflicts = assemble(store, key)
+        series[label] = {"key": key, "rows": rows, "conflicts": conflicts}
+    ca_lists = {r["isin"]: data for r, data in aux_payloads(store, "corporate_actions")}
+    quotes = aux_payloads(store, "quote_ohlc")
+    out["upstox_only"] = CAP.profile(series, ca_lists, quotes, store_records=store.records())
+    out["upstox_only"]["restatement"] = {label: restatement(store, key) for label, key, _ in PILOT_INSTRUMENTS
+                                         if series[label]["rows"]}
+    out["upstox_only"]["provisional_windows"] = sorted({r["chunk_id"] for r in store.records()
+                                                        if r.get("status") in ("OK", "EMPTY") and provisional(r)}
+                                                       - store.completed())
+    if args.cross_source:
+        cross = {}
+        for label, key, sym in PILOT_INSTRUMENTS:
+            rows = series[label]["rows"]
+            if not (sym and rows):
+                continue
+            try:
+                cross[label] = validate_against_bhav(rows, _bhav_closes(args.bhav, sym))
             except BhavConflict as exc:
-                entry["vs_held_bhavcopy"] = {"error": f"BHAV_CONFLICT: {exc}"}
-        out["series"][label] = entry
+                cross[label] = {"error": f"BHAV_CONFLICT: {exc}"}
+        out["cross_source"] = {"status": "RUN_UNDER_D2", "bhav": args.bhav, "series": cross}
+    else:
+        out["cross_source"] = {"status": "NOT_RUN_D2_UNRESOLVED",
+                               "why": "continued use of the held NSE copies is owner decision D2"}
     atomic_write_text(Path(args.root) / "pilot_report.json", json.dumps(out, indent=1, default=str))
-    print(json.dumps(out, indent=1, default=str))
+    print(json.dumps({k: v for k, v in out.items() if k != "upstox_only"}, indent=1, default=str))
+    print(json.dumps({"upstox_only_summary": out["upstox_only"].get("summary")}, indent=1, default=str))
     return 0
 
 
