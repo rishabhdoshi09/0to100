@@ -34,6 +34,7 @@ price is NOT their realised proceeds. Nothing here assumes it is.
 from __future__ import annotations
 
 import hashlib
+import io
 import json
 import os
 from pathlib import Path
@@ -41,9 +42,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from research.panel.fullpanel import PRICE_TOL, SUSPECT_DOWN, SUSPECT_UP
+from research.panel.fullpanel import PRICE_TOL, SUSPECT_DOWN, SUSPECT_UP, verify_adjacency
 
-BRIDGE_VERSION = "panel_bridge.v3"  # v2: successor ISIN may lag its first row; v3: lag <= one month
+BRIDGE_VERSION = "panel_bridge.v4"  # v2: successor ISIN may lag; v3: lag <= one month; v4: proven session adjacency
 PANEL_FILES = ("bars.parquet", "returns.parquet", "actions_factors.parquet",
                "actions_dividends.parquet", "actions_unresolved.parquet")
 
@@ -73,7 +74,7 @@ def verify_parent(parent: Path, *, allow_unrecorded: bool = False) -> dict:
         integ = dict(integ, content_sha256={n: _sha(parent / n) for n in PANEL_FILES if (parent / n).exists()},
                      parent_content_hash_recorded=False)
         return integ
-    for name in ("bars.parquet", "returns.parquet"):
+    for name in PANEL_FILES:          # every artifact the bridge reads (review QT-C5-06)
         if name not in want:
             raise ValueError(f"parent integrity.json has no content hash for {name}")
         got = _sha(parent / name)
@@ -101,16 +102,28 @@ def _symbol_isin(srt: pd.DataFrame, sessions_pos: dict, *, from_end: bool) -> pd
     return edge
 
 
-def find_renames(bars: pd.DataFrame, actions: dict[str, pd.DataFrame] | None = None) -> pd.DataFrame:
+def find_renames(bars: pd.DataFrame, actions: dict[str, pd.DataFrame] | None = None,
+                 nonadjacent_dates: set | None = None) -> pd.DataFrame:
     """Candidate exact-ISIN ticker renames with a verdict per pair.
 
     A symbol's ISIN is its nearest INE ISIN: the first one for a successor (its
     first rows may carry none while identity files catch up, e.g. TATACONSUM
     27 Feb 2020), the last one for a predecessor. The lag is recorded and
     capped at ISIN_LAG_MAX (one month of sessions); the row-level ISIN is never filled in.
+
+    Positions in the surviving archive dates are NOT session adjacency: a
+    missing archive day leaves two dates one position apart. Each bridge needs
+    the pair proven adjacent by NSE's own PREV_CLOSE chain across continuing
+    names: the parent builder's ``non_adjacent_pairs`` when given, else
+    ``verify_adjacency`` on these bars (review QT-C5-03).
     """
     sessions = np.array(sorted(bars["date"].unique()))
     pos = {d: i for i, d in enumerate(sessions)}
+    if nonadjacent_dates is None:
+        adj = verify_adjacency(bars[["date", "symbol", "close", "prev_close"]])
+        nonadjacent_dates = {pd.Timestamp(d) for d in adj.loc[~adj["adjacent"], "date"]} if len(adj) else set()
+    else:
+        nonadjacent_dates = {pd.Timestamp(d) for d in nonadjacent_dates}
     srt = bars.sort_values(["symbol", "date"], kind="mergesort")
     first = _symbol_isin(srt, pos, from_end=False)
     last = _symbol_isin(srt, pos, from_end=True)
@@ -142,6 +155,8 @@ def find_renames(bars: pd.DataFrame, actions: dict[str, pd.DataFrame] | None = N
             suspect = not np.isfinite(logr) or logr > SUSPECT_UP or logr < SUSPECT_DOWN
             if gap != 1:
                 verdict = "SAME_ISIN_NONADJACENT"
+            elif pd.Timestamp(c["date"]) in nonadjacent_dates:
+                verdict = "SESSION_ADJACENCY_UNVERIFIED"
             elif not chain:
                 verdict = "PREV_CLOSE_DOES_NOT_CHAIN"
             elif act:
@@ -234,11 +249,21 @@ def build(parent_dir, out_dir, *, allow_unrecorded: bool = False) -> dict:
 
     parent, out = Path(parent_dir), Path(out_dir)
     integ = verify_parent(parent, allow_unrecorded=allow_unrecorded)
-    actions = {k: pd.read_parquet(parent / f"actions_{k}.parquet") for k in ("factors", "dividends", "unresolved")}
+    action_bytes = {}
+    for k in ("factors", "dividends", "unresolved"):
+        name = f"actions_{k}.parquet"
+        data = (parent / name).read_bytes()
+        if hashlib.sha256(data).hexdigest() != integ["content_sha256"][name]:
+            raise ValueError(f"parent {name} changed after verification")
+        action_bytes[name] = data
+    actions = {k: pd.read_parquet(io.BytesIO(action_bytes[f"actions_{k}.parquet"]))
+               for k in ("factors", "dividends", "unresolved")}
+    nonadj = ({p["date"] for p in integ["non_adjacent_pairs"]}
+              if isinstance(integ.get("non_adjacent_pairs"), list) else None)
     slim = pd.read_parquet(parent / "bars.parquet",
                            columns=["date", "symbol", "isin", "prev_close", "open", "close", "turnover_lacs"])
     slim["date"] = pd.to_datetime(slim["date"])
-    renames = find_renames(slim, actions)
+    renames = find_renames(slim, actions, nonadjacent_dates=nonadj)
     bridged = renames[renames["verdict"] == "BRIDGED"]
     ent = entities(pd.unique(slim["symbol"]), bridged)
     term = terminal_table(slim, bridged, ent)
@@ -274,8 +299,8 @@ def build(parent_dir, out_dir, *, allow_unrecorded: bool = False) -> dict:
     for name, frame in (("renames.parquet", renames), ("terminal.parquet", term)):
         frame.to_parquet(out / name, index=False)
         written[name] = _sha(out / name)
-    for name in PANEL_FILES[2:]:
-        data = (parent / name).read_bytes()
+    for name in PANEL_FILES[2:]:                 # the exact bytes the decisions used
+        data = action_bytes[name]
         (out / name).write_bytes(data)
         written[name] = hashlib.sha256(data).hexdigest()
     report = {

@@ -17,7 +17,7 @@ PARSER_VERSION = "pit_xbrl.v3"
 # (2) Several tags map to one field; the first tag in TAG_MAP order now wins,
 # never document order (consolidated bank PAT differed by up to 5%).
 # (3) No silent FourD fallback: year-to-date values are never reported as the
-# current period unless FourD spans the same dates as the declared period.
+# current period unless FourD's COMPLETE declared span equals the declared period.
 # (4) Year-to-date facts (FourD) are returned separately as ytd_facts, with the
 # Integrated Filing cash-flow tags, which sit in FourD.
 # v1 divided INR values by 1e5 whenever the filing's LevelOfRounding said
@@ -256,11 +256,14 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
         # quarter's dates while its values are year-to-date (Castrol Dec-2024:
         # FourD revenue 5,365 cr vs the quarter's 1,354), so the context dates
         # are not evidence; the declaration is.
+        # The declaration must be COMPLETE (start and end): a partial or absent
+        # one leaves the period unresolved, and context dates never stand in
+        # (review QT-C5-01).
         want = declared.get("OneD") or declared.get("") or {}
         four_decl = declared.get("FourD") or {}
-        four_span = ((four_decl.get("start"), four_decl.get("end")) if four_decl.get("start") and four_decl.get("end")
-                     else (four_ctx.get("start"), four_ctx.get("end")))
-        if want.get("start") and four_span == (want.get("start"), want.get("end")):
+        four_span = ((four_decl.get("start"), four_decl.get("end"))
+                     if four_decl.get("start") and four_decl.get("end") else None)
+        if want.get("start") and want.get("end") and four_span == (want.get("start"), want.get("end")):
             current, current_context = dict(facts_by_ctx["FourD"]), "FourD"
             period_start, period_end = want["start"], want["end"]
         else:

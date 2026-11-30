@@ -250,7 +250,7 @@
     "A": "info +0.413 pp/mo, LB97.5 -0.051, LB95 +0.013; econ base +0.031 stress +0.004 vs theoretical Nifty 500 proxy",
     "B": "info +0.559 pp/mo, LB97.5 -0.178, LB95 -0.067",
     "R2_executable_book": "CAGR 1.0%/yr, 61% cash, shortfall 6.5 pp/yr vs proxy",
-    "reading_note": "Jan-Oct 2015 are structural zero months (disclosures start 13 Nov 2015); t-ratio ~invariant; not recomputed"
+    "reading_note": "Jan-Oct 2015 are structural zero months (disclosures start 13 Nov 2015); nothing recomputed; no claim about the bound without them (QT-C5-11)"
    }
   },
   {

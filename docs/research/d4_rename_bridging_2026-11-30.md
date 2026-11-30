@@ -100,3 +100,20 @@ are series `BE`; 409 rows carry an INE ISIN and `ordinary = True`.
 - **Studies filtering series EQ exclude them.** All the frozen studies do.
 - **A consumer filtering only `ordinary` would include them.** Future protocols
   filter on the series.
+
+## Review QT-C5-03 and QT-C5-06 (30 Nov): the code was tightened and the built versions are unchanged
+
+- **Bridge code v4 (adjacency).** A bridge now needs proven session
+  adjacency: the parent builder's `non_adjacent_pairs`, else
+  `verify_adjacency`. Without it, a missing archive day would look like
+  consecutive sessions.
+- **Bridge code v4 (parent verification).** Every recorded parent file is
+  verified, including the action tables, which are read from the exact
+  verified bytes.
+- **The built versions stay valid, with no rebuild.** Applying the v4 rules to
+  both parents reproduces the built decisions **row for row**: 103 + 16
+  refused, and 142 + 2 refused. No bridged pair lies on any of the 2019–25
+  parent's 5 non-adjacent dates, and each child's action tables equal the
+  parent's hashes.
+- **Provenance.** The versions remain bound to the code that built them, with
+  each source in its `evidence/` folder.

@@ -92,7 +92,17 @@ nothing else:
 - cash flows added for 2 half-yearly filers.
 
 The product ships v3 only with an approved deploy (A6). On deploy,
-`pit_reparse` re-parses older rows.
+`pit_reparse` re-parses older rows. Two corrections came out of review
+QT-C5-07:
+- A filing that v3 **rejects** gets a superseding `WITHHELD` record, so its v2
+  numbers stop being read.
+- A successful reparse carries the corrected `period_start`.
+
+Availability is unchanged in both cases.
+
+**Review QT-C5-01.** The FourD fallback now requires a **complete** declared
+span. A partial declaration leaves the period unresolved. Re-running the
+878-filing differential gives the same 6 fact changes.
 
 ## Traps a naive reader would fall into
 

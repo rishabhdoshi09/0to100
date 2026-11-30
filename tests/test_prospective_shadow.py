@@ -77,3 +77,52 @@ def test_ledger_refuses_a_changed_spec(tmp_path, monkeypatch):
     monkeypatch.setitem(sh.SHADOW_SPEC, "probability_map", "something fitted later")
     with pytest.raises(ValueError):
         sh.run(c, tmp_path / "ledger", now=NOW)
+
+
+# ---------------------------------------------------------------- review QT-C5 (cycle 5)
+def test_outcome_published_during_prediction_blocks_scoring(tmp_path, monkeypatch):
+    """QT-C5-04: admissibility is a clock cutoff (before the first window open), not file existence."""
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    ledger = tmp_path / "ledger"
+    predict = sh.predict
+
+    def publish_before_commit(*args, **kwargs):
+        _outcome(c, session, 1, ["2026-12-01"], {f"S{i:02d}": i / 100 for i in range(40)})
+        return predict(*args, **kwargs)
+
+    monkeypatch.setattr(sh, "predict", publish_before_commit)
+    sh.run(c, ledger, now=datetime(2026, 12, 1, 12, tzinfo=timezone.utc))      # after 1 Dec 09:15 IST
+    assert sh.evaluate(c, ledger)["horizons"]["1"]["formations"] == []
+
+
+def test_prediction_before_the_window_open_is_admissible(tmp_path):
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    sh.run(c, tmp_path / "ledger", now=datetime(2026, 11, 30, 15, tzinfo=timezone.utc))   # 20:30 IST
+    _outcome(c, session, 1, ["2026-12-01"], {f"S{i:02d}": i / 100 for i in range(40)})
+    assert [f["session"] for f in sh.evaluate(c, tmp_path / "ledger")["horizons"]["1"]["formations"]] == [session]
+
+
+def test_evaluation_refuses_a_changed_spec(tmp_path, monkeypatch):
+    """QT-C5-09."""
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    sh.run(c, tmp_path / "ledger", now=NOW)
+    _outcome(c, session, 1, ["2026-12-01"], {f"S{i:02d}": i / 100 for i in range(40)})
+    monkeypatch.setitem(sh.SHADOW_SPEC, "probability_map", "changed rule")
+    with pytest.raises(ValueError, match="spec"):
+        sh.evaluate(c, tmp_path / "ledger")
+
+
+def test_shadow_refuses_predictions_symlink_into_collector(tmp_path):
+    """QT-C5-13."""
+    session = "2026-11-30"
+    c = _root(tmp_path, [session])
+    (c / "missed").mkdir()
+    ledger = tmp_path / "ledger"
+    ledger.mkdir()
+    (ledger / "predictions").symlink_to(c / "missed", target_is_directory=True)
+    with pytest.raises((ValueError, OSError)):
+        sh.run(c, ledger, now=NOW)
+    assert not (c / "missed" / f"{session}.json").exists()

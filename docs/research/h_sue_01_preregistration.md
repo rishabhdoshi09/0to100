@@ -44,8 +44,9 @@ and is counted in multiplicity (below).
   - the original is the earliest non-revision row;
   - **a failed original is never replaced by its revision**;
   - missing stays missing;
-  - one basis per series, consolidated where the whole history is
-    consolidated, otherwise standalone.
+  - one basis per series, consolidated where the whole **required history known
+    at the event's clock** is consolidated, otherwise standalone. A later
+    filing never changes an earlier event's basis (review QT-C5-05).
 
   See [xbrl_parser_pilot_2026-11-30.md](xbrl_parser_pilot_2026-11-30.md).
 - **Quality gates on the event quarter:**
@@ -115,8 +116,24 @@ from operations. For banks, interest earned.
 
 ## Matched controls
 
-**Pool:** other announcers whose SUE is in the **middle quintile**, disseminated
-within ±10 sessions of the event, eligible at their own day −1.
+**Pool:** other announcers whose SUE is in the **middle quintile**. All of the
+following must be **observable before the event's entry**, the open of the
+event's day +2:
+- the control's dissemination;
+- the control's full two-day EAR;
+- every matching input.
+
+So a control's own day 0 falls in the 10 sessions **up to and including the
+event's day 0, never after**. Each control must be eligible at its own day −1.
+
+**Defined at that same cutoff:**
+- the percentile reference sets for momentum and EAR;
+- the middle-quintile classification, from the same trailing-365-day
+  breakpoints as the event;
+- the busy-name exclusions.
+
+*Corrected before freezing after review QT-C5-05: the earlier "±10 sessions"
+window admitted controls that announce after the event's entry.*
 
 **Matching:**
 - liquidity tercile;

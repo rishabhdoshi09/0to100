@@ -205,10 +205,16 @@ def filing_record(row: ListingRow, xml_bytes: bytes) -> dict[str, Any]:
         flags.append("EPS_ZERO_WITH_PROFIT")   # a missing EPS written as 0 (pilot: EIMCOELECO)
         facts.pop("basic_eps", None)
         facts.pop("diluted_eps", None)
+    # Lineage (the grouping key) comes from the EXCHANGE LISTING, so an original
+    # whose XML is unparseable or mislabelled keeps its place and still blocks
+    # its later revisions (review QT-C5-02). Parsed values are kept separately
+    # for validation.
     return {
         "schema": SCHEMA, "parser_version": PARSER_VERSION, "xml_sha256": sha,
         "symbol": row.symbol, "isin": row.isin, "seq": row.seq, "format": row.fmt, "xbrl_url": row.xbrl_url,
-        "basis": basis or row.basis, "period_start": ps, "period_end": pe, "months": months,
+        "basis": row.basis or basis, "period_start": ps, "period_end": row.period_end or pe, "months": months,
+        "parsed_basis": basis, "parsed_period_end": pe,
+        "ytd_start": _day(p.get("ytd_start")), "ytd_end": _day(p.get("ytd_end")),
         "fiscal_year_start": _day(p.get("fiscal_year_start")),
         "public_time": row.public_time, "public_time_source": row.public_time_source,
         "flagged_revision": row.flagged_revision, "audited": row.audited or p.get("audited") or "",
@@ -228,12 +234,22 @@ def first_release_table(records: Iterable[Mapping[str, Any]]) -> dict[tuple, dic
     for it. Two different originals at the same clock make the key AMBIGUOUS.
     """
     by: dict[tuple, list[Mapping[str, Any]]] = {}
+    unordered: set[tuple] = set()
     for r in records:
-        if r.get("period_end") is None or r.get("public_time") is None:
+        if r.get("period_end") is None:
             continue
-        by.setdefault((r["symbol"], r["period_end"], r["basis"]), []).append(r)
+        key = (r["symbol"], r["period_end"], r["basis"])
+        if r.get("public_time") is None:
+            unordered.add(key)          # a member of this lineage cannot be ordered: withhold the key
+            continue
+        by.setdefault(key, []).append(r)
     out: dict[tuple, dict[str, Any]] = {}
+    for key in unordered - set(by):
+        out[key] = {"status": "UNORDERED_LINEAGE", "original": None, "versions": []}
     for key, rs in by.items():
+        if key in unordered:
+            out[key] = {"status": "UNORDERED_LINEAGE", "original": None, "versions": rs}
+            continue
         rs = sorted(rs, key=lambda x: (x["public_time"], x["seq"]))
         originals = [x for x in rs if x.get("flagged_revision") is not True]
         if not originals:
@@ -300,13 +316,21 @@ def ytd_continuity(previous: Mapping[str, Any], current: Mapping[str, Any],
         return None
     if previous["public_time"] >= current["public_time"]:
         return None
+    if (previous.get("symbol"), previous.get("basis")) != (current.get("symbol"), current.get("basis")):
+        return None
+    if previous.get("status") != OK or previous.get("flagged_revision") is True:
+        return None
     prev_end = previous.get("period_end")
     if prev_end is None or (ps - prev_end).days != 1:
         return None
-    fy = current.get("fiscal_year_start")
-    if previous.get("ytd_facts") and previous.get("fiscal_year_start") == fy:
+    # The year-to-date spans must be POSITIVELY established and compatible:
+    # an unknown fiscal year is never "the same" fiscal year (review QT-C5-08).
+    ys, ye = current.get("ytd_start"), current.get("ytd_end")
+    if ys is None or ye != current.get("period_end") or ys >= ps:
+        return None
+    if previous.get("ytd_facts") and previous.get("ytd_start") == ys and previous.get("ytd_end") == prev_end:
         base = previous["ytd_facts"]
-    elif previous.get("period_start") == fy:
+    elif previous.get("period_start") == ys:
         base = previous.get("facts") or {}
     else:
         return None

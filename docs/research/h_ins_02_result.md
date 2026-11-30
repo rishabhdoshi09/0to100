@@ -112,9 +112,12 @@ before any disclosure existed (January to October 2015), when both books are
 exactly zero.
 - **Effect on the mean:** the reported means are diluted by about 47/57. Over
   the months that had exposure, the means are roughly 1.2 times higher.
-- **Effect on inference:** zero months carry no information. To first order
-  they shrink the mean and its standard error by the same factor, so the
-  t-ratio, and hence the verdict, is essentially unchanged.
+- **Effect on inference: not claimed.** Under a normal approximation the
+  t-ratio would be unchanged to first order. But the gate used a stationary
+  block bootstrap of the whole series, and resampling the zero months changes
+  its distribution in ways the rescaling does not capture. The bound without
+  them was never computed, so **no statement is made about it** (corrected
+  after review QT-C5-11). The frozen verdict is the one in `result.json`.
 - **Power check:** both families keep at least 36 evaluated months, with
   about 47 months of exposure, and at least 10 mean slots.
 - **Nothing recomputed:** none of this was recomputed as a statistic, and the

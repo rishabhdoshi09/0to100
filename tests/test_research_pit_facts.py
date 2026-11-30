@@ -177,3 +177,33 @@ def test_ytd_continuity_refuses_non_adjacent_or_future_previous():
     q2 = _q("2", "05-Nov-2025 17:00:00", "2025-07-01", "2025-09-30", "2025-04-01",
             {"RevenueFromOperations": 2_000_000_000})
     assert pf.ytd_continuity(late_q1, q2) is None                             # not public yet
+
+
+# ---------------------------------------------------------------- review QT-C5 (cycle 5)
+def test_malformed_original_still_blocks_legacy_revision():
+    """QT-C5-02: lineage comes from the listing, so an unparseable original keeps its key."""
+    original = pf.filing_record(_legacy(seq="1"), b"<broken")
+    revision = _rec("2", "20-Nov-2025 10:00:00")
+    table = pf.first_release_table([revision, original])
+    key = ("ABC", date(2025, 9, 30), "Standalone")
+    assert table[key]["status"] == pf.EXCLUDED and table[key]["original"]["seq"] == "1"
+    assert pf.known_at(table, "ABC", "Standalone", datetime(2026, 1, 1)) == []
+
+
+def test_continuity_cannot_certify_different_or_unknown_ytd_spans():
+    """QT-C5-08: two unknown fiscal years are not the same fiscal year."""
+    previous = _q("1", "05-Nov-2025 17:00:00", "2025-07-01", "2025-09-30",
+                  "2025-01-01", {"RevenueFromOperations": 2_000_000_000})
+    current = _q("2", "05-Feb-2026 17:00:00", "2025-10-01", "2025-12-31",
+                 "2025-04-01", {"RevenueFromOperations": 3_000_000_000})
+    previous["fiscal_year_start"] = current["fiscal_year_start"] = None
+    assert pf.ytd_continuity(previous, current) is None
+
+
+def test_a_lineage_member_without_a_clock_withholds_the_key():
+    clean = _rec("2", "20-Nov-2025 10:00:00")
+    no_clock = pf.filing_record(_legacy(seq="1", dis=None, broadCastDate=None, filingDate=None), _xml())
+    assert no_clock["public_time"] is None
+    t = pf.first_release_table([clean, no_clock])
+    assert t[("ABC", date(2025, 9, 30), "Standalone")]["status"] == "UNORDERED_LINEAGE"
+    assert pf.known_at(t, "ABC", "Standalone", datetime(2026, 1, 1)) == []

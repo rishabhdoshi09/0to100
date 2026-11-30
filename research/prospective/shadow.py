@@ -9,9 +9,12 @@
   eligible basket;
 * one write-once file is produced per freeze, carrying the spec hash, the code
   hash, the freeze hash and the time it was made;
-* every prediction records which horizons had ALREADY matured when it was made,
-  and those (freeze, horizon) pairs are never evaluated. Only predictions that
-  existed before their outcome count.
+* a prediction is admissible for an outcome only if it was committed before
+  the OPEN (09:15 IST) of that outcome's first window session, the moment the
+  return starts. File existence is not the test: a collector tick could publish
+  an outcome while a prediction is being written (review QT-C5-04). Each
+  prediction also records the horizons that had already matured when it was
+  made.
 
 Nothing here is fitted. The probability map is fixed in ``SHADOW_SPEC`` and
 deliberately modest (p in [0.4, 0.6]). Calibration is judged against the
@@ -23,7 +26,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
-from datetime import date, datetime, timezone
+from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 
 import numpy as np
@@ -91,6 +94,14 @@ def predict(freeze: dict, freeze_sha256: str, *, outcomes_present: list[int], no
             "models": models}
 
 
+IST = timezone(timedelta(hours=5, minutes=30))
+ENTRY_OPEN = time(9, 15)
+
+
+def _cutoff(window_first: str) -> datetime:
+    return datetime.combine(date.fromisoformat(window_first), ENTRY_OPEN, tzinfo=IST)
+
+
 def _inside(child: Path, parent: Path) -> bool:
     try:
         child.resolve().relative_to(parent.resolve())
@@ -106,7 +117,12 @@ def run(collector_root, out_root, *, now: datetime | None = None) -> dict:
         raise ValueError("the shadow ledger must live outside the collector root")
     now = now or datetime.now(timezone.utc)
     first = date.fromisoformat(SHADOW_SPEC["first_session"])
-    (oroot / "predictions").mkdir(parents=True, exist_ok=True)
+    pdir = oroot / "predictions"
+    if pdir.is_symlink():
+        raise ValueError("the predictions directory must not be a symlink")
+    pdir.mkdir(parents=True, exist_ok=True)
+    if _inside(pdir, croot) or _inside(oroot.resolve(), croot):   # resolved: no symlink route in (QT-C5-13)
+        raise ValueError("the shadow ledger must live outside the collector root")
     spec_path = oroot / "SPEC.json"
     if not spec_path.exists():
         spec_path.write_text(json.dumps({"spec": SHADOW_SPEC, "spec_sha256": spec_sha256()}, indent=1, sort_keys=True))
@@ -125,9 +141,19 @@ def run(collector_root, out_root, *, now: datetime | None = None) -> dict:
         raw = f.read_bytes()
         present = [h for h in SHADOW_SPEC["horizons"] if (croot / "outcomes" / session / f"h{h:02d}.json").exists()]
         pred = predict(json.loads(raw), hashlib.sha256(raw).hexdigest(), outcomes_present=present, now=now)
-        fd = os.open(target, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o444)
+        # Atomic, write-once publication: a complete temporary file is linked
+        # into place, so a reader never sees a partial prediction and an
+        # existing one is never replaced.
+        tmp = pdir / f".{session}.{os.getpid()}.tmp"
+        fd = os.open(tmp, os.O_CREAT | os.O_EXCL | os.O_WRONLY | getattr(os, "O_NOFOLLOW", 0), 0o444)
         with os.fdopen(fd, "w") as fh:
             fh.write(json.dumps(pred, sort_keys=True))
+            fh.flush()
+            os.fsync(fh.fileno())
+        try:
+            os.link(tmp, target)
+        finally:
+            os.unlink(tmp)
         report["written"].append(session)
     return report
 
@@ -135,6 +161,9 @@ def run(collector_root, out_root, *, now: datetime | None = None) -> dict:
 def evaluate(collector_root, out_root) -> dict:
     """Score only (freeze, horizon) pairs whose prediction existed before the outcome."""
     croot, oroot = Path(collector_root), Path(out_root)
+    registered = json.loads((oroot / "SPEC.json").read_text()).get("spec_sha256")
+    if registered != spec_sha256():
+        raise ValueError("ledger spec differs from the current spec: evaluate under the registered spec only")
     out = {"spec_sha256": spec_sha256(), "horizons": {}}
     preds = sorted((oroot / "predictions").glob("*.json"))
     for h in SHADOW_SPEC["horizons"]:
@@ -143,6 +172,8 @@ def evaluate(collector_root, out_root) -> dict:
         skipped = {"outcome_before_prediction": 0, "immature": 0, "overlap": 0, "binding": 0}
         for pf in preds:
             pred = json.loads(pf.read_text())
+            if pred.get("spec_sha256") != registered:
+                raise ValueError(f"prediction {pf.name} was made under a different spec")
             session = pred["freeze_session"]
             of = croot / "outcomes" / session / f"h{h:02d}.json"
             if h in pred["outcomes_present_at_prediction"]:
@@ -152,8 +183,13 @@ def evaluate(collector_root, out_root) -> dict:
                 skipped["immature"] += 1
                 continue
             res = json.loads(of.read_text())
-            if res.get("freeze_sha256") != pred["freeze_sha256"]:
+            fz = croot / "freezes" / f"{session}.json"
+            actual = hashlib.sha256(fz.read_bytes()).hexdigest() if fz.exists() else None
+            if not (res.get("freeze_sha256") == pred["freeze_sha256"] == actual) or not res.get("window"):
                 skipped["binding"] += 1
+                continue
+            if datetime.fromisoformat(pred["computed_at"]) >= _cutoff(res["window"][0]):
+                skipped["outcome_before_prediction"] += 1   # committed after the return began
                 continue
             day = date.fromisoformat(session)
             if day <= last_matured:

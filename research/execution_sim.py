@@ -47,6 +47,9 @@ class BookRules:
     slippage_bps_per_side: float = 4.0   # scenario; spreads are unmeasured
     risk_per_trade: float = 0.01         # RISK_PER_TRADE_PCT of equity at the stop
     stop_loss_pct: float | None = 0.10   # protective stop below the fill; None = no stop (research only)
+    # Optional FIXED rupee cap per new position (research structures whose slot is a
+    # fixed share of an account larger than this book); None keeps the equity rules.
+    max_position_rupees: float | None = None
 
 
 @dataclass
@@ -142,6 +145,8 @@ def simulate_book(scores: pd.DataFrame, bars: pd.DataFrame, returns: pd.DataFram
                 if rules.stop_loss_pct:
                     weight = min(weight, rules.risk_per_trade / rules.stop_loss_pct)   # 1% at the stop
                 budget = min(weight * equity_open, cash)
+                if rules.max_position_rupees is not None:
+                    budget = min(budget, float(rules.max_position_rupees))
                 shares = math.floor(budget / (fill * (1 + C._STT + C._STAMP_BUY + 1e-4)))
                 while shares > 0 and shares * fill + C.buy_side_cost(shares * fill) > cash:
                     shares -= 1

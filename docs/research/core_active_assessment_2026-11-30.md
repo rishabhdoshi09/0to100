@@ -1,5 +1,17 @@
 # Core allocation plus limited active positions: a non-predictive assessment (30 Nov 2026)
 
+> **Re-run pending (review QT-C5-10, 30 Nov).** The independent review found two
+> flaws in these numbers. The sleeve's ₹10k slots scaled with the sleeve's own
+> equity, and "years behind" compounded daily differences. Both are fixed in
+> code: fixed rupee caps (`BookRules.max_position_rupees`) and per-leg yearly
+> compounding. The re-run was stopped to start the desk.
+>
+> **The tables below are the pre-fix figures.** The direction of the finding, a
+> structural cash drag of several pp a year under the approved limits, is not
+> expected to change, but the exact values are **not** to be relied on until
+> the re-run replaces them.
+
+
 **What this is.** A measurement of portfolio **structure**, not a strategy:
 - **The active sleeve has no skill.** It picks random names (10 seeds) from
   stocks with ≥ ₹10 cr median turnover, using `research.execution_sim` with:

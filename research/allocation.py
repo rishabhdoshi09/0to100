@@ -30,12 +30,19 @@ ONE_WAY_COST_CORE = 0.0010 + 0.0004     # STT-like 0.1% + 4 bp slippage; ETF STT
 
 
 def sleeve_rules(sleeve_capital: float, n_positions: int, base: es.BookRules | None = None) -> es.BookRules:
-    """Rules for an active sleeve that keeps the approved ₹10k slots and ₹1k risk."""
+    """Rules for an active sleeve whose slots stay ₹10k and ₹1k risk at the stop.
+
+    The caps are FIXED rupees at execution (``max_position_rupees``), not ratios
+    of the sleeve's own equity, which would let slots drift as the sleeve gains
+    or loses (review QT-C5-10). At a 10% stop, ₹1k risk also gives ₹10k.
+    """
     if sleeve_capital <= 0:
         raise ValueError("sleeve capital must be positive")
     b = base or es.BookRules()
+    stop = b.stop_loss_pct or 1.0
+    cap = min(SLOT, RISK_RS / stop)
     return replace(b, capital=float(sleeve_capital), max_positions=int(n_positions),
-                   max_weight=SLOT / sleeve_capital, risk_per_trade=RISK_RS / sleeve_capital)
+                   max_weight=1.0, risk_per_trade=stop, max_position_rupees=cap)
 
 
 def core_nav(daily_index_total_return: pd.Series, capital: float, td_per_year: float) -> pd.Series:
@@ -69,6 +76,9 @@ def metrics(nav: pd.Series, benchmark_daily: pd.Series | None = None) -> dict:
         d = r - b
         out["excess_annual"] = float(d.mean() * 252)
         out["tracking_error_annual"] = float(d.std() * np.sqrt(252))
-        yr = (1 + d).groupby(d.index.year).prod() - 1
-        out["share_of_years_behind_benchmark"] = float((yr < 0).mean())
+        # Each leg compounded on its own per calendar year, then compared
+        # (compounding the daily DIFFERENCES can reverse the verdict: QT-C5-10).
+        own = (1 + r).groupby(r.index.year).prod()
+        bench = (1 + b).groupby(b.index.year).prod()
+        out["share_of_years_behind_benchmark"] = float((own < bench).mean())
     return out

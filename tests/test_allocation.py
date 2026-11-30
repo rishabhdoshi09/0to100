@@ -10,11 +10,8 @@ from research import allocation as al
 
 def test_sleeve_keeps_ten_thousand_rupee_slots_and_one_thousand_risk():
     r = al.sleeve_rules(50_000, 5)
-    assert r.capital * r.max_weight == pytest.approx(10_000)
-    assert r.capital * r.risk_per_trade == pytest.approx(1_000)
-    assert r.max_positions == 5
-    full = al.sleeve_rules(100_000, 5)                    # the approved book itself
-    assert (full.max_weight, full.risk_per_trade) == (pytest.approx(0.10), pytest.approx(0.01))
+    assert r.max_position_rupees == pytest.approx(10_000)      # fixed rupees, whatever the sleeve's equity
+    assert r.max_positions == 5 and r.capital == 50_000
     with pytest.raises(ValueError):
         al.sleeve_rules(0, 5)
 
@@ -35,3 +32,27 @@ def test_composite_is_core_plus_active_plus_cash():
     assert tot.tolist() == pytest.approx([100_000, 100_600, 100_900, 101_100, 101_800])
     m = al.metrics(tot, pd.Series(0.0, index=idx))
     assert m["max_drawdown"] <= 0 and m["excess_annual"] > 0
+
+
+# ---------------------------------------------------------------- review QT-C5 (cycle 5)
+def test_sleeve_caps_hold_after_a_gain():
+    """QT-C5-10: slots stay Rs 10k when the sleeve's equity has grown."""
+    from research import execution_sim as es
+
+    d0, d1, d2 = pd.bdate_range("2020-01-01", periods=3)
+    bars = pd.DataFrame([(d0, "A", 100, 100, 100), (d1, "A", 100, 100, 140),
+                         (d2, "A", 140, 140, 140), (d2, "B", 100, 100, 100)],
+                        columns=["date", "symbol", "open", "low", "close"])
+    returns = bars[["date", "symbol"]].assign(factor=1.0, dividend=0.0, status="OK")
+    scores = pd.DataFrame([(d0, "A", 1.0), (d1, "B", 1.0)], columns=["date", "symbol", "value"])
+    rules = al.sleeve_rules(50_000, 2, es.BookRules(rebalance_every=1))
+    buy = es.simulate_book(scores, bars, returns, rules).trades.query("symbol == 'B' and side == 'BUY'").iloc[0]
+    assert buy.shares * buy.price <= 10_000
+
+
+def test_share_of_years_behind_uses_compounded_leg_returns():
+    """QT-C5-10: compare each year's compounded returns, not compounded daily differences."""
+    days = pd.bdate_range("2020-01-01", periods=3)
+    nav = pd.Series([100.0, 100.0, 100.0], index=days)
+    benchmark = pd.Series([0.50, -0.40], index=days[1:])
+    assert al.metrics(nav, benchmark)["share_of_years_behind_benchmark"] == 0.0

@@ -115,3 +115,13 @@ def test_fourd_is_used_only_when_its_declared_span_is_the_current_period():
     assert p["current_context"] == "FourD" and p["facts"]["revenue"] == pytest.approx(548.178)
     assert (p["period_start"], p["period_end"]) == ("2024-10-01", "2024-12-31")
     assert p["ytd_facts"] == {}
+
+
+# ---------------------------------------------------------------- review QT-C5 (cycle 5)
+def test_partial_fourd_declaration_cannot_promote_ytd():
+    """QT-C5-01: a FourD declaration missing its end must not let context dates stand in."""
+    end = ('<in-capmkt:DateOfEndOfReportingPeriod contextRef="FourD">'
+           '2024-12-31</in-capmkt:DateOfEndOfReportingPeriod>')
+    p = parse_xbrl(LEGACY_FOURD_ONLY.replace(end, ""))
+    assert not p["numbers_parsed"] and "revenue" not in p["facts"]
+    assert p["ytd_facts"]["revenue"] == pytest.approx(1318.163)

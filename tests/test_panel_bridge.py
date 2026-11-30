@@ -12,7 +12,13 @@ from research.panel import bridge as br
 D = pd.bdate_range("2015-01-01", periods=10)
 
 
-def _bars(rows):
+def _bars(rows, fillers=True):
+    """``fillers``: 200 continuing names with moving prices on every day, so NSE-style
+    adjacency (PREV_CLOSE chain across >= 200 continuing names) is genuinely proven."""
+    if fillers:
+        last = max(r[3] for r in rows)
+        rows = list(rows) + [(f"F{i:03d}", None, 0, last, [50.0 + k for k in range(last + 1)], 49.0)
+                             for i in range(200)]
     out = []
     for sym, isin, i0, i1, closes, prev0 in rows:
         for k, i in enumerate(range(i0, i1 + 1)):
@@ -98,7 +104,7 @@ def _write_parent(tmp_path, bars):
         f.to_parquet(p / f"actions_{k}.parquet", index=False)
     integ = {"panel_sha256": "x", "builder_sha256": "y", "first": "2015-01-01", "last": "2015-01-12",
              "reserve_boundary": "2025-11-01",
-             "content_sha256": {n: br._sha(p / n) for n in ("bars.parquet", "returns.parquet")}}
+             "content_sha256": {n: br._sha(p / n) for n in br.PANEL_FILES}}
     (p / "integrity.json").write_text(json.dumps(integ))
     return p
 
@@ -144,7 +150,42 @@ def test_successor_whose_first_row_lacks_the_isin_is_still_bridged_at_its_first_
 def test_isin_that_arrives_too_late_is_not_used(monkeypatch):
     monkeypatch.setattr(br, "ISIN_LAG_MAX", 5)
     bars = _bars([("OLD", "INE001A01011", 0, 1, [100, 101], 99), ("NEW", "INE001A01011", 2, 9, [102] * 8, 101)])
-    bars = pd.concat([bars, _bars([("KEEP", "INE009Z01011", 0, 9, [50] * 10, 50)])])
+    bars = pd.concat([bars, _bars([("KEEP", "INE009Z01011", 0, 9, [50] * 10, 50)], fillers=False)])
     bars.loc[(bars.symbol == "NEW") & (bars.date < D[8]), "isin"] = None            # ISIN only after 6 sessions
     assert br.find_renames(bars, NOACT).empty
     assert br.ISIN_LAG_MAX == 5
+
+
+# ---------------------------------------------------------------- review QT-C5 (cycle 5)
+def test_missing_archive_cannot_be_bridged_as_one_session():
+    """QT-C5-03: positions in surviving archive dates are not session adjacency."""
+    from research.panel.fullpanel import verify_adjacency
+
+    isin = "INE001A01011"
+    rows = [("OLD", isin, 0, 0, [100], 99), ("NEW", isin, 2, 2, [101], 100)]
+    rows += [(f"K{i}", None, 0, 2, [50, 51, 52], 49) for i in range(200)]
+    bars = _bars(rows, fillers=False)
+    bars = bars[bars.date != D[1]].copy()
+    assert not verify_adjacency(bars)["adjacent"].iloc[0]
+    assert not br.find_renames(bars, NOACT)["verdict"].eq("BRIDGED").any()
+
+
+def test_parent_verification_rejects_replaced_action_table(tmp_path):
+    """QT-C5-06: every recorded parent artifact is checked, action tables included."""
+    parent = _write_parent(tmp_path, _bars([("A", "INE001A01011", 0, 1, [100, 101], 99)]))
+    action = parent / "actions_dividends.parquet"
+    pd.DataFrame({"symbol": ["A"], "ex_date": [D[1]], "amount": [1.0], "mapping": ["BACKWARD"]}).to_parquet(action, index=False)
+    obj = json.loads((parent / "integrity.json").read_text())
+    obj["content_sha256"][action.name] = br._sha(action)
+    (parent / "integrity.json").write_text(json.dumps(obj))
+    NOACT["dividends"].to_parquet(action, index=False)
+    with pytest.raises(ValueError, match="actions_dividends"):
+        br.verify_parent(parent)
+
+
+def test_bridge_accepts_parent_datetime64_dates():
+    """QT-C5-12 (did not reproduce): kept as a regression on the builder's date dtype."""
+    isin = "INE001A01011"
+    bars = _bars([("OLD", isin, 0, 0, [100], 99), ("NEW", isin, 1, 1, [101], 100)])
+    bars["date"] = bars["date"].astype("datetime64[ns]")
+    assert br.find_renames(bars, NOACT)["verdict"].tolist() == ["BRIDGED"]

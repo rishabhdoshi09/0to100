@@ -91,6 +91,7 @@ def reparse_legacy_xbrl(
         "reparsed": 0,
         "missing_artifact": 0,
         "parse_failed": 0,
+        "withheld": 0,
         "borrowings_recovered": 0,
     }
     todo = _candidates(rows, PARSER_VERSION)
@@ -103,22 +104,46 @@ def reparse_legacy_xbrl(
             report["missing_artifact"] += 1
             continue
         parsed = parse_xbrl(xml_path.read_text(encoding="utf-8", errors="ignore"))
-        if not parsed.get("numbers_parsed"):
-            report["parse_failed"] += 1
-            continue
         old = dict(row.get("extracted") or {})
+        keep = {k: row.get(k) for k in (
+            "symbol", "evidence_type", "document_type", "period_end",
+            "publication_date", "filing_date", "exchange_timestamp", "available_from",
+            "source", "source_url", "source_identity", "source_trust", "raw_artifact_id",
+        )}
+        if not parsed.get("numbers_parsed"):
+            # The current parser REJECTS numbers an older parser accepted (for
+            # example year-to-date values read as the quarter). Leaving the old
+            # row live would keep serving them, so write a superseding WITHHELD
+            # record instead; the old row stays for audit (review QT-C5-07).
+            report["parse_failed"] += 1
+            report["withheld"] += 1
+            if dry_run:
+                continue
+            W.persist({
+                **keep,
+                "period_start": parsed.get("period_start") or row.get("period_start"),
+                "parser_version": PARSER_VERSION,
+                "revision": int(row.get("revision") or 1) + 1,
+                "supersedes": row.get("evidence_id"),
+                "pit_status": "WITHHELD",
+                "reason_code": "REPARSE_REJECTED",
+                "extracted": {**parsed, "numbers_parsed": False, "reparsed_from": row.get("evidence_id"),
+                              "consolidated": old.get("consolidated")},
+            }, path=warehouse_path)
+            continue
         if "bs_total_debt" in (parsed.get("facts") or {}) and "bs_total_debt" not in (old.get("facts") or {}):
             report["borrowings_recovered"] += 1
         report["reparsed"] += 1
         if dry_run:
             continue
         W.persist({
-            **{k: row.get(k) for k in (
-                "symbol", "evidence_type", "document_type", "period_start", "period_end",
-                "publication_date", "filing_date", "exchange_timestamp", "available_from",
-                "source", "source_url", "source_identity", "source_trust", "raw_artifact_id",
-                "pit_status", "reason_code",
-            )},
+            **keep,
+            "pit_status": row.get("pit_status"),
+            "reason_code": row.get("reason_code"),
+            # v2 stored the year-to-date start as period_start in most filings;
+            # the corrected reading carries the parser's period (review QT-C5-07).
+            "period_start": parsed.get("period_start") or row.get("period_start"),
+            "period_end": parsed.get("period_end") or row.get("period_end"),
             "parser_version": PARSER_VERSION,
             "revision": int(row.get("revision") or 1) + 1,
             "supersedes": row.get("evidence_id"),

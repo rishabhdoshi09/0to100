@@ -202,12 +202,12 @@ def test_annual_profit_loss_only_sums_complete_fiscal_years():
 
 
 # ------------------------------------------------- warehouse + re-parse
-def _persist_v1(db: Path, *, eid_identity="nse_xbrl:integrated:1001", revenue=6102.65):
+def _persist_v1(db: Path, *, eid_identity="nse_xbrl:integrated:1001", revenue=6102.65, period_start="2026-04-01"):
     from product.pit_warehouse import DOC_QUARTERLY_RESULT, persist
 
     return persist({
         "symbol": "MACPOWER", "evidence_type": DOC_QUARTERLY_RESULT,
-        "period_start": "2026-04-01", "period_end": "2026-06-30",
+        "period_start": period_start, "period_end": "2026-06-30",
         "publication_date": "2026-07-29", "filing_date": "2026-07-29",
         "available_from": "2026-07-29", "source": "NSE XBRL",
         "source_url": "https://nsearchives.nseindia.com/x.xml",
@@ -351,3 +351,54 @@ def test_bank_net_worth_is_capital_plus_reserves():
     assert derived["net_worth_cr"] == pytest.approx(142246.82)
     # 5,814.72 cr a quarter, annualised, over 1.42 lakh cr of net worth.
     assert derived["roe_approx_pct"] == pytest.approx(16.35, abs=0.01)
+
+
+# ---------------------------------------------------------------- review QT-C5-07 (cycle 5)
+YTD_ONLY_XBRL = """<?xml version="1.0"?>
+<xbrli:xbrl xmlns:xbrli="http://www.xbrl.org/2003/instance" xmlns:in-capmkt="http://www.sebi.gov.in/xbrl/2025-01-31/in-capmkt">
+  <xbrli:context id="FourD"><xbrli:entity><xbrli:identifier scheme="x">1</xbrli:identifier></xbrli:entity>
+    <xbrli:period><xbrli:startDate>2024-10-01</xbrli:startDate><xbrli:endDate>2024-12-31</xbrli:endDate></xbrli:period></xbrli:context>
+  <in-capmkt:DateOfStartOfReportingPeriod contextRef="OneD">2024-10-01</in-capmkt:DateOfStartOfReportingPeriod>
+  <in-capmkt:DateOfEndOfReportingPeriod contextRef="OneD">2024-12-31</in-capmkt:DateOfEndOfReportingPeriod>
+  <in-capmkt:DateOfStartOfReportingPeriod contextRef="FourD">2024-04-01</in-capmkt:DateOfStartOfReportingPeriod>
+  <in-capmkt:DateOfEndOfReportingPeriod contextRef="FourD">2024-12-31</in-capmkt:DateOfEndOfReportingPeriod>
+  <in-capmkt:RevenueFromOperations contextRef="FourD" unitRef="INR" decimals="-5">13181630000</in-capmkt:RevenueFromOperations>
+</xbrli:xbrl>
+"""
+
+
+def test_reparse_withholds_old_numbers_the_current_parser_rejects(tmp_path):
+    """v2 read nine months of revenue as the December quarter; v3 refuses it, and the old row must stop being read."""
+    from product.pit_financials import parsed_results
+    from product.pit_reparse import reparse_legacy_xbrl
+    from product.pit_warehouse import DOC_QUARTERLY_RESULT, persist
+
+    db = tmp_path / "pit.db"
+    persist({"symbol": "ABC", "evidence_type": DOC_QUARTERLY_RESULT, "document_type": DOC_QUARTERLY_RESULT,
+             "period_end": "2024-12-31", "publication_date": "2025-02-01", "available_from": "2025-02-01",
+             "source": "NSE XBRL", "source_identity": "nse_xbrl:integrated:1001", "parser_version": "pit_xbrl.v2",
+             "extracted": {"numbers_parsed": True, "parser_version": "pit_xbrl.v2", "facts": {"revenue": 1318.163}}},
+            path=db)
+    root = tmp_path / "research_evidence"
+    (root / "ABC").mkdir(parents=True)
+    (root / "ABC" / "nse_xbrl_integrated_1001.xml").write_text(YTD_ONLY_XBRL)
+    rep = reparse_legacy_xbrl(warehouse_path=db, evidence_root=root)
+    assert rep["withheld"] == 1 and rep["reparsed"] == 0
+    assert parsed_results("ABC", as_of="2025-03-01", path=db) == []
+    assert reparse_legacy_xbrl(warehouse_path=db, evidence_root=root)["candidates"] == 0     # idempotent
+
+
+def test_successful_reparse_carries_the_corrected_period_start(tmp_path):
+    from product.pit_reparse import reparse_legacy_xbrl
+    from product.pit_warehouse import get_evidence_raw
+
+    db = tmp_path / "pit.db"
+    _persist_v1(db, period_start="2025-04-01")            # v2 stored the YTD start (646/878 held filings)
+    root = tmp_path / "research_evidence"
+    (root / "MACPOWER").mkdir(parents=True)
+    (root / "MACPOWER" / "nse_xbrl_integrated_1001.xml").write_text(LAKH_XBRL)
+    reparse_legacy_xbrl(warehouse_path=db, evidence_root=root)
+    new = [r for r in get_evidence_raw("MACPOWER", path=db) if r.get("supersedes")][0]
+    from product.pit_xbrl import parse_xbrl
+    assert parse_xbrl(LAKH_XBRL)["period_start"] == "2026-04-01"
+    assert new["period_start"] == "2026-04-01" and new["available_from"] == "2026-07-29"
