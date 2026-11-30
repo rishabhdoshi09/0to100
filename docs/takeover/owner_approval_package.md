@@ -18,6 +18,12 @@ Please choose a route for fundamentals:
 Also decide whether existing automated access (collector, product refreshes)
 continues under your risk acceptance, pauses, or moves to an authorized channel.
 
+**Caveat on (a), found on re-reading the clause.** The free research data
+excludes "commercial, speculative or investigative purposes". Research for your
+own trading may be "speculative", so (b) may be the only clean route. A
+ready-to-adapt request, **not sent**, is in
+[f1_research_data_request_draft.md](f1_research_data_request_draft.md).
+
 **A3 used (30 Nov 08:14 IST).** H-INS-02's historical look was run once under
 your conditions: **INCONCLUSIVE for both families, NO VALIDATED EDGE**
 ([result](../research/h_ins_02_result.md)). Nothing is requested from it.
