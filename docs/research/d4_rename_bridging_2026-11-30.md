@@ -80,7 +80,7 @@ without a bridged successor:
   GUJRATGAS, ABIRLANUVO, DALMIABHA, DISHMAN, MAKE.
 - **2019–25 (35):** including HDFC (into HDFC Bank), MINDTREE (into LTIMindtree),
   GSKCONS (into HUL), GRUH (into Bandhan), TATAMTRDVR (DVR conversion), IDFC
-  (into IDFC First), ISEC, PEL, UJJIVAN, and ten expiring rights entitlements
+  (into IDFC First), ISEC, PEL, UJJIVAN, and twelve expiring rights entitlements
   (`-RE`).
 
 Realised terms (swap ratios, cash, entitlement values) exist only in official
