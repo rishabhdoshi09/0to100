@@ -417,50 +417,194 @@ def seed_plan(store: UpstoxStore, master: Sequence[dict]) -> list[str]:
     return [REFERENCE_KEY] + [m["instrument_key"] for m in ordinary_master(master)]
 
 
+SEED_LABEL = "BACKFILL_NOT_PROSPECTIVE"
+SEED_RETAINED_SESSIONS = c.HISTORY_SESSIONS + 1      # the approved ~260-session scope (features use 261)
+SEED_RETRY_ALLOWANCE_SHARE = 0.01                    # declared, bounded allowance for retried windows
+SEED_MIN_FREE_BYTES = 3 * 1024**3
+SEED_MIN_SWAP_FREE_MB = 500
+
+
+def host_guard() -> str | None:
+    """Why the seed must pause now (resumably), or None: disk floor, swap floor, AC power (macOS)."""
+    import shutil
+    import subprocess
+    if shutil.disk_usage("/").free < SEED_MIN_FREE_BYTES:
+        return "DISK_FLOOR"
+    try:
+        out = subprocess.run(["/usr/sbin/sysctl", "-n", "vm.swapusage"], capture_output=True, text=True,
+                             timeout=5).stdout
+        free_mb = float(out.split("free = ")[1].split("M")[0])
+        if free_mb < SEED_MIN_SWAP_FREE_MB:
+            return "SWAP_FLOOR"
+    except (OSError, IndexError, ValueError, subprocess.SubprocessError):
+        pass
+    try:
+        batt = subprocess.run(["/usr/bin/pmset", "-g", "batt"], capture_output=True, text=True, timeout=5).stdout
+        if batt and "AC Power" not in batt:
+            return "NOT_ON_AC_POWER"
+    except (OSError, subprocess.SubprocessError):
+        pass
+    return None
+
+
+def seed_cutoff(start: date) -> datetime:
+    """A seed must be complete before the start session's own acquisition can begin."""
+    return datetime.combine(start, PUBLISH_AFTER, IST)
+
+
 def seed(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
-         max_requests: int = MAX_SEED_REQUESTS, now: datetime | None = None) -> dict:
-    """One-time history seed from Upstox daily candles (BACKFILL_NOT_PROSPECTIVE). Bulk: owner approval only."""
+         max_requests: int | None = None, now: datetime | None = None, guard=host_guard,
+         clock=None, progress_every: int = 200) -> dict:
+    """One-time, resumable history seed from Upstox daily candles, every row labelled BACKFILL_NOT_PROSPECTIVE.
+
+    * **Planned once**: PLAN.json (write-once) fixes the window, the master (held
+      content-addressed) and the key list; a resume reuses them and never fetches
+      the master again.
+    * **Resumable and content-addressed**: each response is stored by digest and
+      indexed (raw/seed/index.jsonl); a resume reloads fetched keys from disk.
+    * **Bounded**: wire requests across all runs never exceed the plan plus a
+      declared retry allowance (1% of keys, at least 10); the cap is reported.
+    * **Guarded**: before every request, the host guard (disk, swap, AC power)
+      may pause the run; nothing is lost, the next run resumes.
+    * **Scope**: the last 261 reference sessions up to ``as_of`` are retained.
+    * **Timing**: no acquisition may exist yet, and the seed must finish before
+      the start session's 16:30 IST acquisition. The return from the last seeded
+      session to the first live one is always withheld (SEED_BOUNDARY), so
+      seeded (Upstox-adjusted price) and live (dividend-inclusive) returns never
+      meet in one return.
+    """
+    from data import upstox_client as U
     root = _root(root, ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
-    if as_of >= date.fromisoformat(store.config["start"]):
+    start = date.fromisoformat(store.config["start"])
+    clock = clock or (lambda: now if now is not None else datetime.now(IST))
+    if as_of >= start:
         raise c.CollectorIntegrityError("The seed must end before the first prospective session")
     if store.p("receipts", "seed", "SEED.json").exists():
         raise c.CollectorIntegrityError("Already seeded")
     if any(store.p("receipts", "source").glob("*.json")):
         raise c.CollectorIntegrityError("The seed must precede the first acquisition (its adjacency would be lost)")
-    source = source or UpstoxEodSource()
-    master, mprov = source.instrument_master()
-    keys = seed_plan(store, master)
-    plan = {"requests": len(keys) + 1, "keys": len(keys), "window_days": SEED_DAYS, "as_of": str(as_of)}
+    plan_f = store.p("receipts", "seed", "PLAN.json")
+    if plan_f.exists():
+        plan = json.loads(plan_f.read_bytes())
+        if plan["as_of"] != str(as_of):
+            raise c.CollectorIntegrityError(f"A seed planned for {plan['as_of']} is in progress; resume it unchanged")
+        master = json.loads(gzip.decompress(store.p("raw", "master", f"{plan['master_sha256']}.json.gz").read_bytes()))
+    else:
+        source = source or UpstoxEodSource()
+        master_rows, _ = source.instrument_master()
+        master = ordinary_master(master_rows)
+        plan = None
+    keys = [REFERENCE_KEY] + [m["instrument_key"] for m in master]
+    allowance = max(10, int(len(keys) * SEED_RETRY_ALLOWANCE_SHARE))
+    cap = (len(keys) + 1 + allowance) if max_requests is None else max_requests
+    summary = {"keys": len(keys), "planned_requests": len(keys) + 1, "retry_allowance": allowance, "cap": cap,
+               "window_days": SEED_DAYS, "retained_sessions": SEED_RETAINED_SESSIONS, "as_of": str(as_of)}
     if not owner_approved:
-        return {"refused": "BULK_NOT_APPROVED", "plan": plan,
+        return {"refused": "BULK_NOT_APPROVED", "plan": summary,
                 "hint": "a one-time bulk acquisition; run with --owner-approved-seed only on the owner's words"}
-    if len(keys) + 1 > max_requests:                                 # the master already spent one (UPX-07)
-        raise c.CollectorIntegrityError(f"{len(keys) + 1} seed requests exceed the bound {max_requests}")
-    now = now or datetime.now(IST)
-    fetched_on = now.astimezone(IST).date()
-    if fetched_on >= date.fromisoformat(store.config["start"]):
-        raise c.CollectorIntegrityError("The seed must be fetched before the first prospective session")
-    lo = (as_of - timedelta(days=SEED_DAYS)).isoformat()
-    from data import upstox_client as U
-    master_eq = ordinary_master(master)
-    col = {m["instrument_key"]: j for j, m in enumerate(master_eq)}
-    ref_dates: list[str] = []
-    arr = None                     # sessions x keys x (o, h, l, c, v); about 32 MB for a full seed
-    report = {"requested": 0, "ok": 0, "empty": 0, "errors": {}, "conflicted_bars": 0, "off_calendar_bars": 0}
-    raws = []
-    for key in keys:
-        report["requested"] += 1
+    if len(keys) + 1 > cap:                                          # the master counts (UPX-07)
+        raise c.CollectorIntegrityError(f"{len(keys) + 1} seed requests exceed the bound {cap}")
+    if clock() >= seed_cutoff(start):
+        raise c.CollectorIntegrityError("Too late: the seed must finish before the start session's acquisition")
+    if plan is None:
+        msha = _store_raw(store, ("raw", "master"), master)
+        plan = {"as_of": str(as_of), "from": (as_of - timedelta(days=SEED_DAYS)).isoformat(), "master_sha256": msha,
+                "keys_sha256": c._sha(c._enc(keys)), "cap": cap, "label": SEED_LABEL, "master_wire": 1,
+                "planned_at": clock().isoformat()}
+        c.write_once(plan_f, c._enc(plan))
+    index_f = store.p("raw", "seed", "index.jsonl")
+    done: dict[str, dict] = {}
+    spent = plan.get("master_wire", 0)                  # every wire request across all runs counts
+    if index_f.exists():
+        for line in index_f.read_text().splitlines():
+            if line.strip():
+                rec = json.loads(line)
+                spent += rec.get("wire", 1)
+                if rec["status"] in ("OK", "EMPTY", "NOT_SERVED"):
+                    done[rec["key"]] = rec
+    src = None
+    report = {"requested_this_run": 0, "resumed_from_disk": len(done), "errors": {}, "paused": None}
+    started = clock()
+    for n, key in enumerate(keys):
+        if key in done:
+            continue
+        if spent >= cap:
+            report["paused"] = "CAP_REACHED"
+            break
+        reason = guard() if guard else None
+        if reason:
+            report["paused"] = reason
+            break
+        if clock() >= seed_cutoff(start):
+            report["paused"] = "START_CUTOFF"
+            break
+        spent += 1
+        report["requested_this_run"] += 1
+        rec = {"key": key, "at": clock().isoformat(), "wire": 1}
         try:
-            data, prov = source.candles(key, lo, as_of.isoformat())
-        except (U.UpstoxError, U.UpstoxRefused) as exc:
-            code = getattr(exc, "code", "REFUSED") or "REFUSED"
+            src = src or source or UpstoxEodSource()
+            data, prov = src.candles(key, plan["from"], plan["as_of"])
+        except U.UpstoxRefused as exc:
+            report["paused"] = f"REFUSED:{str(exc)[:60]}"
+            break
+        except U.UpstoxError as exc:
+            code = exc.code or "ERROR"
+            rec.update(status="NOT_SERVED" if code == "UDAPI100011" else "ERROR", code=code)
             report["errors"][code] = report["errors"].get(code, 0) + 1
-            if code == "RATE_LIMITED" or isinstance(exc, U.UpstoxRefused):
+            _append_line(index_f, rec)
+            if code == "RATE_LIMITED":
+                report["paused"] = "RATE_LIMITED"
                 break
             continue
-        raws.append(_store_raw(store, ("raw", "seed"), {"key": key, "provenance": prov, "data": data}))
-        rows, _ = U.candles_to_rows((data or {}).get("candles") or [])
+        candles = (data or {}).get("candles") if isinstance(data, dict) else None
+        sha = _store_raw(store, ("raw", "seed"), {"key": key, "provenance": prov, "data": data})
+        rec.update(sha256=sha, status="ERROR" if not isinstance(candles, list) else ("OK" if candles else "EMPTY"),
+                   n=len(candles) if isinstance(candles, list) else None)
+        _append_line(index_f, rec)
+        if rec["status"] != "ERROR":
+            done[key] = rec
+        if progress_every and report["requested_this_run"] % progress_every == 0:
+            _seed_progress(store, report, len(done), len(keys), started, clock)
+    _seed_progress(store, report, len(done), len(keys), started, clock)
+    missing = [k for k in keys if k not in done]
+    if missing:
+        return {"complete": False, "missing_keys": len(missing), "spent_requests": spent, **report,
+                "hint": "resume with the same --as-of once the pause reason has cleared"}
+    return _finish_seed(store, plan, master, keys, done, spent, report, start, clock)
+
+
+def _append_line(path: Path, rec: dict) -> None:
+    import os
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with open(path, "a") as fh:
+        fh.write(json.dumps(rec, sort_keys=True) + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
+def _seed_progress(store: UpstoxStore, report: dict, done: int, total: int, started: datetime, clock) -> None:
+    import resource
+    import shutil
+    rss_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / (1024 * 1024)      # bytes on macOS
+    _append_line(store.p("log", "seed_progress.jsonl"),
+                 {"at": clock().isoformat(), "done": done, "total": total, "requested_this_run":
+                  report["requested_this_run"], "elapsed_s": round((clock() - started).total_seconds(), 1),
+                  "max_rss_mb": round(rss_mb, 1), "disk_free_gb": round(shutil.disk_usage("/").free / 1024**3, 2),
+                  "paused": report["paused"]})
+
+
+def _finish_seed(store, plan, master, keys, done, spent, report, start, clock) -> dict:
+    """Assemble the retained sessions from the stored responses, then commit SEED.json (the commit point)."""
+    from data import upstox_client as U
+    as_of = plan["as_of"]
+
+    def load(key):
+        rec = done[key]
+        if rec["status"] != "OK":
+            return {}, set()
+        payload = json.loads(gzip.decompress(store.p("raw", "seed", f"{rec['sha256']}.json.gz").read_bytes()))
+        rows, _ = U.candles_to_rows((payload["data"] or {}).get("candles") or [])
         seen: dict[str, tuple] = {}
         bad: set[str] = set()
         for r in rows:
@@ -468,46 +612,66 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
             if r["date"] in seen and seen[r["date"]] != bar:
                 bad.add(r["date"])
             seen.setdefault(r["date"], bar)
-        report["conflicted_bars"] += len(bad)
-        report["ok" if rows else "empty"] += 1
-        if key == REFERENCE_KEY:
-            ref_dates = sorted(d for d in seen if d not in bad and d <= as_of.isoformat())
-            if not ref_dates:
-                break
-            arr = np.full((len(ref_dates), len(master_eq), 5), np.nan)
-            row_of = {d: i for i, d in enumerate(ref_dates)}
-            continue
-        if arr is None:
-            break
-        for d, bar in seen.items():
-            if d in bad:
-                continue
-            if d not in row_of:
-                report["off_calendar_bars"] += 1
-                continue
-            arr[row_of[d], col[key]] = bar
-    if not ref_dates or arr is None:
+        return {d: b for d, b in seen.items() if d not in bad and d <= as_of}, bad
+
+    ref, ref_bad = load(REFERENCE_KEY)
+    ref_dates = sorted(ref)[-SEED_RETAINED_SESSIONS:]
+    if not ref_dates:
         raise c.CollectorIntegrityError("Reference index candles unavailable: seed adjacency cannot be proven")
+    row_of = {d: i for i, d in enumerate(ref_dates)}
+    arr = np.full((len(ref_dates), len(master), 5), np.nan)            # about 32 MB for a full seed
+    per_stock = {}
+    for j, m in enumerate(master):
+        bars, bad = load(m["instrument_key"])
+        off = [d for d in bars if d >= ref_dates[0] and d not in row_of]
+        for d, bar in bars.items():
+            if d in row_of:
+                arr[row_of[d], j] = bar
+        have = [d for d in ref_dates if d in bars]
+        vol = arr[-20:, j, 4]
+        typ = (arr[-20:, j, 1] + arr[-20:, j, 2] + arr[-20:, j, 3]) / 3.0
+        turn = typ * vol / 1e5
+        med = float(np.nanmedian(turn)) if np.isfinite(turn).any() else None
+        per_stock[m["isin"]] = {
+            "symbol": m["symbol"], "series": m["series"], "status": done[m["instrument_key"]]["status"],
+            "sessions": len(have), "of": len(ref_dates), "first": have[0] if have else None,
+            "last": have[-1] if have else None, "conflicted_dates": len(bad), "off_calendar_dates": len(off),
+            "history_eligible": len(have) >= c.MIN_HISTORY,
+            "turnover_med_20_lacs_est": round(med, 2) if med is not None else None,
+            "turnover_eligible": bool(med is not None and med >= c.MIN_ELIGIBLE_TURNOVER_LACS),
+            "isin_ordinary": str(m["isin"]).startswith("INE")}
     seed_shas: dict[str, str] = {}
     for i, d in enumerate(ref_dates):
         have = ~np.isnan(arr[i, :, 3])
-        rows = [{"isin": master_eq[j]["isin"], "symbol": master_eq[j]["symbol"], "series": master_eq[j]["series"],
+        rows = [{"isin": master[j]["isin"], "symbol": master[j]["symbol"], "series": master[j]["series"],
                  "open": float(arr[i, j, 0]), "high": float(arr[i, j, 1]), "low": float(arr[i, j, 2]),
-                 "close": float(arr[i, j, 3]), "volume": float(arr[i, j, 4])} for j in np.flatnonzero(have)]
+                 "close": float(arr[i, j, 3]), "volume": float(arr[i, j, 4]), "label": SEED_LABEL}
+                for j in np.flatnonzero(have)]
         if rows:
             seed_shas[d] = store.store_bars(date.fromisoformat(d), rows, seed=True)
-    report["raw"] = raws
-    seeded = [d for d in ref_dates if d in seed_shas]
-    done_on = datetime.now(IST).astimezone(IST).date() if now is None else fetched_on
-    if done_on >= date.fromisoformat(store.config["start"]):
-        raise c.CollectorIntegrityError("The seed finished on or after the first prospective session")
-    record = {"as_of": str(as_of), "fetched_on": str(max(fetched_on, done_on)), "label": "BACKFILL_NOT_PROSPECTIVE",
-              "master_sha256": mprov.get("body_sha256"),
-              "reference_sessions": seeded, "bars": seed_shas,
-              "report": {k: v for k, v in report.items() if k != "raw"},
-              "raw_sha256": sorted(report.get("raw", []))}
+    finished = clock()
+    if finished >= seed_cutoff(start):
+        raise c.CollectorIntegrityError("The seed finished after the start session's acquisition could begin")
+    completeness_sha = _store_raw(store, ("receipts", "seed"), per_stock)
+    counts = {"stocks": len(per_stock),
+              "full_history": sum(1 for v in per_stock.values() if v["sessions"] == len(ref_dates)),
+              "history_eligible": sum(1 for v in per_stock.values() if v["history_eligible"]),
+              "turnover_eligible_and_ordinary": sum(1 for v in per_stock.values()
+                                                    if v["history_eligible"] and v["turnover_eligible"]
+                                                    and v["isin_ordinary"] and v["series"] == "EQ"),
+              "no_history": sum(1 for v in per_stock.values() if v["sessions"] == 0)}
+    record = {"as_of": as_of, "fetched_on": str(finished.astimezone(IST).date()), "finished_at": finished.isoformat(),
+              "label": SEED_LABEL, "plan_sha256": c._sha(store.p("receipts", "seed", "PLAN.json").read_bytes()),
+              "master_sha256": plan["master_sha256"], "reference_sessions": [d for d in ref_dates if d in seed_shas],
+              "bars": seed_shas, "completeness_sha256": completeness_sha, "completeness_counts": counts,
+              "requests_spent": spent, "cap": plan["cap"], "raw_index_sha256": c._sha(
+                  store.p("raw", "seed", "index.jsonl").read_bytes()),
+              "return_basis": "Upstox-adjusted daily candles as served on fetched_on; dividend treatment "
+                              "UNDETERMINED (pilot); never pooled with live dividend-inclusive returns",
+              "report": report}
     c.write_once(store.p("receipts", "seed", "SEED.json"), c._enc(record))
-    return {"seeded_sessions": len(seeded), **{k: v for k, v in report.items() if k != "raw"}}
+    return {"complete": True, "seeded_sessions": len(record["reference_sessions"]), "requests_spent": spent,
+            "cap": plan["cap"], "completeness": counts, **report}
 
 
 # -------------------------------------------------------------------- acquire --
@@ -590,9 +754,12 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     history = [s for s in store.history_sessions() if s < d]
     prior = history[-1] if history else None
     consecutive = calendar_consecutive(prior, d, store.cv) if prior else False
-    receipt.update(status="SESSION", bars_sha256=store.store_bars(d, bars),
-                   adjacency={"prior": str(prior) if prior else None, "calendar_consecutive": consecutive,
-                              "adjacent": consecutive, "proof": "verified calendar; reference candles confirm later"})
+    adjacency = {"prior": str(prior) if prior else None, "calendar_consecutive": consecutive,
+                 "adjacent": consecutive, "proof": "verified calendar; reference candles confirm later"}
+    if prior is not None and prior in store.seed_bars() and prior not in set(store.sessions()):
+        # Seeded (Upstox-adjusted, as served when seeded) and live bars never form one return.
+        adjacency.update(adjacent=False, reason="SEED_BOUNDARY")
+    receipt.update(status="SESSION", bars_sha256=store.store_bars(d, bars), adjacency=adjacency)
     return receipt
 
 
@@ -1074,6 +1241,22 @@ def verify(root) -> dict:
                     problems.append(f"outcome {f.parent.name}/{f.name}: bars {s} changed")
             except OSError:
                 problems.append(f"outcome {f.parent.name}/{f.name}: bars {s} missing")
+    seed = store.seed_record()
+    if seed:
+        for d, sha in seed.get("bars", {}).items():
+            f = store.p("raw", "seed_bars", d, f"{sha}.json.gz")
+            if not f.exists() or c._sha(gzip.decompress(f.read_bytes())) != sha:
+                problems.append(f"seed bars {d} missing or changed")
+        idx = store.p("raw", "seed", "index.jsonl")
+        if not idx.exists() or c._sha(idx.read_bytes()) != seed.get("raw_index_sha256"):
+            problems.append("seed raw index missing or changed")
+        else:
+            for line in idx.read_text().splitlines():
+                rec = json.loads(line)
+                if rec.get("sha256") and not store.p("raw", "seed", f"{rec['sha256']}.json.gz").exists():
+                    problems.append(f"seed raw response for {rec['key']} missing")
+        if not store.p("receipts", "seed", f"{seed.get('completeness_sha256')}.json.gz").exists():
+            problems.append("seed completeness record missing")
     for rec in store.ca_index():
         if rec.get("status") == "OK" and not store.p("ca", "raw", f"{rec['sha256']}.json.gz").exists():
             problems.append(f"ca list {rec['isin']} {rec['sha256'][:12]} missing")
@@ -1116,6 +1299,8 @@ def main(argv=None) -> int:
         return 3
     if a.cmd == "seed" and out.get("refused"):
         return 2
+    if a.cmd == "seed" and out.get("complete") is False:
+        return 5
     if a.cmd == "tick" and out.get("errors"):
         return 4
     return 0

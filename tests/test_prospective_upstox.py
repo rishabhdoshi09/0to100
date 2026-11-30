@@ -18,6 +18,9 @@ LIQUID = 200
 CV = c.calendar_view()
 ALL = [date(2026, 1, 1) + timedelta(days=i) for i in range(365)]
 ALL = [d for d in ALL if c.calendar_says(d, CV) == "SESSION"]
+# Synthetic 2025 weekdays before the verified calendar year, so a full 261-session seed exists.
+ALL = [date(2025, 1, 1) + timedelta(days=i) for i in range(365)
+       if (date(2025, 1, 1) + timedelta(days=i)).weekday() < 5] + ALL
 START = date(2026, 11, 2)
 PROSPECTIVE = [d for d in ALL if START <= d <= date(2026, 11, 20)]
 SEED_AS_OF = START - timedelta(days=1)
@@ -124,7 +127,8 @@ def setup(tmp_path, clock, **kw):
     clock.t = evening(SEED_AS_OF, 10)
     X.init(root, start=START, ephemeral_test=True, now=clock.t)
     out = X.seed(root, source=FakeSource(clock, **kw), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
-                 now=clock.t)
+                 now=clock.t, guard=None)
+    assert out.get("complete") is True, out
     return root, out
 
 
@@ -153,16 +157,16 @@ def test_init_refuses_a_past_start_and_the_seed_needs_the_owner(tmp_path):
     assert src.calls == ["master"]                                    # no candle request without approval
     with pytest.raises(c.CollectorIntegrityError, match="before the first prospective"):
         X.seed(tmp_path / "r", source=src, as_of=START, owner_approved=True, ephemeral_test=True, now=clock.t)
-    with pytest.raises(c.CollectorIntegrityError, match="fetched before the first prospective"):
+    with pytest.raises(c.CollectorIntegrityError, match="Too late"):          # after the start's 16:30
         X.seed(tmp_path / "r", source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
-               now=evening(START, 7))
+               now=evening(START, 17), guard=None)
 
 
 def test_full_lifecycle_freezes_confirms_matures_and_verifies(tmp_path, monkeypatch):
     monkeypatch.setattr(c, "HttpSource", lambda *a, **k: (_ for _ in ()).throw(AssertionError("NSE host contacted")))
     clock = Clock()
     root, seeded = setup(tmp_path, clock)
-    assert seeded["seeded_sessions"] >= 80 and seeded["errors"] == {}
+    assert seeded["seeded_sessions"] >= 80 and seeded["errors"] == {} and seeded["requests_spent"] == N + 2
     reps = run(root, PROSPECTIVE, clock)
     status = json.loads((root / "status.json").read_text())
     assert status["freezes"] == len(PROSPECTIVE) and status["missed"] == []
@@ -331,10 +335,11 @@ def test_seed_never_follows_an_acquisition_and_its_fetch_date_bounds_the_actions
     (root / "receipts" / "source" / f"{START}.json").write_text("{}")
     with pytest.raises(c.CollectorIntegrityError, match="precede the first acquisition"):
         X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
-               now=clock.t)
+               now=clock.t, guard=None)
     (root / "receipts" / "source" / f"{START}.json").unlink()
     as_of = SEED_AS_OF - timedelta(days=3)                              # fetched two days after its end
-    X.seed(root, source=FakeSource(clock), as_of=as_of, owner_approved=True, ephemeral_test=True, now=clock.t)
+    X.seed(root, source=FakeSource(clock), as_of=as_of, owner_approved=True, ephemeral_test=True, now=clock.t,
+           guard=None)
     store = X.UpstoxStore(root)
     assert store.seed_basis() == clock.t.date() > as_of
     ev = {"name": "Bonus", "expiry_date": (clock.t.date() - timedelta(days=1)).strftime("%d %b %Y"),
@@ -506,3 +511,91 @@ def test_upx09_collector_refuses_a_root_inside_a_checkout(tmp_path):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     with pytest.raises(c.CollectorIntegrityError, match="checkout"):
         X.init(repo / "root", start=START, ephemeral_test=True, now=evening(SEED_AS_OF, 10))
+
+
+
+# ------------------------------------------------ the approved seed: resumable, bounded, labelled, guarded
+def test_seed_pauses_on_the_host_guard_and_resumes_without_refetching(tmp_path):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    calls = {"n": 0}
+
+    def guard():
+        calls["n"] += 1
+        return "NOT_ON_AC_POWER" if calls["n"] > 50 else None
+
+    src = FakeSource(clock)
+    first = X.seed(root, source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, now=clock.t,
+                   guard=guard)
+    assert first["complete"] is False and first["paused"] == "NOT_ON_AC_POWER" and first["requested_this_run"] == 50
+    src2 = FakeSource(clock)
+    second = X.seed(root, source=src2, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, now=clock.t,
+                    guard=None)
+    assert second["complete"] is True and second["resumed_from_disk"] == 50
+    assert "master" not in src2.calls and len(src2.calls) == N + 1 - 50       # the plan's master is reused
+    assert second["requests_spent"] == N + 2                                 # master + every key, once
+    with pytest.raises(c.CollectorIntegrityError, match="in progress|Already seeded"):
+        X.seed(root, source=src2, as_of=SEED_AS_OF - timedelta(days=1), owner_approved=True, ephemeral_test=True,
+               now=clock.t, guard=None)
+
+
+def test_seed_is_labelled_bounded_to_the_approved_scope_and_records_completeness(tmp_path, monkeypatch):
+    monkeypatch.setattr(X, "SEED_DAYS", 400)                            # the production window
+    clock = Clock()
+    root, out = setup(tmp_path, clock)
+    store = X.UpstoxStore(root)
+    rec = store.seed_record()
+    assert out["seeded_sessions"] == X.SEED_RETAINED_SESSIONS == 261 and len(rec["bars"]) == 261
+    assert rec["label"] == "BACKFILL_NOT_PROSPECTIVE" and "UNDETERMINED" in rec["return_basis"]
+    first = sorted(rec["bars"])[0]
+    rows = json.loads(gzip.decompress(store.p("raw", "seed_bars", first, f"{rec['bars'][first]}.json.gz").read_bytes()))
+    assert {r["label"] for r in rows} == {"BACKFILL_NOT_PROSPECTIVE"}
+    comp = json.loads(gzip.decompress(store.p("receipts", "seed", f"{rec['completeness_sha256']}.json.gz").read_bytes()))
+    assert len(comp) == N and comp["INE000A01011"]["sessions"] == 261 and comp["INE000A01011"]["turnover_eligible"]
+    assert comp[f"INE{N - 1:03d}A01011"]["turnover_eligible"] is False
+    assert rec["completeness_counts"]["turnover_eligible_and_ordinary"] == LIQUID
+    assert X.verify(root)["ok"]
+
+
+def test_seed_cap_is_never_exceeded_across_runs(tmp_path):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+
+    class Flaky(FakeSource):
+        def candles(self, k, frm, to):
+            self.calls.append(("candles", k))
+            raise U.UpstoxError("unavailable", status=500, code="HTTP_500")
+
+    total = 0
+    for _ in range(4):
+        src = Flaky(clock)
+        out = X.seed(root, source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, now=clock.t,
+                     guard=None)
+        total += len([x for x in src.calls if x[0] == "candles"]) + ("master" in src.calls)
+        assert out["complete"] is False
+    cap = json.loads((root / "receipts" / "seed" / "PLAN.json").read_text())["cap"]
+    assert total == cap and out["paused"] == "CAP_REACHED"
+
+
+def test_first_live_session_after_the_seed_is_a_boundary_not_a_return(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    first = json.loads((root / "receipts/source" / f"{PROSPECTIVE[0]}.json").read_text())
+    second = json.loads((root / "receipts/source" / f"{PROSPECTIVE[1]}.json").read_text())
+    assert first["adjacency"]["reason"] == "SEED_BOUNDARY" and first["adjacency"]["adjacent"] is False
+    assert first["adjacency"]["calendar_consecutive"] is True and second["adjacency"]["adjacent"] is True
+    freeze = json.loads((root / "freezes" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert all(r["features"]["ret_1"] is None for r in freeze["rows"])       # no seeded->live return
+
+
+def test_a_seed_on_the_start_day_must_finish_before_its_acquisition(tmp_path):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    root = tmp_path / "root"
+    X.init(root, start=START, ephemeral_test=True, now=clock.t)
+    times = iter([evening(START, 8)] * 3 + [evening(START, 17)] * 10_000)
+    out = X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
+                 clock=lambda: next(times), guard=None)
+    assert out["complete"] is False and out["paused"] == "START_CUTOFF"
