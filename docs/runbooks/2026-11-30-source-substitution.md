@@ -83,3 +83,23 @@ Either is a separate approval.
   database.
 - **NSE RSS feeds**: invited, but not yet wired. When wired, the poll interval
   will respect the feed's `ttl` of 5 minutes.
+
+
+## Update (30 Nov, later): the Upstox integration is built and waiting for the token
+
+The integration is documented in `docs/research/upstox_integration_2026-11-30.md`.
+
+**Built:**
+- `data/upstox_client.py`, a read-only client that accepts only the Analytics
+  Token. Order, portfolio and user paths cannot be called. It paces at 80% of
+  each rate window and attaches provenance to every response.
+- `research/sources/upstox_history.py`: resumable, content-addressed
+  acquisition, a bulk guard, and validation against the held bhavcopy.
+
+**Next:**
+- **Step 1 above:** generate the **Analytics Token** (free, read-only, valid for
+  1 year), not a trading token. The exact steps are in the integration document.
+- **Step 2:** the bounded pilot of 33 requests.
+- **Collector prices:** the collector would read `market-quote/ohlc` v3 after
+  the close, at 500 keys per request. That is chosen only if the pilot shows its
+  closes agree with the exchange's official closes; otherwise daily candles.

@@ -18,7 +18,7 @@ Evidence for every permission claim:
 
 | # | Decision | Cost | What it unlocks | Risk if declined |
 | --- | --- | --- | --- | --- |
-| **D1** | Open an **Upstox** account and create an API app (your KYC; key in `.env`) | **₹0** | Price history since 2000, daily data, index candles and intraday, **with explicit permission** to store them, keep them, backtest and paper-trade (private use) | No permitted research price source; prospective collection stays paused |
+| **D1** | Open an **Upstox** account and generate the **Analytics Token** (free, read-only, valid for 1 year; steps in `docs/research/upstox_integration_2026-11-30.md`; token goes in `.env` through a hidden prompt) | **₹0** | Price history since 2000, daily data, index candles and intraday, **with explicit permission** to store them, keep them, backtest and paper-trade (private use) | No permitted research price source; prospective collection stays paused |
 | **D2** | Confirm continued **private use of the NSE data already held** (bhavcopy, CA, identity, index, results listings, PIT, 878 XBRL) | ₹0 | Offline research on 2010–2025 history continues; the survivorship-complete panels stay usable | Those datasets are quarantined from new analysis |
 | **D3** | How the **desk restarts** (see below) | ₹0 | — | — |
 | **D4** | *(optional)* Ask Zerodha by email for express permission to store Kite candles for personal research | ₹0 | Kite as a second permitted store | None; Upstox covers it |

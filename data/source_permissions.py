@@ -79,9 +79,13 @@ SOURCES: tuple[SourceProfile, ...] = (
         retention="not reviewed", use="not reviewed", cost="free; bulk corporate data is licensed",
         evidence="no public bulk-download licence found"),
     SourceProfile(
-        "upstox_api", ("api.upstox.com", "api-v2.upstox.com"), PERMITTED,
-        ("historical_prices", "daily_market_data", "index_data", "intraday_quotes"),
-        retention="long term, no limit, private use", use="private analysis, backtesting, ML research, paper trading",
+        "upstox_api", ("api.upstox.com", "api-v2.upstox.com", "assets.upstox.com"), PERMITTED,
+        ("historical_prices", "daily_market_data", "index_data", "intraday_quotes", "market_depth",
+         "instrument_master", "trading_calendar", "corporate_actions", "shareholding", "news",
+         "financial_statements_current_undated"),
+        retention="long term, no limit, private use",
+        use="private, single-user analysis, backtesting, ML research, paper trading; NO redistribution, NO display "
+            "to others, raw data never sent to external AI services; fundamentals are current/undated (not PIT)",
         cost="free (standard plan); Upstox account required",
         evidence="upstox_api_usage_policy.html: 'You do not need a separate NSE, BSE or exchange market data "
                  "licence for private use through Upstox APIs'"),
