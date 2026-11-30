@@ -9,7 +9,17 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from typing import Any, Mapping
 
-PARSER_VERSION = "pit_xbrl.v2"
+PARSER_VERSION = "pit_xbrl.v3"
+# v3 (30 Nov 2026, held-filing pilot): (1) the reporting period comes from the
+# OneD context; v2 let the FourD (year-to-date) DateOfStartOfReportingPeriod
+# overwrite it, so period_start was the YTD start in 646/878 held filings
+# (stored metadata only; product derivations use TypeOfReportingPeriod).
+# (2) Several tags map to one field; the first tag in TAG_MAP order now wins,
+# never document order (consolidated bank PAT differed by up to 5%).
+# (3) No silent FourD fallback: year-to-date values are never reported as the
+# current period unless FourD spans the same dates as the declared period.
+# (4) Year-to-date facts (FourD) are returned separately as ytd_facts, with the
+# Integrated Filing cash-flow tags, which sit in FourD.
 # v1 divided INR values by 1e5 whenever the filing's LevelOfRounding said
 # "Lakhs", storing those filings 100x too large (about half the warehouse).
 # Rows parsed by these versions are normalised on read by
@@ -81,7 +91,13 @@ TAG_MAP = {
     "NetCashFlowsFromUsedInOperatingActivities": "cfo",
     "NetCashFlowsFromUsedInInvestingActivities": "cfi",
     "NetCashFlowsFromUsedInFinancingActivities": "cff",
+    # Integrated Filing (2025+) cash-flow names; reported for the YTD (FourD).
+    "CashFlowsFromUsedInOperatingActivities": "cfo",
+    "CashFlowsFromUsedInInvestingActivities": "cfi",
+    "CashFlowsFromUsedInFinancingActivities": "cff",
 }
+# Deterministic choice when several mapped tags land on one field.
+TAG_PRIORITY = {tag: i for i, tag in enumerate(TAG_MAP)}
 
 PER_SHARE = {
     "face_value", "basic_eps", "diluted_eps",
@@ -149,6 +165,8 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
     period_end = ""
     facts_by_ctx: dict[str, dict[str, Any]] = {}
     extra: dict[str, Any] = {}
+    declared: dict[str, dict[str, str]] = {}
+    fiscal_year = {"start": "", "end": ""}
 
     for node in root.iter():
         name = _local(node.tag)
@@ -175,10 +193,11 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
             audited = node.text.strip()
         if name == "DateOfBoardMeetingWhenFinancialResultsWereApproved" and node.text:
             board_date = node.text.strip()[:10]
-        if name == "DateOfStartOfReportingPeriod" and node.text:
-            period_start = node.text.strip()[:10]
-        if name == "DateOfEndOfReportingPeriod" and node.text:
-            period_end = node.text.strip()[:10]
+        if name in ("DateOfStartOfReportingPeriod", "DateOfEndOfReportingPeriod") and node.text:
+            side = "start" if "Start" in name else "end"
+            declared.setdefault(node.attrib.get("contextRef") or "", {})[side] = node.text.strip()[:10]
+        if name in ("DateOfStartOfFinancialYear", "DateOfEndOfFinancialYear") and node.text:
+            fiscal_year["start" if "Start" in name else "end"] = node.text.strip()[:10]
 
         ctx = node.attrib.get("contextRef")
         if not ctx:
@@ -212,6 +231,9 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
             extra.setdefault(ctx, {})[name] = value
             continue
         bucket = facts_by_ctx.setdefault(ctx, {})
+        held = bucket.get(field)
+        if held is not None and TAG_PRIORITY.get(held["tag"], 1 << 30) <= TAG_PRIORITY.get(name, 1 << 30):
+            continue
         bucket[field] = {
             "value": scaled,
             "raw": value,
@@ -221,7 +243,28 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
             "context": ctx,
         }
 
-    current = dict(facts_by_ctx.get("OneD") or facts_by_ctx.get("FourD") or {})
+    # The current period is the OneD context. Declared dates are read per
+    # context, so the FourD (year-to-date) declaration can never overwrite it.
+    one_ctx, four_ctx = contexts.get("OneD") or {}, contexts.get("FourD") or {}
+    period_start = (declared.get("OneD") or {}).get("start") or one_ctx.get("start") or ""
+    period_end = (declared.get("OneD") or {}).get("end") or one_ctx.get("end") or ""
+    current_context = "OneD" if facts_by_ctx.get("OneD") else ""
+    current = dict(facts_by_ctx.get("OneD") or {})
+    if not current and facts_by_ctx.get("FourD"):
+        # Accept FourD only when its DECLARED span equals the declared current
+        # period. Legacy (in-bse-fin) filings label the FourD context with the
+        # quarter's dates while its values are year-to-date (Castrol Dec-2024:
+        # FourD revenue 5,365 cr vs the quarter's 1,354), so the context dates
+        # are not evidence; the declaration is.
+        want = declared.get("OneD") or declared.get("") or {}
+        four_decl = declared.get("FourD") or {}
+        four_span = ((four_decl.get("start"), four_decl.get("end")) if four_decl.get("start") and four_decl.get("end")
+                     else (four_ctx.get("start"), four_ctx.get("end")))
+        if want.get("start") and four_span == (want.get("start"), want.get("end")):
+            current, current_context = dict(facts_by_ctx["FourD"]), "FourD"
+            period_start, period_end = want["start"], want["end"]
+        else:
+            errors.append("no_current_period_context: FourD is year-to-date, not used as the period")
     bs = dict(facts_by_ctx.get("OneI") or {})
     flat: dict[str, float] = {}
     identities: dict[str, str] = {}
@@ -232,6 +275,12 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
         if isinstance(val, (int, float)):
             flat[key] = float(val)
             identities[key] = str(item.get("tag") or "")
+    ytd_facts: dict[str, float] = {}
+    if current_context != "FourD":
+        for key, item in (facts_by_ctx.get("FourD") or {}).items():
+            val = item.get("value") if isinstance(item, Mapping) else None
+            if isinstance(val, (int, float)):
+                ytd_facts[key] = float(val)
 
     if "revenue" not in flat:
         if "interest_earned" in flat:
@@ -254,9 +303,9 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
     n_core = sum(1 for k in ("revenue", "pat", "pbt", "interest_earned") if k in flat)
     ok = n_core >= 1
     if not period_end:
-        period_end = (contexts.get("OneD") or {}).get("end") or (contexts.get("OneI") or {}).get("instant") or ""
+        period_end = (declared.get("") or {}).get("end") or (contexts.get("OneI") or {}).get("instant") or ""
     if not period_start:
-        period_start = (contexts.get("OneD") or {}).get("start") or ""
+        period_start = (declared.get("") or {}).get("start") or ""
 
     ebit = None
     if "pbt" in flat and "finance_costs" in flat:
@@ -286,6 +335,12 @@ def parse_xbrl(xml_text: str) -> dict[str, Any]:
         "period_end": period_end,
         "facts": flat,
         "source_tags": identities,
+        "current_context": current_context,
+        "ytd_facts": ytd_facts,
+        "ytd_start": ((declared.get("FourD") or {}).get("start") or four_ctx.get("start") or "") if ytd_facts else "",
+        "ytd_end": ((declared.get("FourD") or {}).get("end") or four_ctx.get("end") or "") if ytd_facts else "",
+        "fiscal_year_start": fiscal_year["start"],
+        "fiscal_year_end": fiscal_year["end"],
         "ebit_cr": ebit,
         "ebitda_cr": ebitda,
         "n_fields": len(flat),

@@ -37,7 +37,7 @@ def test_lakh_rounded_filing_is_stored_in_crore():
     from product.pit_xbrl import PARSER_VERSION, parse_xbrl
 
     parsed = parse_xbrl(LAKH_XBRL)
-    assert PARSER_VERSION == "pit_xbrl.v2"
+    assert PARSER_VERSION == "pit_xbrl.v3"
     # 610,265,000 INR is Rs 61.03 cr whatever the presentation rounding says.
     assert parsed["facts"]["revenue"] == pytest.approx(61.0265)
     assert parsed["facts"]["basic_eps"] == 9.0          # per-share untouched

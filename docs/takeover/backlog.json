@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 5, after H-INS-02 look)",
+ "updated": "2026-11-30 (cycle 5: H-INS-02 spent; XBRL pilot; H-SUE-01 draft)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -334,17 +334,18 @@
    "id": "D-FUND-01",
    "workstream": "A",
    "status": "BLOCKED_SOURCE_TERMS",
-   "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders. NSE Terms of Use prohibit systematic automated collection (docs/research/source_permissions_2026-11-30.md); bulk acquisition not started; parser pilot uses the 878 held filings.",
+   "notes": "First-release XBRL results: real files from ~2018 (49% Aug-2018, 94% Feb-2019); 68,676 of 2019-25 filings held have XBRL links. ~75k files x ~15 KB. Pre-2018 links are placeholders. NSE Terms of Use prohibit systematic automated collection (docs/research/source_permissions_2026-11-30.md); bulk acquisition not started; parser pilot uses the 878 held filings. PILOT (30 Nov, held only): 878/878 parse; identities 875/878; cross-filing YTD continuity 339/371; parser v3 fixes 4 defects (period_start 646/878, tag-order PAT, YTD-as-quarter hazard, IF cash flows); research layer research/fundamentals/pit_facts.py; 75,725 usable original keys ~3.5 GB raw / ~0.3 GB gzip; 2018-2023 legacy taxonomy UNMEASURED (none held). docs/research/xbrl_parser_pilot_2026-11-30.md",
    "next_task": "Owner decision F1: NSE research-data request / licensed feed / manual; then acquire through that channel only."
   },
   {
    "id": "H-SUE-01",
    "workstream": "A",
-   "status": "PROPOSAL",
-   "notes": "Accounting surprise beyond the price reaction: SUE from first-release XBRL; controls matched on liquidity, momentum AND EAR percentile; 60-session slots; Holm. Carry over from H-INS-02: evaluation starts at the first month that can hold an event (no structural zero months).",
+   "status": "DRAFT_PREREGISTRATION",
+   "notes": "docs/research/h_sue_01_preregistration.md: accounting (not consensus) surprise; SUE4 on pre-exceptional PBT (rupees, not EPS); top quintile vs middle-quintile announcers matched on liquidity, momentum and EAR; entry day +2; 60 sessions; programme-level Holm over 6 hypotheses (99.17% bound). Counts: 5,445 eligible >=10cr announcements, 42 event months; MDE ~0.7 pp/month: likely INCONCLUSIVE historically.",
    "dependencies": [
     "D-FUND-01"
-   ]
+   ],
+   "next_task": "F1 route -> acquire originals -> validate 2018-2023 taxonomy -> runner -> review -> freeze -> request A4."
   },
   {
    "id": "H-ML-01",
