@@ -80,3 +80,15 @@ def test_stores_refuse_a_checkout(tmp_path):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     with pytest.raises(ValueError, match="checkout"):
         I.news_run(repo / "n", Fake(), ["NSE_EQ|A"], now=T)
+
+
+def test_f07_checkout_guard_checks_the_path_written(tmp_path, monkeypatch):
+    repo = tmp_path / "checkout"
+    (repo / ".git").mkdir(parents=True)
+    monkeypatch.chdir(repo)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    try:
+        I.news_run("~/provider", Fake(), ["NSE_EQ|A"], now=T)
+    except ValueError:
+        pass
+    assert not (repo / "~" / "provider" / "raw").exists()

@@ -528,12 +528,13 @@ def test_seed_pauses_on_the_host_guard_and_resumes_without_refetching(tmp_path):
     src = FakeSource(clock)
     first = X.seed(root, source=src, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, now=clock.t,
                    guard=guard)
-    assert first["complete"] is False and first["paused"] == "NOT_ON_AC_POWER" and first["requested_this_run"] == 50
+    # The guard also runs before the master request (F09), so 49 keys go before the 51st check pauses the run.
+    assert first["complete"] is False and first["paused"] == "NOT_ON_AC_POWER" and first["requested_this_run"] == 49
     src2 = FakeSource(clock)
     second = X.seed(root, source=src2, as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True, now=clock.t,
                     guard=None)
-    assert second["complete"] is True and second["resumed_from_disk"] == 50
-    assert "master" not in src2.calls and len(src2.calls) == N + 1 - 50       # the plan's master is reused
+    assert second["complete"] is True and second["resumed_from_disk"] == 49
+    assert "master" not in src2.calls and len(src2.calls) == N + 1 - 49       # the plan's master is reused
     assert second["requests_spent"] == N + 2                                 # master + every key, once
     with pytest.raises(c.CollectorIntegrityError, match="in progress|Already seeded"):
         X.seed(root, source=src2, as_of=SEED_AS_OF - timedelta(days=1), owner_approved=True, ephemeral_test=True,
@@ -659,3 +660,75 @@ def test_intelligence_is_opt_in_bounded_and_isolated(tmp_path):
     bad = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0,
                  intel_root=root / "intel", intel=frozenset({"news"}))
     assert "sibling" in bad["intel"]["error"]
+
+
+# ------------------------------------------------ Codex review of cdd88ea8..6d0aa228 (F01, F06, F09-F11)
+def test_f01_shadow_excludes_rehearsal_evidence(tmp_path, monkeypatch):
+    from research.prospective import shadow_upstox as su
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    ledger = tmp_path / "shadow"
+    monkeypatch.setitem(su.SPEC, "first_session", str(PROSPECTIVE[0]))
+    for d in PROSPECTIVE[:3]:
+        clock.t = evening(d)
+        X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0, upkeep_budget=500,
+               shadow_root=ledger)
+    ev = su.evaluate(root, ledger)
+    assert ev["horizons"]["1"]["formations"] == [] and ev["rehearsal"] is True
+
+
+def test_f06_verify_hashes_seed_raw_responses(tmp_path):
+    root, _ = setup(tmp_path, Clock())
+    seed_raw = root / "raw" / "seed"
+    rec = json.loads((seed_raw / "index.jsonl").read_text().splitlines()[0])
+    (seed_raw / f"{rec['sha256']}.json.gz").write_bytes(gzip.compress(b'{"data":{"candles":[]}}'))
+    assert X.verify(root)["ok"] is False
+
+
+def test_f09_seed_cap_includes_real_client_retries(tmp_path):
+    from tests.test_upstox_client import FakeResp, _client
+    clock = Clock(evening(SEED_AS_OF, 10))
+    X.init(tmp_path / "r", start=START, ephemeral_test=True, now=clock.t)
+    master, _ = FakeSource(clock).instrument_master()
+    candles, _ = FakeSource(clock).candles(key(0), str(SEED_AS_OF - timedelta(days=10)), str(SEED_AS_OF))
+    client, _ = _client([FakeResp(raw=gzip.compress(json.dumps(master[:1]).encode())),
+                         FakeResp(429, {}, {"Retry-After": "1"}), FakeResp(200, {"data": candles}),
+                         FakeResp(200, {"data": candles})])
+    X.seed(tmp_path / "r", source=X.UpstoxEodSource(client), as_of=SEED_AS_OF, owner_approved=True,
+           ephemeral_test=True, now=clock.t, guard=None, max_requests=3)
+    assert len(client._s.calls) <= 3
+
+
+def test_f10_seed_cutoff_includes_completeness_write(tmp_path, monkeypatch):
+    clock = Clock(evening(SEED_AS_OF, 10))
+    X.init(tmp_path / "r", start=START, ephemeral_test=True, now=clock.t)
+    original = X._store_raw
+
+    def store_raw(store, sub, payload):
+        sha = original(store, sub, payload)
+        if tuple(sub) == ("receipts", "seed"):
+            clock.t = X.seed_cutoff(START) + timedelta(seconds=1)
+        return sha
+
+    monkeypatch.setattr(X, "_store_raw", store_raw)
+    try:
+        X.seed(tmp_path / "r", source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, ephemeral_test=True,
+               clock=lambda: clock.t, guard=None, max_keys=1)
+    except c.CollectorIntegrityError:
+        pass
+    assert not (tmp_path / "r" / "receipts" / "seed" / "SEED.json").exists()
+
+
+def test_f11_shadow_runs_before_optional_intel(tmp_path, monkeypatch):
+    from research.prospective import shadow_upstox as su
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    clock.t = c.freeze_deadline(PROSPECTIVE[0]) - timedelta(minutes=15)
+    order = []
+    monkeypatch.setattr(X, "confirm_reference", lambda *a, **kw: [])
+    monkeypatch.setattr(X, "refresh_corporate_actions", lambda *a, **kw: {})
+    monkeypatch.setattr(X, "run_intel", lambda *a, **kw: order.append("intel"))
+    monkeypatch.setattr(su, "run", lambda *a, **kw: order.append("shadow"))
+    rep = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0,
+                 shadow_root=tmp_path / "shadow", intel_root=tmp_path / "intel", intel=frozenset({"news"}))
+    assert rep["frozen"] and order[:1] == ["shadow"]

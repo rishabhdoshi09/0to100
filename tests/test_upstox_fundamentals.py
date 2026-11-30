@@ -63,3 +63,17 @@ def test_store_refuses_a_checkout(tmp_path):
     subprocess.run(["git", "init", "-q", str(repo)], check=True)
     with pytest.raises(ValueError, match="checkout"):
         F.SnapshotStore(repo / "fund")
+
+
+def test_f03_fundamentals_are_invisible_until_response_completion(tmp_path):
+    from research.learning.features import fundamental_features
+    isin = "INE001A01011"
+    completed = T0 + timedelta(minutes=10)
+
+    class Delayed:
+        def fundamentals(self, *args, **kwargs):
+            return U.Response(_q(), {"completed_at": completed.isoformat()})
+
+    F.run(tmp_path, Delayed(), [isin], budget=1, now=T0)
+    features = fundamental_features(tmp_path, [isin], T0 + timedelta(minutes=5))
+    assert features.loc[isin, "results_seen_5d"] == 0.0

@@ -630,6 +630,7 @@ def main(argv: Iterable[str] | None = None) -> int:
         if not any(Path(args.bhav).glob("*.csv")):
             print(json.dumps({"error": "NO_HELD_BHAVCOPY", "bhav": args.bhav, "hint": "pass --bhav <dir of held CSVs>"}))
             return 2
+    args.root = str(Path(args.root).expanduser().resolve())     # the path checked is the path written (F07)
     if inside_checkout(args.root):
         print(json.dumps({"error": "ROOT_INSIDE_CHECKOUT", "root": args.root,
                           "hint": "raw provider payloads never go inside a Git checkout (the repository is public)"}))

@@ -452,7 +452,7 @@ def seed_cutoff(start: date) -> datetime:
     return datetime.combine(start, PUBLISH_AFTER, IST)
 
 
-def seed(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
+def _seed_unlocked(root, *, source=None, as_of: date, owner_approved: bool = False, ephemeral_test=False,
          max_requests: int | None = None, now: datetime | None = None, guard=host_guard,
          clock=None, progress_every: int = 200, max_keys: int | None = None) -> dict:
     """One-time, resumable history seed from Upstox daily candles, every row labelled BACKFILL_NOT_PROSPECTIVE.
@@ -485,14 +485,29 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
     if any(store.p("receipts", "source").glob("*.json")):
         raise c.CollectorIntegrityError("The seed must precede the first acquisition (its adjacency would be lost)")
     plan_f = store.p("receipts", "seed", "PLAN.json")
+    attempts_f = store.p("receipts", "seed", "master_attempts.jsonl")
     if plan_f.exists():
         plan = json.loads(plan_f.read_bytes())
         if plan["as_of"] != str(as_of):
             raise c.CollectorIntegrityError(f"A seed planned for {plan['as_of']} is in progress; resume it unchanged")
         master = json.loads(gzip.decompress(store.p("raw", "master", f"{plan['master_sha256']}.json.gz").read_bytes()))
     else:
+        if owner_approved:
+            # The host and the deadline are checked before ANY request, the master included (F09).
+            if clock() >= seed_cutoff(start):
+                raise c.CollectorIntegrityError("Too late: the seed must finish before the start session's "
+                                                "acquisition")
+            reason = guard() if guard else None
+            if reason:
+                return {"complete": False, "paused": reason, "requested_this_run": 0}
         source = source or UpstoxEodSource()
-        master_rows, _ = source.instrument_master()
+        before = getattr(getattr(source, "c", None), "wire_sent", None)
+        try:
+            master_rows, _ = source.instrument_master()
+        finally:
+            if owner_approved:                 # every master attempt is debited, failed ones too (F09)
+                used = (source.c.wire_sent - before) if before is not None else 1
+                _append_line(attempts_f, {"at": clock().isoformat(), "wire": max(1, used)})
         master = ordinary_master(master_rows)
         if max_keys is not None:                        # rehearsal only: refused on a live (non-test) root
             if not ephemeral_test:
@@ -502,6 +517,8 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
     keys = [REFERENCE_KEY] + [m["instrument_key"] for m in master]
     allowance = max(10, int(len(keys) * SEED_RETRY_ALLOWANCE_SHARE))
     cap = (len(keys) + 1 + allowance) if max_requests is None else max_requests
+    if plan is not None:
+        cap = plan["cap"]                               # a resume enforces the stored cap, never a new one (F09)
     summary = {"keys": len(keys), "planned_requests": len(keys) + 1, "retry_allowance": allowance, "cap": cap,
                "window_days": SEED_DAYS, "retained_sessions": SEED_RETAINED_SESSIONS, "as_of": str(as_of)}
     if not owner_approved:
@@ -514,13 +531,15 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
     if plan is None:
         msha = _store_raw(store, ("raw", "master"), master)
         plan = {"as_of": str(as_of), "from": (as_of - timedelta(days=SEED_DAYS)).isoformat(), "master_sha256": msha,
-                "keys_sha256": c._sha(c._enc(keys)), "cap": cap, "label": SEED_LABEL, "master_wire": 1,
+                "keys_sha256": c._sha(c._enc(keys)), "cap": cap, "label": SEED_LABEL,
                 "rehearsal_max_keys": max_keys,
                 "planned_at": clock().isoformat()}
         c.write_once(plan_f, c._enc(plan))
     index_f = store.p("raw", "seed", "index.jsonl")
     done: dict[str, dict] = {}
-    spent = plan.get("master_wire", 0)                  # every wire request across all runs counts
+    spent = 0                                           # every WIRE attempt across all runs counts (F09)
+    if attempts_f.exists():
+        spent += sum(json.loads(x).get("wire", 1) for x in attempts_f.read_text().splitlines() if x.strip())
     if index_f.exists():
         for line in index_f.read_text().splitlines():
             if line.strip():
@@ -544,16 +563,28 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
         if clock() >= seed_cutoff(start):
             report["paused"] = "START_CUTOFF"
             break
-        spent += 1
         report["requested_this_run"] += 1
+        src = src or source or UpstoxEodSource()
+        client = getattr(src, "c", None)
+        before = getattr(client, "wire_sent", None)
+        if before is not None:
+            client.wire_cap = before + (cap - spent)     # retries inside the client cannot pass the cap
         rec = {"key": key, "at": clock().isoformat(), "wire": 1}
         try:
-            src = src or source or UpstoxEodSource()
             data, prov = src.candles(key, plan["from"], plan["as_of"])
         except U.UpstoxRefused as exc:
+            if before is not None:
+                rec["wire"] = client.wire_sent - before
+                spent += rec["wire"]
+                if rec["wire"]:
+                    rec.update(status="ERROR", code="BUDGET_EXHAUSTED")
+                    _append_line(index_f, rec)
             report["paused"] = f"REFUSED:{str(exc)[:60]}"
             break
         except U.UpstoxError as exc:
+            if before is not None:
+                rec["wire"] = max(1, client.wire_sent - before)
+            spent += rec["wire"]
             code = exc.code or "ERROR"
             rec.update(status="NOT_SERVED" if code == "UDAPI100011" else "ERROR", code=code)
             report["errors"][code] = report["errors"].get(code, 0) + 1
@@ -562,6 +593,10 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
                 report["paused"] = "RATE_LIMITED"
                 break
             continue
+        if before is not None:
+            rec["wire"] = max(1, client.wire_sent - before)
+            client.wire_cap = None
+        spent += rec["wire"]
         candles = (data or {}).get("candles") if isinstance(data, dict) else None
         sha = _store_raw(store, ("raw", "seed"), {"key": key, "provenance": prov, "data": data})
         rec.update(sha256=sha, status="ERROR" if not isinstance(candles, list) else ("OK" if candles else "EMPTY"),
@@ -577,6 +612,13 @@ def seed(root, *, source=None, as_of: date, owner_approved: bool = False, epheme
         return {"complete": False, "missing_keys": len(missing), "spent_requests": spent, **report,
                 "hint": "resume with the same --as-of once the pause reason has cleared"}
     return _finish_seed(store, plan, master, keys, done, spent, report, start, clock)
+
+
+def seed(root, **kw) -> dict:
+    """The seed under the collector's tick lock: no acquisition can run while it writes history (F10)."""
+    root_path = _root(root, ephemeral_test=kw.get("ephemeral_test", False))
+    with c.tick_lock(root_path):
+        return _seed_unlocked(root_path, **kw)
 
 
 def _append_line(path: Path, rec: dict) -> None:
@@ -674,7 +716,13 @@ def _finish_seed(store, plan, master, keys, done, spent, report, start, clock) -
               "return_basis": "Upstox-adjusted daily candles as served on fetched_on; dividend treatment "
                               "UNDETERMINED (pilot); never pooled with live dividend-inclusive returns",
               "report": report}
-    c.write_once(store.p("receipts", "seed", "SEED.json"), c._enc(record))
+    if clock() >= seed_cutoff(start):                   # after every artifact, before publication (F10)
+        raise c.CollectorIntegrityError("The seed finished after the start session's acquisition could begin")
+    seed_f = store.p("receipts", "seed", "SEED.json")
+    c.write_once(seed_f, c._enc(record))
+    if clock() >= seed_cutoff(start):                   # published late: withdrawn, never history
+        _quarantine(store, seed_f, "SEED_PUBLISHED_AFTER_CUTOFF")
+        raise c.CollectorIntegrityError("The seed was published after the start session's acquisition could begin")
     return {"complete": True, "seeded_sessions": len(record["reference_sessions"]), "requests_spent": spent,
             "cap": plan["cap"], "completeness": counts, **report}
 
@@ -1148,6 +1196,14 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                 raise
             except Exception as exc:          # retry next tick while the deadline is open
                 report["errors"].append(f"FREEZE {d}: {type(exc).__name__}: {str(exc)[:160]}")
+        if shadow_root is not None:
+            # Shadow predictions IMMEDIATELY after the freeze, before any upkeep can spend the time to the open
+            # (F11), into a ledger OUTSIDE this root. A ledger failure is reported and never blocks collection.
+            try:
+                from research.prospective import shadow_upstox
+                report["shadow"] = shadow_upstox.run(root, shadow_root, now=now if ephemeral_test else None)
+            except Exception as exc:
+                report["errors"].append(f"SHADOW: {type(exc).__name__}: {str(exc)[:160]}")
         # Upkeep runs only after every due freeze is committed, and never close to an open deadline.
         open_deadlines = [dl for dl in _open_deadlines(store, now) if dl - now < c.OPTIONAL_DEADLINE_MARGIN]
         if free >= min_free_bytes and not open_deadlines and not report["pending"]:
@@ -1173,14 +1229,6 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                     res = {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, **res}
                 c.write_once(out, c._enc(res))
                 report["matured"].append({"date": str(d), "h": h, "status": res["status"]})
-        if shadow_root is not None:
-            # Shadow predictions right after the freeze, into a ledger OUTSIDE this root (never written here).
-            # A ledger failure is reported and never blocks collection.
-            try:
-                from research.prospective import shadow_upstox
-                report["shadow"] = shadow_upstox.run(root, shadow_root, now=now if ephemeral_test else None)
-            except Exception as exc:
-                report["errors"].append(f"SHADOW: {type(exc).__name__}: {str(exc)[:160]}")
         status = summarize(store)
         status["last_tick"] = report
         atomic_write_text(root / "status.json", json.dumps(status, indent=1, default=str))
@@ -1296,7 +1344,19 @@ def verify(root) -> dict:
             except OSError:
                 problems.append(f"outcome {f.parent.name}/{f.name}: bars {s} missing")
     seed = store.seed_record()
+
+    def rehash(path: Path, label: str) -> None:
+        try:
+            if c._sha(gzip.decompress(path.read_bytes())) != path.name.split(".")[0]:
+                problems.append(f"{label} changed")
+        except (OSError, EOFError, ValueError, gzip.BadGzipFile):
+            problems.append(f"{label} missing or unreadable")
     if seed:
+        plan_f = store.p("receipts", "seed", "PLAN.json")
+        if not plan_f.exists() or c._sha(plan_f.read_bytes()) != seed.get("plan_sha256"):
+            problems.append("seed plan missing or changed")
+        rehash(store.p("raw", "master", f"{seed.get('master_sha256')}.json.gz"), "seed master")
+        rehash(store.p("receipts", "seed", f"{seed.get('completeness_sha256')}.json.gz"), "seed completeness")
         for d, sha in seed.get("bars", {}).items():
             f = store.p("raw", "seed_bars", d, f"{sha}.json.gz")
             if not f.exists() or c._sha(gzip.decompress(f.read_bytes())) != sha:
@@ -1307,10 +1367,8 @@ def verify(root) -> dict:
         else:
             for line in idx.read_text().splitlines():
                 rec = json.loads(line)
-                if rec.get("sha256") and not store.p("raw", "seed", f"{rec['sha256']}.json.gz").exists():
-                    problems.append(f"seed raw response for {rec['key']} missing")
-        if not store.p("receipts", "seed", f"{seed.get('completeness_sha256')}.json.gz").exists():
-            problems.append("seed completeness record missing")
+                if rec.get("sha256"):
+                    rehash(store.p("raw", "seed", f"{rec['sha256']}.json.gz"), f"seed raw response for {rec['key']}")
     for rec in store.ca_index():
         if rec.get("status") == "OK" and not store.p("ca", "raw", f"{rec['sha256']}.json.gz").exists():
             problems.append(f"ca list {rec['isin']} {rec['sha256'][:12]} missing")

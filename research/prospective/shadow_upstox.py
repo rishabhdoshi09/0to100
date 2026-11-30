@@ -126,10 +126,11 @@ def training_set(croot: Path, before: str) -> tuple[list[str], np.ndarray, np.nd
             continue
         ex = {r["isin"]: r["excess"] for r in res["rows"] if r.get("excess") is not None}
         freeze = json.loads(raw)
-        rows = [r for r in freeze["rows"] if r.get("eligible") and r["isin"] in ex]
-        if len(rows) < 10:
+        eligible = [r for r in freeze["rows"] if r.get("eligible")]
+        known = [r["isin"] for r in eligible if r["isin"] in ex]
+        if len(known) < 10:
             continue
-        X = _rank_matrix(rows)
+        X = _rank_matrix(eligible).loc[known]      # ranks over the full freeze, as predict() sees it (F04)
         y = base._rank01(pd.Series({i: ex[i] for i in X.index})) - 0.5
         sessions.append(session)
         xs.append(X.to_numpy())
@@ -151,6 +152,8 @@ def learner_for(croot: Path, oroot: Path, session: str) -> dict:
     """The month's fitted learner (write-once, by hash), or its INACTIVE status. Never uses later outcomes."""
     cfg = SPEC["learner"][LEARNER_ID]
     month = session[:7]
+    if _rehearsal(croot):
+        return {"status": "INACTIVE", "reason": "REHEARSAL_ROOT"}
     ldir = oroot / "learners"
     ldir.mkdir(parents=True, exist_ok=True)
     held = sorted(ldir.glob(f"{LEARNER_ID}-{month}-*.json"))
@@ -173,6 +176,36 @@ def learner_for(croot: Path, oroot: Path, session: str) -> dict:
     model_sha = hashlib.sha256(text.encode()).hexdigest()
     base._write_once(ldir, f"{LEARNER_ID}-{month}-{model_sha[:16]}.json", text)
     return model
+
+
+def _rehearsal(croot: Path) -> bool:
+    return bool(json.loads((croot / "CONFIG.json").read_bytes()).get("ephemeral_test"))
+
+
+def _verified_formation(croot: Path, session: str, freeze_sha: str, window: list, h: int) -> bool:
+    """Evidence needs a chained, on-time freeze and an outcome window equal to the collector's own next h
+    sessions (review F01); the outcome's self-declared window is never trusted alone."""
+    chain = croot / "chain.jsonl"
+    entries = [json.loads(x) for x in chain.read_text().splitlines() if x.strip()] if chain.exists() else []
+    if not any(e.get("kind") == "FREEZE" and e.get("session") == session and e.get("sha256") == freeze_sha
+               for e in entries):
+        return False
+    pub = croot / "receipts" / "publish" / f"{session}.json"
+    try:
+        p = json.loads(pub.read_bytes())
+    except (OSError, ValueError):
+        return False
+    if p.get("on_time") is not True or p.get("freeze_sha256") != freeze_sha:
+        return False
+    sessions = []
+    for f in sorted((croot / "receipts" / "source").glob("*.json")):
+        try:
+            if json.loads(f.read_bytes()).get("status") == "SESSION":
+                sessions.append(f.name[:10])
+        except (OSError, ValueError):
+            return False
+    after = [d for d in sessions if d > session][:h]
+    return len(after) == h and list(window) == after
 
 
 # ------------------------------------------------------------------- predict --
@@ -298,7 +331,8 @@ def evaluate(collector_root, out_root) -> dict:
     if registered != spec_sha256():
         raise ValueError("ledger spec differs from the current spec: evaluate under the registered spec only")
     cost = json.loads((croot / "CONFIG.json").read_bytes())["cost_bps_round_trip"] / 1e4
-    out = {"spec_sha256": spec_sha256(), "series": SPEC["collector_schema"], "horizons": {},
+    rehearsal = _rehearsal(croot)
+    out = {"spec_sha256": spec_sha256(), "series": SPEC["collector_schema"], "horizons": {}, "rehearsal": rehearsal,
            "promotion": "none: this ledger grants no selection, paper or live authority"}
     preds = sorted((oroot / "predictions").glob("*.json"))
     all_models = list(SPEC["models"]) + [LEARNER_ID]
@@ -307,7 +341,8 @@ def evaluate(collector_root, out_root) -> dict:
         cal: dict[str, list] = {m: [] for m in all_models}
         last_matured = date.min
         skipped = {"outcome_before_prediction": 0, "committed_after_window_open": 0, "immature": 0, "overlap": 0,
-                   "binding": 0, "publication_unverified": 0, "unscoreable": 0}
+                   "binding": 0, "publication_unverified": 0, "unscoreable": 0, "rehearsal": 0,
+                   "unverified_freeze_or_window": 0}
         for pf in preds:
             pred = json.loads(pf.read_text())
             if pred.get("spec_sha256") != registered:
@@ -325,6 +360,12 @@ def evaluate(collector_root, out_root) -> dict:
             actual = hashlib.sha256(fz.read_bytes()).hexdigest() if fz.exists() else None
             if not (res.get("freeze_sha256") == pred["freeze_sha256"] == actual) or not res.get("window"):
                 skipped["binding"] += 1
+                continue
+            if rehearsal:
+                skipped["rehearsal"] += 1                  # a test root is plumbing, never evidence (F01)
+                continue
+            if not _verified_formation(croot, session, actual, res["window"], h):
+                skipped["unverified_freeze_or_window"] += 1
                 continue
             published = base._published_at(oroot, pf)
             if published is None:
@@ -412,6 +453,21 @@ def _score_formation(pred: dict, res: dict, h: int, cost: float, cal: dict) -> d
                 v["expected_excess_skill"] = 1 - v["mse_expected_excess"] / b0_mse
             if b0_down and "downside_brier" in v:
                 v["downside_brier_skill"] = 1 - v["downside_brier"] / b0_down
+    # Paired comparison on the SAME realised names (F02): the learner's IC and each baseline's IC are computed on
+    # the names both scored, and only with adequate shared coverage.
+    lrows = {r["isin"]: r["rank"] for r in (pred["models"].get(LEARNER_ID) or {}).get("rows") or []}
+    if isinstance(row.get(LEARNER_ID), dict):
+        paired = {}
+        for b in PAIRED_BASELINES:
+            brows = {r["isin"]: r["rank"] for r in (pred["models"].get(b) or {}).get("rows") or []}
+            shared = [i for i in lrows if i in brows and i in ex]
+            need = max(10, int(0.8 * min(len([i for i in lrows if i in ex]), len([i for i in brows if i in ex]))))
+            if len(shared) >= need:
+                yv = pd.Series({i: ex[i] for i in shared})
+                paired[b] = {"n": len(shared),
+                             "ic_learner": float(pd.Series({i: lrows[i] for i in shared}).corr(yv, method="spearman")),
+                             "ic_baseline": float(pd.Series({i: brows[i] for i in shared}).corr(yv, method="spearman"))}
+        row[LEARNER_ID]["paired"] = paired
     row["scoreable"] = all(b in row for b in PAIRED_BASELINES)
     return row
 
@@ -455,7 +511,8 @@ def _calibration(pairs: list) -> list[dict]:
 
 
 def _frozen_vs_adaptive(scoreable: list[dict], need: int | None) -> tuple[dict, str]:
-    paired = [r for r in scoreable if isinstance(r.get(LEARNER_ID), dict)]
+    paired = [r for r in scoreable if isinstance(r.get(LEARNER_ID), dict)
+              and all(b in (r[LEARNER_ID].get("paired") or {}) for b in PAIRED_BASELINES)]
     comp = {"paired_formations": len(paired), "needed": need}
     if not need:
         return comp, "NOT_PRESPECIFIED"
@@ -463,7 +520,8 @@ def _frozen_vs_adaptive(scoreable: list[dict], need: int | None) -> tuple[dict, 
         return comp, "NO_ACTIVE_LEARNER" if not paired else "INSUFFICIENT"
     bounds = {}
     for b in PAIRED_BASELINES:
-        diffs = np.array([r[LEARNER_ID]["rank_ic"] - r[b]["rank_ic"] for r in paired], dtype=float)
+        diffs = np.array([r[LEARNER_ID]["paired"][b]["ic_learner"] - r[LEARNER_ID]["paired"][b]["ic_baseline"]
+                          for r in paired], dtype=float)
         bounds[b] = {"mean_ic_difference": float(diffs.mean()), "lower_95": _block_bootstrap_lower(diffs)}
     comp["bounds"] = bounds
     ok = all(v["lower_95"] > 0 for v in bounds.values())

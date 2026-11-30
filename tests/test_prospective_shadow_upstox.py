@@ -32,11 +32,25 @@ def _freeze(c, session, n=40, seed=0, signal=None):
             f["turnover_ratio_5_20"] = float(signal[i])
         rows.append({"isin": f"INE{i:03d}A01011", "symbol": f"S{i}", "eligible": True, "reasons": [], "features": f})
     rows.append({"isin": "INE999A01011", "symbol": "ILLQ", "eligible": False, "reasons": ["ILLIQUID"], "features": {}})
-    (c / "freezes" / f"{session}.json").write_text(json.dumps({"session": session, "rows": rows}))
+    body = json.dumps({"session": session, "rows": rows})
+    (c / "freezes" / f"{session}.json").write_text(body)
+    sha = hashlib.sha256(body.encode()).hexdigest()
+    with open(c / "chain.jsonl", "a") as fh:                       # committed as the collector commits a freeze
+        fh.write(json.dumps({"kind": "FREEZE", "session": session, "sha256": sha}) + "\n")
+    (c / "receipts" / "publish").mkdir(parents=True, exist_ok=True)
+    (c / "receipts" / "publish" / f"{session}.json").write_text(json.dumps({"freeze_sha256": sha, "on_time": True}))
+    _session(c, session)
+
+
+def _session(c, d):
+    (c / "receipts" / "source").mkdir(parents=True, exist_ok=True)
+    (c / "receipts" / "source" / f"{d}.json").write_text(json.dumps({"status": "SESSION"}))
 
 
 def _outcome(c, session, h, window, excess):
     raw = (c / "freezes" / f"{session}.json").read_bytes()
+    for w in window:
+        _session(c, w)
     d = c / "outcomes" / session
     d.mkdir(parents=True, exist_ok=True)
     rows = [{"isin": k, "status": "OK", "excess": e, "net": e + 0.001 - 0.0032} for k, e in excess.items()]
@@ -147,11 +161,39 @@ def test_the_learner_waits_for_36_formations_then_fits_only_on_the_past(tmp_path
 
 
 def test_frozen_vs_adaptive_needs_the_minimum_and_both_bounds():
-    rows = [{"scoreable": True, su.LEARNER_ID: {"rank_ic": 0.10 + 0.01 * (k % 3)},
+    def pair(lic, b1, b2):
+        return {"paired": {"B1_mom_12_1": {"n": 40, "ic_learner": lic, "ic_baseline": b1},
+                           "B2_dist_52wh": {"n": 40, "ic_learner": lic, "ic_baseline": b2}}, "rank_ic": lic}
+    rows = [{"scoreable": True, su.LEARNER_ID: pair(0.10 + 0.01 * (k % 3), 0.0, 0.01),
              "B1_mom_12_1": {"rank_ic": 0.0}, "B2_dist_52wh": {"rank_ic": 0.01}} for k in range(36)]
     comp, claim = su._frozen_vs_adaptive(rows[:20], 36)
     assert claim == "INSUFFICIENT"
     comp, claim = su._frozen_vs_adaptive(rows, 36)
     assert claim == "LEARNING_ADDS_INFORMATION" and comp["bounds"]["B1_mom_12_1"]["lower_95"] > 0
-    worse = [{**r, su.LEARNER_ID: {"rank_ic": -0.05}} for r in rows]
+    worse = [{**r, su.LEARNER_ID: pair(-0.05, 0.0, 0.01)} for r in rows]
     assert su._frozen_vs_adaptive(worse, 36)[1] == "NO_IMPROVEMENT"
+
+
+def test_f02_claim_compares_identical_names():
+    rows = [{"isin": str(i), "rank": (9 - i if i < 10 else i) / 19, "p_beat": 0.5} for i in range(20)]
+    models = {b: {"rows": rows[:10]} for b in su.PAIRED_BASELINES}
+    models[su.LEARNER_ID] = {"rows": rows}
+    outcome = {"rows": [{"isin": str(i), "excess": i / 1000, "net": i / 1000} for i in range(20)]}
+    scored = su._score_formation({"freeze_session": "2026-12-01", "eligible": 20, "models": models},
+                                 outcome, 5, 0.0, {m: [] for m in models})
+    need = su.MIN_FORMATIONS_FOR_CLAIM[5]
+    start = date(2026, 12, 1)
+    formations = [{**scored, "session": str(start + timedelta(days=7 * k))} for k in range(need)]
+    assert su._frozen_vs_adaptive(formations, need)[1] != "LEARNING_ADDS_INFORMATION"
+
+
+
+def test_f01_an_unchained_or_late_freeze_is_never_scored(tmp_path):
+    c = _collector(tmp_path)
+    _freeze(c, "2026-12-01")
+    su.run(c, tmp_path / "ledger", now=EVENING("2026-12-01"))
+    _outcome(c, "2026-12-01", 1, ["2026-12-02"], {f"INE{i:03d}A01011": i / 1000 for i in range(40)})
+    assert len(su.evaluate(c, tmp_path / "ledger")["horizons"]["1"]["formations"]) == 1
+    (c / "receipts" / "publish" / "2026-12-01.json").write_text(json.dumps({"on_time": False}))
+    ev = su.evaluate(c, tmp_path / "ledger")["horizons"]["1"]
+    assert ev["formations"] == [] and ev["skipped"]["unverified_freeze_or_window"] == 1

@@ -109,12 +109,24 @@ def classify(previous: dict | None, current: dict) -> tuple[str, list[str]]:
     return "SAME", []
 
 
+def observed_time(fallback: datetime, provenance: dict | None) -> datetime:
+    """When a response was actually in hand: its validated completion time, never earlier than ``fallback``."""
+    try:
+        done = datetime.fromisoformat((provenance or {})["completed_at"])
+        if done.tzinfo is not None:
+            return max(fallback, done)
+    except (KeyError, TypeError, ValueError):
+        pass
+    return fallback
+
+
 class SnapshotStore:
     def __init__(self, root: str | Path):
         from research.sources.upstox_history import inside_checkout
+        root = Path(root).expanduser().resolve()          # the path checked is the path written (F07)
         if inside_checkout(root):
             raise ValueError("raw provider payloads never go inside a Git checkout (the repository is public)")
-        self.root = Path(root)
+        self.root = root
         self.index = self.root / "observations.jsonl"
 
     def observations(self) -> list[dict]:
@@ -192,6 +204,7 @@ def run(store_root: str | Path, client, isins: Sequence[str], *, budget: int = 1
             if exc.code == "RATE_LIMITED":
                 break
             continue
-        rec = store.put(series_id(isin, kind, params), isin, kind, params, r.data, r.provenance, now)
+        rec = store.put(series_id(isin, kind, params), isin, kind, params, r.data, r.provenance,
+                        observed_time(now, r.provenance))                       # F03: completion, not tick start
         rep["changes"][rec["change"]] = rep["changes"].get(rec["change"], 0) + 1
     return rep

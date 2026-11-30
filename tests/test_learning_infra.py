@@ -66,7 +66,7 @@ def test_uncertainty_is_honest():
 
 def test_pbo_and_a_second_model_family_run():
     fs = make_formations(n_formations=40, n_names=150, signal=0.02, seed=5)
-    out = E.walk_forward(fs, [RIDGE, RULE, HGB], data_kind="DEVELOPMENT", n_boot=200, min_train=8)
+    out = E.walk_forward(fs, [RIDGE, RULE, HGB], data_kind="SYNTHETIC", n_boot=200, min_train=8)
     assert 0.0 <= out["pbo"] <= 1.0 and out["models"]["hgb"]["formations"] > 0
     with pytest.raises(ValueError):
         E.walk_forward(fs, [RIDGE], data_kind="BACKTEST_I_LIKE")
@@ -104,3 +104,32 @@ def test_as_observed_fundamentals_are_invisible_before_observation(tmp_path):
 
 def test_model_identity_changes_with_any_parameter():
     assert RIDGE.sha256() != M.ModelSpec("ridge", "ridge", RIDGE.features, (("alpha", 11.0),)).sha256()
+
+
+def test_f04_score_uses_full_freeze_before_outcome_join(monkeypatch):
+    fs = make_formations(n_formations=4, n_names=12, missing=0, horizon_days=1)
+    f = fs[-1]
+    X = f.X.rename(index=lambda name: f"TEST_{name}")
+    y = f.y.set_axis(X.index).copy()
+    y.iloc[0] = np.nan
+    fs[-1] = M.Formation(f.session, f.window_end, X, y)
+    seen = []
+    original = M.Fitted.score
+
+    def score(self, frame):
+        if len(frame) and str(frame.index[0]).startswith("TEST_"):
+            seen.append(len(frame))
+        return original(self, frame)
+
+    monkeypatch.setattr(M.Fitted, "score", score)
+    E.walk_forward(fs, [RIDGE], data_kind="SYNTHETIC", min_train=2, calibration=1, n_boot=10)
+    assert seen and set(seen) == {12}
+
+
+def test_f05_caller_label_cannot_certify_synthetic_inputs():
+    fs = make_formations(n_formations=6, n_names=20, missing=0)
+    try:
+        out = E.walk_forward(fs, [RIDGE], data_kind="PROSPECTIVE", min_train=2, calibration=1, n_boot=10)
+    except (ValueError, KeyError, PermissionError):
+        return
+    assert out["evidence"] is False

@@ -36,12 +36,32 @@ from data import upstox_client as U
 
 TOL = 0.005
 BATCH = 500
+U_IST_OFFSET = __import__("datetime").timedelta(hours=5, minutes=30)
 
 
-def compare(stored: Mapping[str, float], quotes: Mapping[str, Mapping], ex_dated: set[str] = frozenset()) -> dict:
-    """``stored``: instrument key -> evening close; ``quotes``: full-quote data keyed by anything."""
+EX_TOL = 0.05
+
+
+def _quote_session(q: Mapping) -> str | None:
+    ts = (q.get("ohlc") or {}).get("ts")
+    try:
+        return datetime.fromtimestamp(int(ts) / 1000, timezone.utc).astimezone(
+            timezone(U_IST_OFFSET)).date().isoformat()
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def compare(stored: Mapping[str, float], quotes: Mapping[str, Mapping], ex_dated: Mapping[str, float] | set = frozenset(),
+            *, expected_next: str | None = None) -> dict:
+    """``stored``: instrument key -> evening close; ``quotes``: full-quote data keyed by anything.
+
+    ``ex_dated`` maps a key to the VERIFIED adjusted previous close implied by a dated corporate action (review
+    F08); a bare set of keys explains nothing. With ``expected_next`` every quote must belong to that session,
+    otherwise it is WRONG_SESSION and never compared."""
     by_key = {str(q.get("instrument_token")): q for q in quotes.values() if isinstance(q, Mapping)}
-    classes: dict[str, list[str]] = {"EQUAL": [], "EX_DATE_ADJUSTED": [], "DIFFERENT": [], "NO_QUOTE": []}
+    expected = ex_dated if isinstance(ex_dated, Mapping) else {}
+    classes: dict[str, list[str]] = {"EQUAL": [], "EX_DATE_ADJUSTED": [], "DIFFERENT": [], "NO_QUOTE": [],
+                                     "WRONG_SESSION": []}
     diffs = []
     for key, close in stored.items():
         q = by_key.get(key)
@@ -49,23 +69,63 @@ def compare(stored: Mapping[str, float], quotes: Mapping[str, Mapping], ex_dated
         if prev is None:
             classes["NO_QUOTE"].append(key)
             continue
+        if expected_next is not None and _quote_session(q) != expected_next:
+            classes["WRONG_SESSION"].append(key)
+            continue
         d = float(prev) - float(close)
         if abs(d) <= TOL:
             classes["EQUAL"].append(key)
-        elif key in ex_dated:
+        elif key in expected and abs(float(prev) - float(expected[key])) <= EX_TOL:
             classes["EX_DATE_ADJUSTED"].append(key)
         else:
             classes["DIFFERENT"].append(key)
             diffs.append({"key": key, "abs_diff_paise": round(abs(d) * 100, 1),
                           "rel_diff_bp": round(abs(d) / float(close) * 1e4, 2) if close else None})
-    n = sum(len(v) for k, v in classes.items() if k != "NO_QUOTE")
+    n = len(classes["EQUAL"]) + len(classes["EX_DATE_ADJUSTED"]) + len(classes["DIFFERENT"])
     out = {"compared": n, "counts": {k: len(v) for k, v in classes.items()},
            "equal_share": round(len(classes["EQUAL"]) / n, 6) if n else None,
+           "different_keys": classes["DIFFERENT"][:200],
            "different_sample": sorted(diffs, key=lambda x: -x["rel_diff_bp"])[:20]}
     if diffs:
         bps = sorted(x["rel_diff_bp"] for x in diffs if x["rel_diff_bp"] is not None)
         out["different_rel_bp_median"] = bps[len(bps) // 2]
     return out
+
+
+def verified_adjustments(client, keys: list[str], stored: Mapping[str, float], ex_date: str,
+                         max_requests: int) -> tuple[dict[str, float], int]:
+    """For up to ``max_requests`` keys, Upstox's own dated actions on ``ex_date`` give the adjusted previous close:
+    close / factor for a bonus or split whose ratio and details agree, close - amount for dividends."""
+    from data.upstox_client import corporate_actions_to_events
+    from research.sources.upstox_capability import share_factor
+    out, used = {}, 0
+    for key in keys[:max_requests]:
+        used += 1
+        try:
+            data = client.fundamentals(key.split("|", 1)[1], "corporate-actions").data
+        except U.UpstoxError:
+            continue
+        events, _ = corporate_actions_to_events(data if isinstance(data, list) else [])
+        todays = [e for e in events if e["ex_date"] == ex_date]
+        if not todays:
+            continue
+        price = float(stored[key])
+        ok = True
+        for e in todays:
+            if e["kind"] == "dividend":
+                price -= float(e["amount"])
+            elif e["kind"] in ("bonus", "split"):
+                f, how = share_factor(e)
+                if not f or how != "RATIO_AND_DETAILS_AGREE":
+                    ok = False
+                    break
+                price /= f
+            else:
+                ok = False
+                break
+        if ok:
+            out[key] = round(price, 4)
+    return out, used
 
 
 def stored_closes(collector_root: str | Path, session: str) -> dict[str, float]:
@@ -79,6 +139,7 @@ def stored_closes(collector_root: str | Path, session: str) -> dict[str, float]:
 def fetch_full_quotes(client: U.UpstoxClient, keys: list[str], store_dir: Path) -> tuple[dict, list[dict]]:
     """Full quotes in batches of 500; each raw response stored by digest (private, outside the repository)."""
     from research.sources.upstox_history import Store, inside_checkout
+    store_dir = Path(store_dir).expanduser().resolve()      # the path checked is the path written (F07)
     if inside_checkout(store_dir):
         raise U.UpstoxRefused("raw provider payloads never go inside a Git checkout")
     st = Store(store_dir)
@@ -100,9 +161,15 @@ def main(argv: Iterable[str] | None = None) -> int:
     ap.add_argument("--collector-root", required=True, help="a root holding the session's committed bars")
     ap.add_argument("--session", required=True, help="the stored session (YYYY-MM-DD)")
     ap.add_argument("--store", required=True, help="where raw full-quote responses are kept (outside the repo)")
-    ap.add_argument("--ex-dated", default="", help="comma-separated keys with an ex-date on the next session")
     ap.add_argument("--max-requests", type=int, default=7)
+    ap.add_argument("--verify-ex-dates", type=int, default=20,
+                    help="fetch Upstox corporate actions for up to N names that differ (bounded)")
     a = ap.parse_args(list(argv) if argv is not None else None)
+    from research.prospective import collector as c
+    nxt = c.next_calendar_session(date.fromisoformat(a.session))
+    if nxt is None:
+        print(json.dumps({"error": "NEXT_SESSION_UNVERIFIED"}))
+        return 2
     stored = stored_closes(a.collector_root, a.session)
     keys = sorted(stored)
     need = (len(keys) + BATCH - 1) // BATCH
@@ -111,10 +178,15 @@ def main(argv: Iterable[str] | None = None) -> int:
         return 2
     client = U.UpstoxClient()
     quotes, provs = fetch_full_quotes(client, keys, Path(a.store))
-    result = compare(stored, quotes, {k for k in a.ex_dated.split(",") if k})
-    result.update(session=a.session, requests=len(provs), fetched_at=[p.get("fetched_at") for p in provs])
-    Path(a.store, f"close_check_{a.session}.json").write_text(json.dumps(result, indent=1))
-    print(json.dumps({k: v for k, v in result.items() if k != "different_sample"}, indent=1))
+    first = compare(stored, quotes, expected_next=str(nxt))
+    adj, used = verified_adjustments(client, first["different_keys"], stored, str(nxt), a.verify_ex_dates)
+    result = compare(stored, quotes, adj, expected_next=str(nxt))
+    result.update(session=a.session, next_session=str(nxt), requests=len(provs) + used,
+                  ex_date_checks=used, fetched_at=[p.get("fetched_at") for p in provs])
+    store = Path(a.store).expanduser().resolve()
+    store.mkdir(parents=True, exist_ok=True)
+    (store / f"close_check_{a.session}.json").write_text(json.dumps(result, indent=1))
+    print(json.dumps({k: v for k, v in result.items() if k not in ("different_sample", "different_keys")}, indent=1))
     return 0
 
 

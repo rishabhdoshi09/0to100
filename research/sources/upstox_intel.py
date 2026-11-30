@@ -47,9 +47,10 @@ DEPTH_WINDOW = (time(15, 0), time(15, 20))
 class _Store:
     def __init__(self, root: str | Path, index: str):
         from research.sources.upstox_history import inside_checkout
+        root = Path(root).expanduser().resolve()          # the path checked is the path written (F07)
         if inside_checkout(root):
             raise ValueError("raw provider payloads never go inside a Git checkout (the repository is public)")
-        self.root = Path(root)
+        self.root = root
         self.index = self.root / index
 
     def put_raw(self, payload: Any) -> str:
@@ -112,6 +113,8 @@ def news_run(root: str | Path, client, keys: Sequence[str], *, now: datetime | N
                     return rep
                 break
             sha = st.put_raw({"provenance": r.provenance, "data": r.data})
+            from research.sources.upstox_fundamentals import observed_time
+            seen_at = observed_time(now, r.provenance)          # F03: when the response was in hand
             data = r.data if isinstance(r.data, dict) else {}
             for key, items in data.items():
                 for item in items if isinstance(items, list) else []:
@@ -119,13 +122,13 @@ def news_run(root: str | Path, client, keys: Sequence[str], *, now: datetime | N
                     if aid in seen:
                         if key not in seen[aid]["keys"]:
                             seen[aid]["keys"].append(key)
-                            st.append({"article_id": aid, "link_key": key, "seen_at": now.isoformat(),
+                            st.append({"article_id": aid, "link_key": key, "seen_at": seen_at.isoformat(),
                                        "raw_sha256": sha, "kind": "LINK"})
                             rep["new_links"] += 1
                         continue
-                    rec = {"article_id": aid, "kind": "ARTICLE", "keys": [key], "first_seen_at": now.isoformat(),
+                    rec = {"article_id": aid, "kind": "ARTICLE", "keys": [key], "first_seen_at": seen_at.isoformat(),
                            "published_time": item.get("published_time"), "raw_sha256": sha,
-                           "event_clock": event_clock(item.get("published_time"), now)}
+                           "event_clock": event_clock(item.get("published_time"), seen_at)}
                     seen[aid] = rec
                     st.append(rec)
                     rep["new_articles"] += 1
@@ -160,12 +163,14 @@ def depth_run(root: str | Path, client, keys: Sequence[str], *, now: datetime | 
     now = now or datetime.now(IST)
     if not force and not depth_due(root, now):
         return {"requested": 0, "skipped": "NOT_DUE"}
-    shas, n = [], 0
+    from research.sources.upstox_fundamentals import observed_time
+    shas, n, done = [], 0, now
     for i in range(0, len(keys), DEPTH_BATCH):
         r = client.quotes(list(keys[i:i + DEPTH_BATCH]), kind="quotes")
         shas.append(st.put_raw({"provenance": r.provenance, "data": r.data}))
         n += len(r.data or {})
-    st.append({"day": now.astimezone(IST).date().isoformat(), "observed_at": now.isoformat(), "raw_sha256": shas,
+        done = observed_time(done, r.provenance)              # the snapshot is complete only after its last batch
+    st.append({"day": now.astimezone(IST).date().isoformat(), "observed_at": done.isoformat(), "raw_sha256": shas,
                "asked": len(keys), "returned": n})
     return {"requested": len(shas), "returned": n, "asked": len(keys)}
 

@@ -119,7 +119,7 @@ def fit(spec: ModelSpec, train: list[Formation]) -> Fitted:
         ok = f.y.notna()
         if ok.sum() < 10:
             continue
-        r = (fitted.score(f.X[ok]).rank(pct=True) - 0.5).to_numpy()
+        r = (fitted.score(f.X).rank(pct=True) - 0.5)[ok].to_numpy()
         num += float(r @ f.y[ok].to_numpy(dtype=float))
         den += float(r @ r)
     fitted.slope = num / den if den else 0.0
@@ -146,8 +146,9 @@ def conformal_halfwidth(fitted: Fitted, calibration: list[Formation], *, coverag
     res = []
     for f in calibration:
         ok = f.y.notna()
-        if ok.sum():
-            res.append(np.abs(f.y[ok].to_numpy(dtype=float) - fitted.expected_excess(f.X[ok]).to_numpy()))
+        if ok.sum():                       # expected excess from the full cross-section, then joined (F04)
+            e = fitted.expected_excess(f.X)[ok].to_numpy()
+            res.append(np.abs(f.y[ok].to_numpy(dtype=float) - e))
     if not res:
         return None
     r = np.concatenate(res)
