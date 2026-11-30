@@ -80,15 +80,17 @@ decision (for example, a separate ETF allocation). **Nothing here requests it.**
   H-EAR-01's sample, so this is a new look on the same period and is counted
   in multiplicity.
 
-### H-ML-01 · does a learned combination beat frozen single rules? (new, low prior)
+### H-ML-01 · does a learned combination beat frozen single rules? (new, low prior; DEFERRED behind fundamentals)
 - **Question:** does a regularised cross-sectional model (ridge on ranks, then
-  LightGBM) predict 60-session excess-return ranks better than the best frozen
-  single feature (12-1 momentum, distance to 52-week high, low volatility)?
+  LightGBM) predict **20-session** excess-return ranks better than the best
+  frozen single feature (12-1 momentum, distance to 52-week high, low
+  volatility)? The 60-session label is reported only, because it has too few
+  independent blocks.
 - **Inputs:** the collector's 17 point-in-time features, computed identically on
   the panel.
 - **Design:**
   - expanding walk-forward on the admitted 2014–2019 panel (first test 2016-01);
-  - 60-session purge and embargo;
+  - 20-session purge and embargo (60 for the reported 60-session label); refit every 60 sessions;
   - a fixed 4-configuration grid, with PBO via CSCV across it;
   - information gate: one-sided 95% bound of mean(IC_model − IC_best frozen) > 0;
   - the executable K = 5 book reported, not gated.

@@ -1,4 +1,11 @@
-# H-ML-01 · Does a learned combination beat the best frozen single rule? (DRAFT, not frozen)
+# H-ML-01 · Does a learned combination beat the best frozen single rule? (DRAFT, not frozen; DEFERRED)
+
+> **One horizon rule, stated once.** The information gate is the **20-session**
+> label (h = 20) everywhere in this document. The 60-session label is computed
+> and reported only, because at h = 60 the sample holds about 15 independent
+> blocks, below the test's 20-block minimum. The model refit cadence (every 60
+> sessions) is a training schedule, not a prediction horizon. **Deferred**
+> (30 Nov): this look is not prioritised behind new fundamental information.
 
 **Status:**
 - Draft. No runner, no hash, no look requested.
@@ -63,7 +70,7 @@ boosted trees, so a large gain is not expected.
   chosen on the **training** windows only.
 - **ADVANCE (discovery only):**
   - the one-sided 95% **overlap-robust** lower bound
-    (`research/overlap_inference`, h = 60) of mean ΔIC > 0;
+    (`research/overlap_inference`, h = 20) of mean ΔIC > 0;
   - **and** model rank IC itself has a lower bound > 0;
   - **and** PBO < 0.5.
 - **REJECT:** mean ΔIC ≤ 0.

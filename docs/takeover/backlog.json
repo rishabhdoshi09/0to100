@@ -338,8 +338,8 @@
   {
    "id": "H-ML-01",
    "workstream": "A",
-   "status": "PROPOSAL",
-   "notes": "Ridge/LightGBM on the 17 collector features vs best frozen single feature, 60-session, expanding walk-forward on admitted 2014-19, PBO across a fixed 4-config grid. Low prior."
+   "status": "DEFERRED",
+   "notes": "Ridge/LightGBM on the 17 collector features vs best frozen single feature; information gate at h=20 (h=60 report-only: ~15 blocks < 20); refit every 60 sessions; expanding walk-forward on admitted 2014-19; PBO across a fixed 4-config grid. Low prior; deferred behind fundamentals (owner, 30 Nov)."
   },
   {
    "id": "R9-CYCLE4-REVIEW",

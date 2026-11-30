@@ -36,6 +36,7 @@ def _world(effect=0.0, seed=5, category="Director"):
     df["intraday"] = df["close"] / df["open"] - 1
     df["gap_ret"], df["status"], df["factor"], df["dividend"], df["span"] = 0.0, "OK", 1.0, 0.0, 1.0
     bars = df[["date", "symbol", "open", "close"]].assign(turnover_lacs=1500.0, ordinary=True, series="EQ")
+    bars["low"] = np.minimum(bars["open"], bars["close"]) * 0.995
     bars["isin"] = "INE" + bars["symbol"].str[1:] + "A01011"
     return df.drop(columns=["open", "close"]), bars, pit, dates
 
@@ -200,3 +201,23 @@ def test_review_last_slot_exit_return_reaches_bootstrap(tmp_path, monkeypatch):
     monkeypatch.setattr(harness, "block_bootstrap_mean_ci", bootstrap)
     with pytest.raises(ReachedBootstrap):
         s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+
+
+# ---------------------------------------------------------------- reporting addendum (not gated)
+def test_reporting_addendum_runs_only_after_the_look_and_reproduces_it(tmp_path):
+    from research.events import ins02_report as rp
+    panel, pits, ix = _files(tmp_path, effect=0.12)
+    out = tmp_path / "out"
+    _authorize(out, panel, pits, ix)
+    with pytest.raises(PermissionError, match="only after"):
+        rp.report(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    res = s2.run(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    rep = rp.report(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
+    a = rep["families"]["A_all_insiders"]
+    assert a["R1_information_mean_with_dividends"] == pytest.approx(res["families"]["A_all_insiders"]["information"]["mean"])
+    assert a["R1_information_mean_price_only"] == pytest.approx(a["R1_information_mean_with_dividends"])  # no dividends here
+    assert set(a["R3_stress_split"]) == {"stressed_entry", "calm_entry"}
+    ex = rep["R2_executable_book"]["summary"]
+    assert ex["mean_positions"] <= 5 and ex["trades"] > 0 and rep["R2_executable_book"]["rules"]["max_weight"] == 0.10
+    with pytest.raises(FileExistsError):                                      # write-once
+        rp.report(out, panel_dir=panel, pit_paths=pits, index_dir=ix)
