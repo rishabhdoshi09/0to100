@@ -263,9 +263,9 @@
   {
    "id": "D4-RENAME-BRIDGING",
    "workstream": "E",
-   "status": "READY",
-   "notes": "195 once-liquid names exit 2019-2025 (bank mergers, renames, schemes); same-ISIN renames can be bridged; mergers need verified swap terms.",
-   "next_task": "Bridge same-ISIN renames in the panel with tests; record merger terms only from official circulars."
+   "status": "DONE_NEW_PANEL_VERSIONS",
+   "notes": "docs/research/d4_rename_bridging_2026-11-30.md. legacy-cm-752d5067-2014-bridged-v2: 103 bridged; full-da58279f-2019-bridged-v3: 142 bridged (successor ISIN lags 0-21 sessions: monthly identity files). Bridged returns == exchange close/PREV_CLOSE-1 exactly; all other rows identical; parents untouched. terminal.parquet: 356 + 571 series, proceeds UNKNOWN (10 + 35 once-liquid incl. HDFC, MINDTREE, RANBAXY).",
+   "next_task": "Future protocols on bridged versions pre-register a terminal-series treatment (exclude or stressed mark); merger terms only from official circulars (not acquired)."
   },
   {
    "id": "D5-CA-LEGACY-SPELLINGS",
