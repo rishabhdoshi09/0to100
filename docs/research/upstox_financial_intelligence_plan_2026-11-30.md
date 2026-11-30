@@ -52,3 +52,23 @@ de-duplication by article link.
 
 All three run inside the collector's single Upstox process and its shared rate
 limiter, after freezes and never near a deadline.
+
+## Status update (30 Nov, 23:15 IST): built, gated, off
+
+**Owner approval (30 Nov):** the staged, budgeted programme is approved after
+the first five sessions pass their operational checks, with each capability
+validated independently before activation.
+
+| Capability | Module | Validation (≤ 3 requests, nothing stored) | Collector switch |
+| --- | --- | --- | --- |
+| F-A fundamentals (quarterly and yearly statements, balance sheet, cash flow, ratios, share-holdings) | `research/sources/upstox_fundamentals.py` | `python -m research.sources.upstox_intel fundamentals --isins ...` | `--intel fundamentals` (≤ 100 per tick, ≤ 400 per day) |
+| F-B news | `research/sources/upstox_intel.py` (first sighting, event clock = later of published and seen) | `... upstox_intel news --isins ...` | `--intel news` (≤ 40 per tick, ≤ 120 per day) |
+| F-C depth | same module (one snapshot per session, 15:00–15:20 IST) | `... upstox_intel depth --isins ...` | `--intel depth` (≤ 2 requests per session for about 850 eligible names) |
+
+**Activation:**
+- **Order:** after the five-session gate, one capability at a time, each only
+  after its validation passes.
+- **How:** add `--intel-root /Users/apple/QuantTermResearch/intel-upstox --intel <capability>`
+  to the plist.
+- **Runtime:** the same process and rate limiter as the collector; runs after
+  every freeze; a failure is reported, never fatal.

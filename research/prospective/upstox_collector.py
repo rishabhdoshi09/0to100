@@ -1047,7 +1047,8 @@ def refresh_corporate_actions(store: UpstoxStore, source, now: datetime, budget:
 
 # ----------------------------------------------------------------------- tick --
 def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False,
-         min_free_bytes: int = 2 * 1024**3, upkeep_budget: int = CA_PER_TICK, shadow_root=None) -> dict:
+         min_free_bytes: int = 2 * 1024**3, upkeep_budget: int = CA_PER_TICK, shadow_root=None,
+         intel_root=None, intel: frozenset = frozenset()) -> dict:
     root = _root(root, ephemeral_test=ephemeral_test)
     store = UpstoxStore(root)
     source = source or UpstoxEodSource()
@@ -1153,6 +1154,8 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
             refs = confirm_reference(store, source, now, budget=1 + SPOT_CHECKS)
             report["reference"] = refs
             report["corporate_actions"] = refresh_corporate_actions(store, source, now, budget=upkeep_budget)
+            if intel and intel_root is not None:
+                report["intel"] = run_intel(store, source, now, Path(intel_root), intel)
         for f in sorted(store.p("freezes").glob("*.json")):
             d = date.fromisoformat(f.name[:10])
             for h in c.HORIZONS:
@@ -1185,6 +1188,44 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
         with open(root / "log" / f"ticks-{now:%Y-%m}.jsonl", "a") as fh:
             fh.write(json.dumps(report, default=str) + "\n")
     return report
+
+
+INTEL_CAPABILITIES = frozenset({"fundamentals", "news", "depth"})
+INTEL_BUDGET = {"fundamentals": 100, "news": 40}
+
+
+def run_intel(store: UpstoxStore, source, now: datetime, root: Path, enabled: frozenset) -> dict:
+    """Opt-in prospective intelligence (F-A fundamentals, F-B news, F-C depth), each in its own sibling root.
+
+    Runs after every due freeze, through the same client and rate limiter; every
+    capability is bounded by its own budget and day cap, and a failure is
+    reported without touching collection."""
+    unknown = set(enabled) - INTEL_CAPABILITIES
+    if unknown:
+        return {"error": f"unknown capabilities {sorted(unknown)}"}
+    if root.resolve().is_relative_to(store.root.resolve()) or store.root.resolve().is_relative_to(root.resolve()):
+        return {"error": "the intelligence root must be a sibling of the collector root"}
+    client = getattr(source, "c", source)
+    freezes = sorted(store.p("freezes").glob("*.json"))
+    if not freezes:
+        return {"skipped": "NO_FREEZE_YET"}
+    eligible = [r["isin"] for r in json.loads(freezes[-1].read_bytes())["rows"] if r["eligible"]]
+    out: dict[str, Any] = {}
+    for cap in sorted(enabled):
+        try:
+            if cap == "fundamentals":
+                from research.sources import upstox_fundamentals as F
+                out[cap] = F.run(root / "fundamentals", client, eligible, budget=INTEL_BUDGET[cap], now=now)
+            elif cap == "news":
+                from research.sources import upstox_intel as I
+                out[cap] = I.news_run(root / "news", client, [f"NSE_EQ|{i}" for i in eligible], now=now,
+                                      budget=INTEL_BUDGET[cap])
+            elif cap == "depth":
+                from research.sources import upstox_intel as I
+                out[cap] = I.depth_run(root / "depth", client, [f"NSE_EQ|{i}" for i in eligible], now=now)
+        except Exception as exc:                    # reported; collection is never affected
+            out[cap] = {"error": f"{type(exc).__name__}: {str(exc)[:160]}"}
+    return out
 
 
 def _open_deadlines(store: UpstoxStore, now: datetime) -> list[datetime]:
@@ -1295,6 +1336,8 @@ def main(argv=None) -> int:
             sp.add_argument("--min-free-gib", type=float, default=3.0)
             sp.add_argument("--shadow-root", default=None,
                             help="write shadow predictions to this ledger root (outside the collector root)")
+            sp.add_argument("--intel-root", default=None, help="sibling root for opt-in intelligence logs")
+            sp.add_argument("--intel", default="", help="comma list of fundamentals,news,depth (default: none)")
     a = ap.parse_args(argv)
     if a.cmd == "init":
         out = init(a.root, start=date.fromisoformat(a.start), ephemeral_test=a.ephemeral_test)
@@ -1303,7 +1346,8 @@ def main(argv=None) -> int:
                    ephemeral_test=a.ephemeral_test)
     elif a.cmd == "tick":
         out = tick(a.root, ephemeral_test=a.ephemeral_test, min_free_bytes=int(a.min_free_gib * 1024**3),
-                   shadow_root=a.shadow_root)
+                   shadow_root=a.shadow_root, intel_root=a.intel_root,
+                   intel=frozenset(x for x in a.intel.split(",") if x))
     elif a.cmd == "status":
         root = _root(a.root, ephemeral_test=a.ephemeral_test)
         f = root / "status.json"

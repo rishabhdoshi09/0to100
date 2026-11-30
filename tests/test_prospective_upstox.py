@@ -627,3 +627,35 @@ def test_rehearsal_key_limit_is_refused_on_a_live_root(tmp_path, monkeypatch):
     with pytest.raises(c.CollectorIntegrityError, match="rehearsals"):
         X.seed(root, source=FakeSource(clock), as_of=SEED_AS_OF, owner_approved=True, now=clock.t, guard=None,
                max_keys=5)
+
+
+
+def test_intelligence_is_opt_in_bounded_and_isolated(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+
+    class WithIntel(FakeSource):
+        def fundamentals(self, isin, kind, **params):
+            self.calls.append(("fund", isin, kind))
+            return U.Response({"income_statement": [{"category": "revenue",
+                                                     "history": [{"period": "Sep 2026", "value": 1.0}]}]}, {})
+
+        def news(self, keys, page_number=1, page_size=100):
+            self.calls.append(("news", len(keys)))
+            return U.Response({k: [] for k in keys}, {})
+
+    clock.t = evening(PROSPECTIVE[0])
+    src = WithIntel(clock)
+    off = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0, upkeep_budget=500)
+    assert "intel" not in off and not any(c[0] in ("fund", "news") for c in src.calls if isinstance(c, tuple))
+    clock.t = evening(PROSPECTIVE[1])
+    src = WithIntel(clock)
+    on = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0, upkeep_budget=500,
+                intel_root=tmp_path / "intel", intel=frozenset({"fundamentals", "news", "depth"}))
+    assert on["intel"]["fundamentals"]["requested"] == X.INTEL_BUDGET["fundamentals"]
+    assert on["intel"]["news"]["requested"] == (LIQUID + 29) // 30
+    assert on["intel"]["depth"]["skipped"] == "NOT_DUE"                     # evening: outside the depth window
+    assert on["errors"] == [] and not (root / "fundamentals").exists()
+    bad = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0,
+                 intel_root=root / "intel", intel=frozenset({"news"}))
+    assert "sibling" in bad["intel"]["error"]
