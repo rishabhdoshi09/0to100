@@ -1,0 +1,65 @@
+# Predictive targets, economically meaningful learning, and earlier evidence (1 Dec 2026)
+
+## 5. What the system should predict, and where each prediction lives
+
+| Target | Status | Where |
+| --- | --- | --- |
+| Expected net return | Built | `learning.models.Fitted.expected_excess` (training-only slope) minus slot-aware cost; shadow `expected_excess_map` (a-priori) |
+| Benchmark-relative return | Built | Every outcome carries `excess` over the equal-weight eligible basket; `economics.exposure_matched_excess` |
+| Probability of positive net payoff | Partial | Shadow `p_beat` (of the basket, gross). **Gap:** P(net > 0 after 45.6 bp) needs a calibrated map. Use reliability bins from the shadow ledger, fitted on matured formations only |
+| Downside risk | Built | Shadow D1 (`vol_60`), downside AUC and Brier; conformal half-widths |
+| Expected holding period | N/A by design | Holds are fixed by the registered horizon. With no stops, the holding period is not random |
+| Probability of a stop-loss | Retired | The postmortem (G3) shows tight stops destroy value; the candidates use no stops. If stops return, P(stop) = P(path minimum ≤ stop), estimable from depth/volatility; not built |
+| Expected transaction cost | Next (Track 3) | Statutory + DP schedule (built: `practical_executability`) + spread/depth from F-C, `spread_bp` registered. Realised versus predicted cost per name |
+| Forecast uncertainty | Built | Bootstrap ensembles (formations), split-conformal intervals, block-bootstrap CIs per series |
+
+**Are three model types enough?** Yes. The binding constraint is
+information, not model capacity (postmortem G2, G9).
+- **Ridge on ranks** is the interpretable default. **Rank averages** are the
+  frozen-rule references.
+- **Small HGB** exists only to check whether non-linearity adds anything after
+  costs; under PBO it has to beat ridge.
+- **No new engine:** every candidate goes through `research.learning` and the
+  shadow ledgers.
+
+## 9. Making learning economically meaningful
+
+**The current loop changed 0 decisions** (G9). The design rule now: **learn
+only where a decision can change, and only against a frozen baseline.**
+
+| Learning signal | How it is captured | What it can change | Safeguard |
+| --- | --- | --- | --- |
+| Incorrect predictions / ranking errors | Per-formation rank IC and quintile spread per model (shadow ledgers) | The ridge refit (L1) after its gate | L1 must beat frozen B1 and B2 on PAIRED names with bootstrap lower bounds > 0 |
+| Missed profitable opportunities | Full denominator: every eligible name's outcome is kept, not only the book's | Candidate scores' coverage and feature registry decisions | No counterfactual is treated as a fill |
+| Avoided losses | Bottom-quintile and downside-event outcomes (D1 AUC) | Exclusion rules (e.g. D1 as a veto) | A veto is a registered candidate; it never edits the frozen spec |
+| Unprofitable recommendations | `economics.diagnose`: timing, cost and allocation components | Execution rules (Track 3), structure (D9) | Changes become NEW registered candidates; old ones keep running |
+| Overconfidence | Reliability bins, conformal coverage | The calibration map (p → realised frequency) | Fitted only on matured formations, before the prediction date |
+| Regime changes | Formation dates + the market basket return per window | Descriptive split of every metric by basket up/down | No regime-switching model until two regimes each have the minimum formations |
+| Execution discrepancies | Realised versus predicted cost (F-C), quote versus candle (U3) | The cost model | — |
+
+**Counterfactual rewards are never mixed with fills.**
+- Shadow outcomes are counterfactual by construction: `label PROSPECTIVE`, no
+  orders.
+- Actual paper fills stay in the paper books.
+- No learning step promotes a strategy. Advancement only recommends an
+  owner-approved paper trial.
+
+## 10. Evidence before October 2027, without weakening any gate
+
+The L1 learning-claim gate (36 non-overlapping h=5 formations) is unchanged.
+Shorter questions can be answered sooner:
+
+| Question | Data | Earliest answer | What it can and cannot say |
+| --- | --- | --- | --- |
+| Is collection correct (completeness, quote versus candle, official close, CA coverage)? | Collector receipts | First 5 sessions (Dec 2026) | Data quality only |
+| Do costs match the model (realised versus predicted)? | F-C depth + fills/quotes | ~2 weeks after F-C | Execution only |
+| Is any candidate clearly failing? | Shadow research rejection rules | 12 non-overlapping formations: R2 ~12 months; event candidates after 1–2 results seasons | A REJECTION can come early. An advancement cannot |
+| Implementation shortfall of documented premia (factor ETF tracking, spread) | Upstox ETF prices + depth | 1–3 months | Implementation quality, not premia |
+| Calibration of p_beat | Reliability bins | ~3 months of h=1/h=5 formations | Calibration, not profitability |
+| Information in a new family | Shadow research | Years (power) | Only the pre-registered rule decides |
+
+**What stays fixed:**
+- no historical look is spent;
+- no reserved outcome is read;
+- intermediate results are labelled DESCRIPTIVE and never raise a
+  profitability score (`profitability_scorecard.md`).
