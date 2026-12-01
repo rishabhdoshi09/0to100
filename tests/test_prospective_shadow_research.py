@@ -123,3 +123,12 @@ def test_ledger_refuses_code_changes_after_registration(tmp_path, monkeypatch):
     monkeypatch.setattr(R, "code_sha256", lambda: "0" * 64)
     with pytest.raises(ValueError, match="registered spec and code"):
         R.evaluate(c, tmp_path / "ledger")
+
+
+def test_cli_runs_the_ledger_and_reports(tmp_path, capsys):
+    c = _collector(tmp_path)
+    _freeze(c, "2026-12-01")
+    assert R.main(["run", "--collector-root", str(c), "--out-root", str(tmp_path / "ledger")]) == 0
+    assert json.loads(capsys.readouterr().out)["written"] == ["2026-12-01"]
+    assert R.main(["evaluate", "--collector-root", str(c), "--out-root", str(tmp_path / "ledger")]) == 0
+    assert "candidates" in json.loads(capsys.readouterr().out)

@@ -360,3 +360,24 @@ def evaluate(collector_root, out_root) -> dict:
                                   "random_selection_percentile": pct,
                                   "registered_expectation": cand["expected_gross_excess_per_formation"]}
     return out
+
+
+def main(argv=None) -> int:
+    """``run`` after each freeze and before 09:15 IST; ``evaluate`` any time. Research only: no authority."""
+    import argparse
+    ap = argparse.ArgumentParser(prog="python -m research.prospective.shadow_research")
+    ap.add_argument("cmd", choices=("run", "evaluate"))
+    ap.add_argument("--collector-root", required=True)
+    ap.add_argument("--out-root", required=True)
+    ap.add_argument("--intel-root", default=None)
+    a = ap.parse_args(argv)
+    if a.cmd == "run":
+        out = run(a.collector_root, a.out_root, intel_root=a.intel_root)
+    else:
+        out = evaluate(a.collector_root, a.out_root)
+    print(json.dumps(out, indent=1, default=str))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

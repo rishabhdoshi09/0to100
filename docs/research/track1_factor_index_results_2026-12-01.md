@@ -52,5 +52,48 @@ factor-unfriendly window and low power, not the absence of a premium.
 **4. Nothing here is QuantTerm alpha.** It is evidence about harvesting
 documented premia cheaply, which is Track 1.
 
-**Next, for the owner:** to complete the LIVE split, supply each index's
-launch date from the NSE Indices factsheets (manual lookup).
+## LIVE split (after launch: out of sample), added 1 Dec 09:50 IST
+
+**Launch dates:** from permitted secondary sources, with no NSE web
+automation. Each live period starts at the first full month after launch, so
+no backfilled month can enter.
+
+| Index | Launch date and evidence | LIVE period used |
+| --- | --- | --- |
+| NIFTY100 Low Vol 30 | **8 Jul 2016**. Two sources: the index factsheet (Aug 2018 copy hosted on freefincal.com, read directly), whose fields give "Launch Date … July 08, 2016" and base date April 01, 2005; and the NSE Indices press-release file dated 08-07-2016 announcing the index (found by search) | Aug 2016 → Nov 2026 (115 months) |
+| Nifty200 Momentum 30 | **25 Aug 2020**. The NSE Indices press-release file dated 25-08-2020 (found by search). A 16 Sep 2020 article (freefincal.com, read) calls it "a new strategy index" whose "entire history is based on backtested data" | Sep 2020 → Nov 2026 (75 months) |
+| Nifty50 Value 20 | **Unverified.** One search summary says 28 Mar 2014; the copy that was read does not state it | Not split |
+| Others | Launched within the last two years, or not a factor index | Not split |
+
+| LIVE (price indices vs Nifty 500) | Ann. return diff | Beta | Alpha/mo (NW t) | Max DD (bench) | Backfilled period, for contrast |
+| --- | ---: | ---: | --- | --- | --- |
+| Nifty200 Momentum 30 | +0.3% | 1.05 | **−0.00% (−0.01)** | −29% (−18%) | alpha +0.44%/mo (t 2.33) |
+| NIFTY100 Low Vol 30 | −1.6% | 0.76 | **+0.12% (1.07)** | **−22% (−30%)** | alpha +0.39%/mo (t 3.71) |
+
+**What the LIVE evidence says, under the pre-registered rule:**
+
+1. **Momentum (Nifty200 Momentum 30):** the backfilled alpha did not survive
+   launch. Over six live years the alpha point estimate is −0.0021% a month:
+   zero, and strictly negative.
+   - The pre-registered D9 condition (a non-negative LIVE-period point
+     estimate) is **not met**, by a hair.
+   - Live beta was 1.05, with a deeper drawdown than the market.
+   - So NSE's long-only momentum index has delivered market exposure, not
+     alpha, out of sample.
+   - The live sample is short for a premium of about 0.5% a month (2.49 × the alpha SE of 0.34%/mo gives an MDE of about 0.8%/mo). This is "no live evidence", not "disproved".
+2. **Low volatility (NIFTY100 Low Vol 30):** the LIVE alpha is positive,
+   +0.12% a month (about +1.4% a year), but not significant (t 1.07).
+   - Beta was 0.76, and the maximum drawdown −22% against −30%.
+   - Because price indices exclude dividends and low-vol names yield more, the
+     total-return alpha is, if anything, understated.
+   - The LIVE condition is **met**.
+   - The academic-premium condition was pre-specified as the IIMA long-short
+     library, which **has no low-volatility factor**. That condition cannot be
+     met by construction. The owner decides whether other published evidence
+     suffices; this document does not substitute it after the fact.
+3. **Backtest decay is visible in both:** live alpha is far below backfilled
+   alpha (momentum 0.44 → 0.00; low vol 0.39 → 0.12 a month). Any backfilled
+   index or published backtest should be discounted accordingly.
+
+**Not inferred:** this is not QuantTerm alpha and not a forecast. Value 20
+remains unsplit until a launch date is verified.
