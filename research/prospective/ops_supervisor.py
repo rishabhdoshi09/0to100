@@ -125,6 +125,24 @@ def _inside(child: Path, parent: Path) -> bool:
 
 
 # -------------------------------------------------------------------- config --
+@dataclass(frozen=True)
+class Ledger:
+    """One frozen prospective ledger the supervisor runs: its module, frozen checkout, root and expected identity.
+    ``store_arg``: the ledger reads the collector store (bars) and takes ``--store-root``."""
+    name: str
+    module: str
+    root: Path
+    code: Path
+    expected: dict
+    store_arg: bool = False
+
+
+def _check_expected(name: str, exp: dict) -> None:
+    for k in ("git_head", "code_sha256", "spec_sha256"):
+        if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(exp.get(k, ""))):
+            raise SupervisorError(f"{name}: expected.{k} must be a full hex digest")
+
+
 @dataclass
 class Config:
     state_root: Path
@@ -140,7 +158,14 @@ class Config:
     notify: tuple[str, ...]
     start: str
     intel_root: Path | None = None
+    extra_ledgers: tuple = ()
     runbook: str = "docs/runbooks/2026-12-02-research-supervisor.md"
+
+    @property
+    def ledgers(self) -> list[Ledger]:
+        primary = Ledger("v3", "research.prospective.shadow_research", self.ledger_root, self.ledger_code,
+                         self.ledger_expected, False)
+        return [primary, *self.extra_ledgers]
 
     @classmethod
     def load(cls, state_root: Path) -> "Config":
@@ -154,9 +179,11 @@ class Config:
         p = {k: (Path(v) if v else None) for k, v in raw.items()
              if k in ("collector_root", "collector_code", "shadow_root", "ledger_root", "ledger_code", "env_file",
                       "intel_root")}
+        extras = tuple(Ledger(e["name"], e["module"], Path(e["root"]), Path(e["code"]), dict(e["expected"]),
+                              bool(e.get("store_arg"))) for e in raw.get("extra_ledgers") or [])
         cfg = cls(state_root=Path(state_root), collector_label=raw["collector_label"], python=raw["python"],
                   ledger_expected=raw["ledger_expected"], notify=tuple(raw.get("notify") or ()), start=raw["start"],
-                  **p)
+                  extra_ledgers=extras, **p)
         cfg.validate()
         return cfg
 
@@ -165,16 +192,20 @@ class Config:
         for name, r in roots.items():
             if _inside(self.state_root, r) or _inside(r, self.state_root):
                 raise SupervisorError(f"the supervisor state root must be outside the {name} root")
-        if _inside(self.ledger_root, self.collector_root) or _inside(self.collector_root, self.ledger_root):
-            raise SupervisorError("the research ledger must live outside the collector root")
-        for k in ("git_head", "code_sha256", "spec_sha256"):
-            if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", str(self.ledger_expected.get(k, ""))):
-                raise SupervisorError(f"ledger_expected.{k} must be a full hex digest")
+        names = [L.name for L in self.ledgers]
+        if len(set(names)) != len(names) or len({str(L.root) for L in self.ledgers}) != len(names):
+            raise SupervisorError("every ledger needs its own name and its own root")
+        for L in self.ledgers:
+            for other in (self.collector_root, self.state_root, self.shadow_root):
+                if _inside(L.root, other) or _inside(other, L.root):
+                    raise SupervisorError(f"ledger {L.name} must live outside the collector, shadow and state roots")
+            _check_expected(L.name, L.expected)
 
 
 def init(state_root, *, collector_root, collector_code, shadow_root, ledger_root, ledger_code, ledger_expected: dict,
          python: str, env_file: str | None, notify: tuple[str, ...], start: str,
-         collector_label: str = "com.quantterm.research.prospective-upstox", intel_root: str | None = None) -> dict:
+         collector_label: str = "com.quantterm.research.prospective-upstox", intel_root: str | None = None,
+         extra_ledgers: list[dict] | None = None) -> dict:
     root = Path(state_root)
     if (root / "CONFIG.json").exists():
         raise SupervisorError("CONFIG.json exists: the supervisor's configuration is changed by a reviewed "
@@ -183,7 +214,8 @@ def init(state_root, *, collector_root, collector_code, shadow_root, ledger_root
            "collector_label": collector_label, "shadow_root": str(shadow_root), "ledger_root": str(ledger_root),
            "ledger_code": str(ledger_code), "ledger_expected": dict(ledger_expected), "python": str(python),
            "env_file": str(env_file) if env_file else None, "notify": list(notify), "start": str(start),
-           "intel_root": str(intel_root) if intel_root else None}
+           "intel_root": str(intel_root) if intel_root else None,
+           "extra_ledgers": [{**e, "root": str(e["root"]), "code": str(e["code"])} for e in extra_ledgers or []]}
     Config.from_raw(root, raw)              # validated BEFORE anything is written
     root.mkdir(parents=True, exist_ok=True)
     _atomic_write(root / "CONFIG.json", json.dumps(raw, indent=1, sort_keys=True))
@@ -407,12 +439,12 @@ def watched_session(cv, c, now: datetime) -> date | None:
 
 
 # -------------------------------------------------------------------- ledger --
-def ledger_identity_ok(cfg: Config, host: Host) -> tuple[bool, str]:
-    exp = cfg.ledger_expected
+def ledger_identity_ok(L: Ledger, host: Host) -> tuple[bool, str]:
+    exp = L.expected
     try:
-        head = host.run(["git", "-C", str(cfg.ledger_code), "rev-parse", "HEAD"], capture_output=True, text=True,
+        head = host.run(["git", "-C", str(L.code), "rev-parse", "HEAD"], capture_output=True, text=True,
                         timeout=30).stdout.strip()
-        dirty = host.run(["git", "-C", str(cfg.ledger_code), "status", "--porcelain"], capture_output=True,
+        dirty = host.run(["git", "-C", str(L.code), "status", "--porcelain"], capture_output=True,
                          text=True, timeout=60).stdout.strip()
     except Exception as exc:                                       # noqa: BLE001
         return False, f"GIT_UNAVAILABLE:{type(exc).__name__}"
@@ -420,18 +452,18 @@ def ledger_identity_ok(cfg: Config, host: Host) -> tuple[bool, str]:
         return False, "LEDGER_CHECKOUT_MOVED"
     if dirty:
         return False, "LEDGER_CHECKOUT_DIRTY"
-    spec = _read_json(cfg.ledger_root / "SPEC.json")
+    spec = _read_json(L.root / "SPEC.json")
     if spec is not None and (spec.get("code_sha256") != exp["code_sha256"] or spec.get("spec_sha256") !=
                              exp["spec_sha256"]):
         return False, "LEDGER_REGISTRATION_MISMATCH"
     return True, "OK"
 
 
-def ledger_plan(cfg: Config, cv, c, now: datetime) -> dict:
+def ledger_plan(cfg: Config, L: Ledger, cv, c, now: datetime) -> dict:
     """Which freezes the ledger may still predict on time, and which it has missed. Never both."""
-    spec = _read_json(cfg.ledger_root / "SPEC.json") or {}
+    spec = _read_json(L.root / "SPEC.json") or {}
     first = (spec.get("spec") or {}).get("first_session") or cfg.start
-    preds = {p.stem for p in (cfg.ledger_root / "predictions").glob("*.json")}
+    preds = {p.stem for p in (L.root / "predictions").glob("*.json")}
     due, missed, cutoffs = [], [], {}
     for f in sorted((cfg.collector_root / "freezes").glob("*.json")):
         s = f.stem
@@ -472,22 +504,23 @@ def _clean_env(code: Path) -> dict:
     return env                       # no QT_* override (QT_SOURCE_ALLOW, QT_RUNTIME_ROOT) can reach frozen code
 
 
-def run_ledger(cfg: Config, host: Host, plan: dict, now: datetime, *, dry_run: bool) -> dict:
+def run_ledger(cfg: Config, L: Ledger, host: Host, plan: dict, now: datetime, *, dry_run: bool) -> dict:
     if not plan["due"]:
         return {"ran": False}
     if dry_run:
         return {"ran": False, "would_run": plan["due"]}
-    ok, why = ledger_identity_ok(cfg, host)
+    ok, why = ledger_identity_ok(L, host)
     if not ok:
         return {"ran": False, "refused": why}
-    stamp = now.strftime("%Y%m%dT%H%M%S")
+    stamp = f"{L.name}-{now:%Y%m%dT%H%M%S}"
     view = _view(cfg, plan["due"], stamp)
-    cmd = [cfg.python, "-m", "research.prospective.shadow_research", "run", "--collector-root", str(view),
-           "--out-root", str(cfg.ledger_root)]
-    if cfg.intel_root is not None:
+    cmd = [cfg.python, "-m", L.module, "run", "--collector-root", str(view), "--out-root", str(L.root)]
+    if L.store_arg:
+        cmd += ["--store-root", str(cfg.collector_root)]
+    if cfg.intel_root is not None and L.name == "v3":
         cmd += ["--intel-root", str(cfg.intel_root)]
     try:
-        r = host.run(cmd, cwd=str(cfg.ledger_code), env=_clean_env(cfg.ledger_code), capture_output=True, text=True,
+        r = host.run(cmd, cwd=str(L.code), env=_clean_env(L.code), capture_output=True, text=True,
                      timeout=LEDGER_TIMEOUT_S)
     except subprocess.TimeoutExpired:
         return {"ran": True, "ok": False, "error": "TIMEOUT"}
@@ -502,7 +535,7 @@ def run_ledger(cfg: Config, host: Host, plan: dict, now: datetime, *, dry_run: b
         out["stderr_tail"] = (r.stderr or "")[-300:]
     checks = {}
     for s in plan["due"]:
-        pf, rf = cfg.ledger_root / "predictions" / f"{s}.json", cfg.ledger_root / "receipts" / f"{s}.json"
+        pf, rf = L.root / "predictions" / f"{s}.json", L.root / "receipts" / f"{s}.json"
         rec = _read_json(rf, {}) or {}
         bound = pf.exists() and rec.get("prediction_sha256") == hashlib.sha256(pf.read_bytes()).hexdigest()
         on_time = bool(rec.get("published_at")) and datetime.fromisoformat(rec["published_at"]) < \
@@ -529,19 +562,19 @@ def run_verify(cfg: Config, host: Host) -> dict:
         return {"ok": False, "problems": ["VERIFY_OUTPUT_UNREADABLE"], "returncode": r.returncode}
 
 
-def ledger_audit(cfg: Config, cv, c) -> dict:
+def ledger_audit(L: Ledger, cv, c) -> dict:
     """Every prediction receipt bound to its bytes and published before its cutoff; registration as expected."""
     bad = []
-    for pf in sorted((cfg.ledger_root / "predictions").glob("*.json")):
-        rec = _read_json(cfg.ledger_root / "receipts" / pf.name, {}) or {}
+    for pf in sorted((L.root / "predictions").glob("*.json")):
+        rec = _read_json(L.root / "receipts" / pf.name, {}) or {}
         nxt = c.next_calendar_session(date.fromisoformat(pf.stem), cv)
         if rec.get("prediction_sha256") != hashlib.sha256(pf.read_bytes()).hexdigest():
             bad.append(f"{pf.stem}:RECEIPT_UNBOUND")
         elif nxt is None or datetime.fromisoformat(rec["published_at"]) >= datetime.combine(nxt, LEDGER_CUTOFF, IST):
             bad.append(f"{pf.stem}:LATE")
-    spec = _read_json(cfg.ledger_root / "SPEC.json")
-    if spec is not None and (spec.get("code_sha256") != cfg.ledger_expected["code_sha256"]
-                             or spec.get("spec_sha256") != cfg.ledger_expected["spec_sha256"]):
+    spec = _read_json(L.root / "SPEC.json")
+    if spec is not None and (spec.get("code_sha256") != L.expected["code_sha256"]
+                             or spec.get("spec_sha256") != L.expected["spec_sha256"]):
         bad.append("REGISTRATION_MISMATCH")
     return {"ok": not bad, "problems": bad}
 
@@ -573,6 +606,10 @@ def session_report(cfg: Config, s: str, *, verify: dict | None, ledger_missed: d
            "research_ledger": ({k: v.get("status") for k, v in pred["models"].items()} if pred else
                                ("MISSED_PUBLICATION" if s in ledger_missed else "NONE")),
            "verify_ok": (verify or {}).get("ok")}
+    for L in cfg.ledgers[1:]:
+        p = _read_json(L.root / "predictions" / f"{s}.json")
+        rep[f"ledger_{L.name}"] = ({k: v.get("status") for k, v in p["models"].items()} if p else
+                                   "NOT_YET_REGISTERED" if not (L.root / "SPEC.json").exists() else "NONE")
     return rep
 
 
@@ -580,10 +617,12 @@ def _report_text(r: dict) -> str:
     led = r["research_ledger"]
     led_s = (", ".join(f"{k.split('_')[0]} {v}" for k, v in sorted(led.items())) if isinstance(led, dict) else led)
     share = (lambda x: f"{100 * x:.2f}%" if isinstance(x, (int, float)) else "n/a")
+    extra = "".join(f"; {k[7:]} " + (", ".join(f"{a.split('_')[0]} {b}" for a, b in sorted(v.items()))
+                                     if isinstance(v, dict) else str(v)) for k, v in r.items() if k.startswith("ledger_"))
     return (f"{r['session']}: acquisition {r['acquisition']} (returned {share(r['returned_share'])}, dated "
             f"{share(r['dated_share'])}); freeze {r['freeze_rows']} rows / {r['eligible']} eligible, on time "
             f"{r['published_on_time']}; shadow {'yes' if r['shadow_prediction'] else 'NO'}; ledger {led_s}; "
-            f"verify {'ok' if r['verify_ok'] else r['verify_ok']}")
+            f"verify {'ok' if r['verify_ok'] else r['verify_ok']}{extra}")
 
 
 # ---------------------------------------------------------------------- tick --
@@ -669,27 +708,36 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                 alert(level, "ACQUISITION_PENDING", str(ws),
                       f"session {ws} is not frozen yet ({why}; since {st['since']}). Freeze deadline "
                       f"{deadline:%d %b %H:%M} IST." + (f" Probe: {ptxt}." if ptxt else ""))
-        # 3. research ledger
-        plan = ledger_plan(cfg, cv, c, now)
-        led_state = state.setdefault("ledger", {"missed": {}, "failures": {}})
-        for m in plan["missed"]:
-            if m["session"] not in led_state["missed"]:
-                led_state["missed"][m["session"]] = {**m, "detected_at": now.isoformat()}
-                _append(cfg.state_root / "ledger_missed.jsonl", {**m, "detected_at": now.isoformat()})
-            alert("ALERT", "LEDGER_MISSED_PUBLICATION", m["session"],
-                  f"no research prediction for {m['session']} before its cutoff ({m['reason']}); none will be "
-                  f"created late. The formation is lost, not faked.")
-        lr = run_ledger(cfg, host, plan, now, dry_run=dry_run)
-        rep["ledger"] = {"due": plan["due"], **lr}
-        if lr.get("refused"):
-            alert("URGENT", "LEDGER_REFUSED", f"{now.date()}:{lr['refused']}",
-                  f"the research ledger was NOT run: {lr['refused']}. Frozen checkout or registration changed.")
-        elif lr.get("ran") and not lr.get("ok"):
-            for s in plan["due"]:
-                led_state["failures"][s] = led_state["failures"].get(s, 0) + 1
-                if led_state["failures"][s] >= 2:
-                    alert("ALERT", "LEDGER_RUN_FAILED", s, f"the research ledger failed twice for {s}; it retries "
-                          f"every tick until 10 min before the cutoff ({plan['cutoffs'].get(s)}).")
+        # 3. research ledgers (v3 first, then any extra frozen ledger)
+        rep["ledgers"], any_ran = {}, False
+        for L in cfg.ledgers:
+            plan = ledger_plan(cfg, L, cv, c, now)
+            st_l = state.setdefault("ledgers", {}).setdefault(L.name, {"missed": {}, "failures": {}})
+            for m in plan["missed"]:
+                if m["session"] not in st_l["missed"]:
+                    st_l["missed"][m["session"]] = {**m, "detected_at": now.isoformat()}
+                    _append(cfg.state_root / "ledger_missed.jsonl", {"ledger": L.name, **m,
+                                                                     "detected_at": now.isoformat()})
+                alert("ALERT", "LEDGER_MISSED_PUBLICATION", f"{L.name}:{m['session']}",
+                      f"no {L.name} research prediction for {m['session']} before its cutoff ({m['reason']}); none "
+                      f"will be created late. The formation is lost, not faked.")
+            lr = run_ledger(cfg, L, host, plan, now, dry_run=dry_run)
+            any_ran = any_ran or bool(lr.get("ran"))
+            rep["ledgers"][L.name] = {"due": plan["due"], **lr}
+            if lr.get("refused"):
+                alert("URGENT", "LEDGER_REFUSED", f"{L.name}:{now.date()}:{lr['refused']}",
+                      f"the {L.name} research ledger was NOT run: {lr['refused']}. Frozen checkout or registration "
+                      f"changed.")
+            elif lr.get("ran") and not lr.get("ok"):
+                for s_ in plan["due"]:
+                    st_l["failures"][s_] = st_l["failures"].get(s_, 0) + 1
+                    if st_l["failures"][s_] >= 2:
+                        alert("ALERT", "LEDGER_RUN_FAILED", f"{L.name}:{s_}", f"the {L.name} research ledger failed "
+                              f"twice for {s_}; it retries every tick until 10 min before the cutoff "
+                              f"({plan['cutoffs'].get(s_)}).")
+        rep["ledger"] = rep["ledgers"]["v3"]
+        lr = {"ran": any_ran}
+        led_state = state["ledgers"]["v3"]
         # 4. integrity
         chain_len = len(cs["chain"])
         ver = state.get("verify") or {}
@@ -703,11 +751,14 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                 alert("URGENT", "VERIFY_FAILED", f"{now.date()}:{chain_len}",
                       f"collector verify FAILED ({len(v['problems'])} problems, first: "
                       f"{(v['problems'] or ['?'])[0][:80]}). Nothing was repaired.")
-        audit = ledger_audit(cfg, cv, c)
-        rep["ledger_audit"] = audit
-        if not audit["ok"]:
-            alert("URGENT", "LEDGER_AUDIT_FAILED", ",".join(audit["problems"])[:80],
-                  f"research ledger audit: {', '.join(audit['problems'])[:200]}")
+        rep["ledger_audits"] = {}
+        for L in cfg.ledgers:
+            audit = ledger_audit(L, cv, c)
+            rep["ledger_audits"][L.name] = audit
+            if not audit["ok"]:
+                alert("URGENT", "LEDGER_AUDIT_FAILED", f"{L.name}:" + ",".join(audit["problems"])[:80],
+                      f"{L.name} research ledger audit: {', '.join(audit['problems'])[:200]}")
+        rep["ledger_audit"] = rep["ledger_audits"]["v3"]
         # 5. maturation
         rep["maturation"] = maturation(cfg)
         # 6. one report per session, once its prediction exists (or was missed) and verify covered its freeze
@@ -745,6 +796,8 @@ def main(argv=None) -> int:
     i.add_argument("--env-file", default=None)
     i.add_argument("--notify", default="telegram,local")
     i.add_argument("--intel-root", default=None)
+    i.add_argument("--extra-ledgers-json", default=None,
+                   help="JSON list of {name, module, root, code, expected{git_head, code_sha256, spec_sha256}, store_arg}")
     t = sub.add_parser("tick")
     t.add_argument("--state-root", required=True)
     t.add_argument("--dry-run", action="store_true")
@@ -759,7 +812,8 @@ def main(argv=None) -> int:
                    ledger_expected={"git_head": a.expected_ledger_head, "code_sha256": a.expected_code_sha256,
                                     "spec_sha256": a.expected_spec_sha256},
                    python=a.python, env_file=a.env_file, notify=tuple(x for x in a.notify.split(",") if x),
-                   start=a.start, intel_root=a.intel_root)
+                   start=a.start, intel_root=a.intel_root,
+                   extra_ledgers=json.loads(Path(a.extra_ledgers_json).read_text()) if a.extra_ledgers_json else None)
     elif a.cmd == "tick":
         out = tick(a.state_root, dry_run=a.dry_run)
     elif a.cmd == "status":

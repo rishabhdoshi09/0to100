@@ -140,8 +140,17 @@ R5b); the Holm adjustment over the family (already in the evaluation design)
 uses 8. R2b is recorded as measured and rejected before registration, so it does
 not enter the family.
 
-**Registration.** The successor code goes into a new module and spec
-(`research.prospective.shadow-research/4`), a new frozen checkout and a new
-ledger root (`/Users/apple/QuantTermResearch/shadow-research-v4`), run by the
-supervisor beside v3. Activation needs the owner's approval together with the
-supervisor. R2c's distinctness check is repeated on the registration freeze.
+**Registration, sequenced.**
+- **Spec v4 = R2c only** (`research/prospective/shadow_research_v4.py`, built
+  2 Dec): own module, closure identity (`research/prospective/code_identity.py`),
+  ledger root `/Users/apple/QuantTermResearch/shadow-research-v4`, run by the
+  supervisor beside v3 from its own frozen checkout. **Registration enforces
+  distinctness in code:** on the first freeze it predicts, Spearman(R2c, R2
+  formula) must be ≤ 0.9, or nothing is written. A live in-process check on the
+  1 Dec freeze and store gave 0.399, 700 names predicted, 26 s, no writes.
+- **R4b and R5b later (spec v5):** they depend on fundamentals whose real field
+  shapes are validated only at the fundamentals gate (7 Dec at the earliest),
+  and on F8/F2 (`fundamental_feature_definitions_2026-12-02.md`). Their outcomes
+  cannot exist before about March 2027, so registering after the gate is still
+  before any relevant outcome.
+- Activation of v4 needs the owner's approval together with the supervisor.

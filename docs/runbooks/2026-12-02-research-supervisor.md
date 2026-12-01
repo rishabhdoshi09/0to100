@@ -25,7 +25,8 @@ outside every evidence root.
 
 ## Evidence before activation
 
-- **Tests:** `tests/test_ops_supervisor.py` (11): on-time run through the view;
+- **Tests:** `tests/test_ops_supervisor.py` (12; the twelfth runs a second frozen
+  ledger, spec v4, beside v3): on-time run through the view;
   a freeze past its cutoff is missed and never predicted; nothing starts inside
   the margin; a moved or dirty ledger checkout is refused; escalation levels
   with a probe and once-per-level alerts; a Friday pending is URGENT only on
@@ -59,6 +60,13 @@ cd /Users/apple/QuantTermResearch/code-supervisor-<sha> && PYTHONPATH=$PWD $PY -
   --expected-code-sha256 060a61b38d19706588f1fde58f6ac5586f754f21d559258e38d3fbdb3de3473d \
   --expected-spec-sha256 <spec_sha256 from shadow-research/SPEC.json> \
   --python $PY --start 2026-12-02 --env-file /Users/apple/0to100/.env --notify telegram,local
+#   optional, with "approve research v4": the R2c ledger as an extra ledger. Freeze it at the same SHA and
+#   take its expected code hash from the frozen checkout itself:
+#   V4=/Users/apple/QuantTermResearch/code-research-v4-<sha>; git -C /Users/apple/0to100 worktree add --detach $V4 <sha>
+#   (cd $V4 && PYTHONPATH=$V4 $PY -c "from research.prospective import shadow_research_v4 as V; print(V.code_sha256(), V.spec_sha256())")
+#   then pass --extra-ledgers-json with [{"name": "v4", "module": "research.prospective.shadow_research_v4",
+#   "root": "/Users/apple/QuantTermResearch/shadow-research-v4", "code": "$V4", "store_arg": true,
+#   "expected": {"git_head": "<sha>", "code_sha256": "<printed>", "spec_sha256": "<printed>"}}]
 mkdir -p $ST/log
 # S3: one dry tick, then one message to prove the channel
 PYTHONPATH=$PWD $PY -m research.prospective.ops_supervisor tick --state-root $ST --dry-run

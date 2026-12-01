@@ -228,3 +228,42 @@ def test_dry_run_neither_runs_the_ledger_nor_sends(tmp_path):
     assert rep["ledger"]["would_run"] == ["2026-12-01"] and fake.ledger_calls() == []
     assert not (Path(state) / "state.json").exists() and (Path(state) / "state.dry_run.json").exists()
     assert not (tmp_path / "ledger" / "predictions").exists()
+
+
+def test_a_second_frozen_ledger_runs_beside_v3_with_its_own_identity_and_view(tmp_path, monkeypatch):
+    """Spec v4 (R2c) as an extra ledger: own module, root, expected identity, --store-root to the real collector."""
+    from research.prospective import shadow_research_v4 as V
+    from tests.test_shadow_research_v4 import _window
+    monkeypatch.setattr(V, "code_sha256", lambda: "e" * 64)
+    monkeypatch.setattr(V, "returns_window", lambda root, s, isins: _window("independent"))
+    c = _collector(tmp_path)
+    for sub in ("missed", "outcomes", "receipts/official", "receipts/ref", "log"):
+        (c / sub).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "shadow" / "predictions").mkdir(parents=True)
+    state = tmp_path / "supervisor"
+    S.init(state, collector_root=c, collector_code=tmp_path, shadow_root=tmp_path / "shadow",
+           ledger_root=tmp_path / "ledger", ledger_code=tmp_path, python="python",
+           ledger_expected={"git_head": HEAD, "code_sha256": R.code_sha256(), "spec_sha256": R.spec_sha256()},
+           env_file=None, notify=("telegram",), start="2026-12-01",
+           extra_ledgers=[{"name": "v4", "module": "research.prospective.shadow_research_v4", "root": tmp_path / "v4",
+                           "code": tmp_path, "store_arg": True,
+                           "expected": {"git_head": HEAD, "code_sha256": "e" * 64, "spec_sha256": V.spec_sha256()}}])
+    fake = FakeRun()
+    real = fake.__call__
+
+    def run(cmd, **kw):
+        if "research.prospective.shadow_research_v4" in cmd:
+            fake.calls.append((list(cmd), kw))
+            croot, out = cmd[cmd.index("--collector-root") + 1], cmd[cmd.index("--out-root") + 1]
+            assert cmd[cmd.index("--store-root") + 1] == str(c)
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(V.run(croot, out, store_root=c, now=fake.now)), "")
+        return real(cmd, **kw)
+    host = FakeHost(fake)
+    host.run = run
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-02", 21))
+    assert rep["ledgers"]["v3"]["ok"] and rep["ledgers"]["v4"]["ok"]
+    assert (tmp_path / "v4" / "predictions" / "2026-12-02.json").exists()
+    assert json.loads((tmp_path / "v4" / "SPEC.json").read_text())["registration_distinctness"]["rank_corr_with_r2"] <= 0.9
+    rep2, n2 = tick(state, host, at("2026-12-02", 21, 15))
+    assert "SESSION_REPORT" in rep2["alerts"] and "v4 R2c PREDICTED" in n2.sent[-1]["text"]
