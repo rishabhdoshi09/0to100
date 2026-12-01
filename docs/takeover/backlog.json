@@ -417,11 +417,26 @@
    "next_task": "Owner decision D9 (S2 / S2-F / keep S0; S0-R re-base lever; S-LT)."
   },
   {
+   "id": "C-COLLECTOR-MASTER-DIAG",
+   "workstream": "C",
+   "status": "OPEN_NEXT_REDEPLOY",
+   "notes": "1 Dec: 13 ticks (16:44-19:49 IST) PENDING MASTER_UNAVAILABLE:TRANSPORT, success at 20:58; the acquisition receipt drops the client's redacted exception text, so DNS / connect / read-timeout cannot be told apart.",
+   "next_task": "Keep the redacted exception text in the pending reason and tick log; bundle with the 2027-calendar redeploy (~15 Dec); test first."
+  },
+  {
+   "id": "C-SHADOW-UPSTOX-IDENTITY",
+   "workstream": "C",
+   "status": "OPEN_NEXT_SHADOW_ROOT",
+   "notes": "Review 1 Dec: shadow_upstox.py code identity hashes only its own file, not shadow.py (same defect class as R-LEDGER-IDENTITY). The registered in-tick shadow spec cannot change without a new shadow root.",
+   "next_task": "Adopt the closure identity at the next collector redeploy that starts a new shadow root; record the old root's narrow identity as a known limitation."
+  },
+  {
    "id": "R-LEDGER-IDENTITY",
    "workstream": "R",
-   "status": "FIXED_BEFORE_FIRST_RUN",
+   "status": "REGISTERED",
    "notes": "shadow_research code_sha256 covered shadow_research.py only; now the ast-derived first-party import closure (ca1562f3), recorded in SPEC.json. Independent review 1 Dec: parent-package __init__ files and relative imports escaped the closure (9 executed files, e.g. product/__init__.py -> product/gather.py); fixed by following every dotted prefix, checked against sys.modules of a fresh interpreter; the closure is now ~537 files (per-file parse memoized on stat). The interpreter and numpy/pandas/scipy versions are recorded (not hashed). Frozen research checkouts code-research-c5ef6b12 (spec v2) and code-research-c1148a17 (narrow hash) are superseded before any run.",
-   "next_task": "Frozen checkout at the CI-green identity fix; first production run (registration) at the 1 Dec 19:50 check."
+   "next_task": "None: registered 1 Dec 22:52 IST from /Users/apple/QuantTermResearch/code-research-67413c82 (67413c82, CI 5/5 on both branches; code 060a61b3, spec 440ae98d, 537 files); root /Users/apple/QuantTermResearch/shadow-research. Run only from that checkout.",
+   "registered": "2026-12-01 22:52 IST"
   }
  ],
  "active_services": {

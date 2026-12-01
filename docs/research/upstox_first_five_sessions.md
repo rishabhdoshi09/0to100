@@ -9,13 +9,17 @@
   run by the scheduled evening checks, after the freeze and before 09:15 IST,
   **from the frozen checkout named below and nothing else**, so that its
   registered code hash stays fixed:
-  - research ledger code: `/Users/apple/QuantTermResearch/code-research-c1148a17`
-    (detached at c1148a17, CI 5/5 green; spec `research.prospective.shadow-research/3`,
-    spec sha256 `440ae98db82b11bf…`, code sha256 `edfc221cbfcabccf…`), created
-    1 Dec 14:30 IST.
-  - `/Users/apple/QuantTermResearch/code-research-c5ef6b12` was created at
-    12:53 IST with spec **v2**, before v3 landed. It has never run and must
-    **not** be used: v3 was registered before the ledger's first production run.
+  - research ledger code: `/Users/apple/QuantTermResearch/code-research-67413c82`
+    (detached at 67413c82, CI green on that exact SHA; spec
+    `research.prospective.shadow-research/3`). Its code identity is the
+    whole first-party import closure (about 537 files, parent packages
+    included), recorded in `SPEC.json` at registration with the interpreter
+    and numpy/pandas/scipy versions.
+  - **Superseded, never run, do not use:** `code-research-c5ef6b12` (spec
+    v2) and `code-research-c1148a17` (its code hash covered
+    `shadow_research.py` alone; the independent review of 1 Dec found the
+    narrow hash and then 9 executed files missing from the first closure fix).
+    Deleting them is left to the owner.
 
 **A session passes when:**
 - the source receipt is SESSION (returned ≥ 98%, dated ≥ 97%, clock trusted);
@@ -30,8 +34,58 @@ sessions pass.
 
 | Session | Acquisition | Freeze / publication | Shadow | Research ledger | Official close (prev. session) | verify | Notes |
 | --- | --- | --- | --- | --- | --- | --- | --- |
-| 2026-12-01 | | | | | n/a (first live session) | | |
+| 2026-12-01 | **SESSION** at 20:58 IST: 8 requests; 3,005 asked, 100% returned, 3,003 dated (99.93%), 2 undated, 8 no-trade; clock skew 0.35 s. Before that, 13 ticks (16:44–19:49) were PENDING `MASTER_UNAVAILABLE:TRANSPORT` (see known issues) | FREEZE seq 0: 2,627 rows, 739 eligible; published 20:59, on time (deadline 09:00 2 Dec) | Written 20:58 with its receipt; learner INACTIVE (expected) | **Registered 22:52** from `code-research-67413c82` (code `060a61b3…`, spec `440ae98d…`, 537 files): R2 PREDICTED (700 ranked, 5 in book); R1, R3, R4, R5 FEATURES_UNAVAILABLE (no intel root, as planned); an immediate re-run reported `already` with the identity check passing | n/a (first live session) | ok (chain 1) | **PASS.** Adjacency SEED_BOUNDARY (expected for the first live session). CA rotation 150 per tick, 1 flagged. The host clamshell-slept on battery 19:56–20:46 (charger off), which explains the 69-minute tick gap. The 19:50 check fired into a session that had lost its computer at 15:26, so it ran at 22:20 in a new session |
 | 2026-12-02 | | | | | | | |
 | 2026-12-03 | | | | | | | |
 | 2026-12-04 | | | | | | | |
 | 2026-12-07 | | | | | | | |
+
+## Known issues (found in the checks; fixed only at the next collector redeploy)
+
+- **Master download failures are not diagnosable.** On 1 Dec the instrument
+  master failed with `TRANSPORT` on 13 consecutive ticks (16:44–19:49) and
+  succeeded at 20:58. The acquisition receipt keeps only the error code: the
+  client's redacted exception text (DNS, connect, read timeout on a
+  multi-megabyte file) is dropped. The 09:00 deadline was never at risk on
+  1 Dec, but a failure lasting into the morning would cost a session. Fix:
+  keep the redacted text in the pending reason and the tick log. Bundle it with
+  the 2027-calendar redeploy (about 15 Dec); a frozen collector is not changed
+  for diagnostics alone.
+- **The in-tick shadow ledger's code identity is narrow.**
+  `shadow_upstox.py` hashes only its own file and not `shadow.py` (same class
+  as the research ledger's defect fixed in 67413c82). Its registered spec
+  cannot change without a new shadow root, so the fix waits for a redeploy
+  that starts a new shadow root; until then its identity covers less than it
+  claims.
+
+## Evening check procedure (self-contained; any session can run it)
+
+Run after 19:50 IST on each session day. Read-only on the collector; the only
+write outside the repo is the research ledger.
+
+```bash
+R=/Users/apple/QuantTermResearch/prospective-upstox
+PY=/Users/apple/0to100/.venv/bin/python
+D=2026-12-0X            # the session being checked
+# 1. host and service
+date; pmset -g batt | sed -n 2p; launchctl list | grep prospective-upstox
+pmset -g log | grep -E "^$D .*(Sleep|Wake) " | tail     # sleeps explain tick gaps
+# 2. acquisition, freeze, publication, shadow, official close, reference
+cat $R/status.json; cat $R/chain.jsonl
+grep '"pending": \[[^]]' $R/log/ticks-*.jsonl | tail -3   # e.g. MASTER_UNAVAILABLE:TRANSPORT
+ls $R/receipts/source $R/receipts/publish $R/receipts/official $R/receipts/ref
+ls /Users/apple/QuantTermResearch/shadow-upstox/predictions /Users/apple/QuantTermResearch/shadow-upstox/receipts
+# 3. integrity (frozen collector code)
+cd /Users/apple/QuantTermResearch/code-34ebdbb1 && $PY -m research.prospective.upstox_collector verify --root $R
+$PY -m research.prospective.upstox_collector ca-lag --root $R
+# 4. research ledger, ONLY from the frozen checkout, before 09:15 IST next session
+cd /Users/apple/QuantTermResearch/code-research-67413c82 && env -u QT_SOURCE_ALLOW -u QT_RUNTIME_ROOT \
+  PYTHONPATH=$PWD nice -n 10 $PY -m research.prospective.shadow_research run \
+  --collector-root $R --out-root /Users/apple/QuantTermResearch/shadow-research
+```
+
+Then fill the session's row (counts and statuses only: the repository is
+public, so no raw values), commit in `/Users/apple/QuantTermResearch/dev-alpha-research`,
+push to both `claude/takeover-20261129` and `claude/alpha-research-20261201`,
+and wait for every CI workflow on that exact SHA (the workflows cancel
+in-progress runs, so do not push twice while one is running).
