@@ -202,3 +202,45 @@ def test_registration_records_the_closure_and_refuses_a_changed_dependency(tmp_p
     monkeypatch.setattr(R, "code_sha256", lambda root=None: "f" * 64)
     with pytest.raises(ValueError, match="different spec or code"):
         R.run(c, tmp_path / "ledger", now=EVENING("2026-12-02"))
+
+
+
+def test_code_identity_covers_every_module_actually_loaded():
+    """Review 1 Dec: parent-package __init__ files escaped the static closure. Checked against what a fresh
+    interpreter really loads after importing the ledger and every module it imports lazily."""
+    import subprocess
+    import sys
+    code = ("import json, sys, pathlib\n"
+            "import research.prospective.shadow_research as R\n"
+            "import research.sources.upstox_fundamentals, research.learning.features, research.harness\n"
+            "root = R._REPO\n"
+            "files = sorted({str(pathlib.Path(m.__file__).resolve().relative_to(root)) for m in list(sys.modules.values())\n"
+            "    if getattr(m, '__file__', None) and pathlib.Path(m.__file__).resolve().is_relative_to(root)})\n"
+            "print(json.dumps(files))\n")
+    out = subprocess.run([sys.executable, "-c", code], cwd=R._REPO, capture_output=True, text=True, check=True)
+    loaded = set(json.loads(out.stdout.strip().splitlines()[-1]))
+    assert loaded and loaded <= set(R.code_closure()), sorted(loaded - set(R.code_closure()))
+
+
+def test_relative_imports_and_parent_packages_are_followed(tmp_path):
+    pkg = tmp_path / "research" / "prospective"
+    pkg.mkdir(parents=True)
+    (tmp_path / "research" / "__init__.py").write_text("")
+    (pkg / "__init__.py").write_text("")
+    (pkg / "shadow_research.py").write_text("from .helper import f\nfrom ..other import g\n")
+    (pkg / "helper.py").write_text("")
+    (tmp_path / "research" / "other.py").write_text("")
+    assert set(R.code_closure(tmp_path)) == {"research/__init__.py", "research/prospective/__init__.py",
+                                              "research/prospective/shadow_research.py",
+                                              "research/prospective/helper.py", "research/other.py"}
+    # the per-file parse cache must never hide an edit: a new import shows up at once
+    (pkg / "helper.py").write_text("import research.late\n")
+    (tmp_path / "research" / "late.py").write_text("")
+    assert "research/late.py" in R.code_closure(tmp_path)
+
+
+def test_registration_records_the_environment(tmp_path):
+    c = _collector(tmp_path)
+    R.run(c, tmp_path / "ledger", now=EVENING("2026-12-01"))
+    env = json.loads((tmp_path / "ledger" / "SPEC.json").read_text())["environment"]
+    assert env["python"] and env["numpy"] and env["pandas"]

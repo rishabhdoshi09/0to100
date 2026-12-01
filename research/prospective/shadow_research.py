@@ -35,6 +35,7 @@ imputed into a decision.
 from __future__ import annotations
 
 import ast
+import functools
 import gzip
 import hashlib
 import json
@@ -135,24 +136,65 @@ def _module_file(root: Path, name: str) -> Path | None:
     return p / "__init__.py" if (p / "__init__.py").is_file() else None
 
 
+@functools.lru_cache(maxsize=8192)
+def _imports(path: str, mtime_ns: int, ctime_ns: int, size: int) -> tuple:
+    """``(level, module, names)`` of every import statement in one file. Memoized on the file's stat, so an
+    unchanged file is parsed once per process and a changed one is always re-parsed (the closure is ~540
+    files once parent packages are followed; parsing them on every hash cost ~4 s)."""
+    out = []
+    for node in ast.walk(ast.parse(Path(path).read_bytes())):
+        if isinstance(node, ast.ImportFrom):
+            out.append((node.level, node.module or "", tuple(a.name for a in node.names)))
+        elif isinstance(node, ast.Import):
+            out.extend((0, a.name, ()) for a in node.names)
+    return tuple(out)
+
+
+def _prefixes(name: str) -> list[str]:
+    parts = name.split(".")
+    return [".".join(parts[:i]) for i in range(1, len(parts) + 1)]
+
+
 def code_closure(root: Path | None = None) -> list[str]:
     """Every first-party module the ledger process can execute: the transitive imports of this module,
     read from the SOURCE (``ast``), each resolved to a file under the repository root. Third-party packages
-    do not resolve there and are excluded. Mechanical, so no dependency can be left out by judgment."""
+    do not resolve there and are excluded. Mechanical, so no dependency can be left out by judgment.
+
+    Importing ``a.b.c`` executes ``a/__init__.py`` and ``a/b/__init__.py`` too, so every dotted prefix is
+    followed; relative imports are resolved against the importing module's package (review 1 Dec).
+    ``test_code_identity_covers_every_module_actually_loaded`` checks the result against ``sys.modules``."""
     root = Path(root) if root is not None else _REPO
     seen: dict[str, None] = {}
-    todo = ["research.prospective.shadow_research"]
+    todo = _prefixes("research.prospective.shadow_research")
     while todo:
-        f = _module_file(root, todo.pop())
+        name = todo.pop()
+        f = _module_file(root, name)
         if f is None or str(f) in seen:
             continue
         seen[str(f)] = None
-        for node in ast.walk(ast.parse(f.read_bytes())):
-            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
-                todo += [node.module] + [f"{node.module}.{a.name}" for a in node.names]
-            elif isinstance(node, ast.Import):
-                todo += [a.name for a in node.names]
+        package = name if f.name == "__init__.py" else name.rpartition(".")[0]
+        st = f.stat()
+        for level, module, names in _imports(str(f), st.st_mtime_ns, st.st_ctime_ns, st.st_size):
+            if level:
+                parts = package.split(".") if package else []
+                mod = ".".join(parts[:len(parts) - (level - 1)] + ([module] if module else []))
+            else:
+                mod = module
+            if mod:
+                todo += _prefixes(mod) + [f"{mod}.{n}" for n in names]
     return sorted(str(Path(f).relative_to(root)) for f in seen)
+
+
+def environment() -> dict:
+    """Interpreter and numerical-library versions, RECORDED (not hashed): a venv change is visible in audit."""
+    import platform
+    env = {"python": platform.python_version(), "numpy": np.__version__, "pandas": pd.__version__}
+    try:
+        import scipy
+        env["scipy"] = scipy.__version__
+    except ImportError:
+        env["scipy"] = None
+    return env
 
 
 def code_sha256(root: Path | None = None) -> str:
@@ -248,7 +290,7 @@ def predict(freeze: dict, freeze_sha: str, *, now: datetime, as_of: datetime, in
                        "rows": [{"isin": i, "rank": round(float(ok[i]), 6), "p_beat": round(0.5 + 0.2 * (ok[i] - 0.5), 6),
                                  "in_book": i in top} for i in ok.index]}
     return {"schema": SPEC["schema"], "spec_sha256": spec_sha256(), "code_sha256": code_sha256(),
-            "freeze_session": freeze["session"], "freeze_sha256": freeze_sha, "computed_at": now.isoformat(),
+            "environment": environment(), "freeze_session": freeze["session"], "freeze_sha256": freeze_sha, "computed_at": now.isoformat(),
             "features_as_of": as_of.isoformat(), "outcomes_present_at_prediction": sorted(outcomes_present),
             "eligible": sum(1 for r in freeze["rows"] if r.get("eligible")), "models": models}
 
@@ -271,7 +313,7 @@ def run(collector_root, out_root, *, intel_root=None, now: datetime | None = Non
     spec_path = oroot / "SPEC.json"
     if not spec_path.exists():
         spec_path.write_text(json.dumps({"spec": SPEC, "spec_sha256": spec_sha256(), "code_sha256": code_sha256(),
-                                         "code_closure": code_closure()},
+                                         "code_closure": code_closure(), "environment": environment()},
                                         indent=1, sort_keys=True))
     else:
         reg = json.loads(spec_path.read_text())

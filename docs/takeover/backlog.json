@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-11-30 (cycle 8: Upstox token live; Upstox-only pilot measured; A2-b collector prepared, not deployed)",
+ "updated": "2026-12-01 (cycle 13: Upstox collector live; research ledger frozen checkout; D9 structure re-run Upstox-only)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -128,8 +128,8 @@
   {
    "id": "O1-ACTIVATE-COLLECTOR",
    "workstream": "C",
-   "status": "PAUSED_SOURCE_PERMISSION",
-   "next_task": "Verify Monday 30 Nov evening freeze, Tuesday h=1 maturation and verify; 5-session soak.",
+   "status": "SUPERSEDED_BY_A2B",
+   "next_task": "None while D2 is unresolved: the NSE collector stays booted out (plist, code and root untouched); the Upstox collector replaces it.",
    "notes": " Paused 30 Nov 10:16:47 (NSE automated access unresolved); record /Users/apple/QuantTermResearch/jobs/collector_pause_20261130.json."
   },
   {
@@ -156,7 +156,7 @@
    "workstream": "C",
    "status": "DATED",
    "due": "2026-12-31",
-   "next_task": "Add NSE 2027 holiday circular to data/nse_holidays.json and the verified manifest when published."
+   "next_task": "Add NSE 2027 holiday circular to data/nse_holidays.json and the verified manifest when published. Upstox calendar check task trig_01LaiPWNb7uThwuHoVTABpsu on 15 Dec (needs a small collector redeploy)."
   },
   {
    "id": "O6-PRODUCTION-RECOVERY",
@@ -369,9 +369,9 @@
   {
    "id": "P3-CORE-ACTIVE-ASSESSMENT",
    "workstream": "D",
-   "status": "DOCUMENTED",
+   "status": "SUPERSEDED_BY_D9_RERUN",
    "notes": "docs/research/core_active_assessment_2026-11-30.md: no-skill structures, 2015-19 and 2020-25. Approved S0 trails the Nifty 500 proxy by 8.3-8.9 pp/yr (57-63% cash); the only core allowed today (10% ETF) recovers ~1 pp; a 50% core cuts it to 0.5-4 pp but drawdowns reach -29% to -38%.",
-   "next_task": "Owner decision (advice only): ETF exemption from the 10% name cap, a core risk rule and a core weight; nothing changed."
+   "next_task": "See D9-STRUCTURE-RERUN."
   },
   {
    "id": "S1-SOURCE-PERMISSION-REGISTRY",
@@ -404,20 +404,36 @@
   {
    "id": "A2B-UPSTOX-COLLECTOR",
    "workstream": "C",
-   "status": "PREPARED_NOT_DEPLOYED",
-   "notes": "research/prospective/upstox_collector.py (schema prospective-eod-upstox/1; never pooled with prospective-eod/1): quotes OHLC 1d for ~3,015 ordinary keys (7 req), bar dated the session only, calendar adjacency + Upstox Nifty 50 confirmation before maturity, CA rotation <=150/tick, seed bulk only with --owner-approved-seed. 13 synthetic tests; real rehearsal 30 Nov (ephemeral root /Users/apple/QuantTermResearch/rehearsal-upstox-20261130): 3,015/3,015 answered, 3,012 dated, skew 0.16 s, freeze 2,643 rows, verify ok, 141 MB peak. Template deploy/launchd/com.quantterm.research.prospective-upstox.plist NOT loaded.",
-   "next_task": "Gates U3 (1 Dec follow-up), U4 exact-SHA CI, then owner words U6 'approve A2-b collector' and U7 'approve Upstox seed'."
+   "status": "DEPLOYED",
+   "notes": "research/prospective/upstox_collector.py (schema prospective-eod-upstox/1; never pooled with prospective-eod/1): quotes OHLC 1d for ~3,015 ordinary keys (7 req), bar dated the session only, calendar adjacency + Upstox Nifty 50 confirmation before maturity, CA rotation <=150/tick, seed bulk only with --owner-approved-seed. 13 synthetic tests; real rehearsal 30 Nov (ephemeral root /Users/apple/QuantTermResearch/rehearsal-upstox-20261130): 3,015/3,015 answered, 3,012 dated, skew 0.16 s, freeze 2,643 rows, verify ok, 141 MB peak. Template deploy/launchd/com.quantterm.research.prospective-upstox.plist NOT loaded. | DEPLOYED 1 Dec 12:42 IST: launchd com.quantterm.research.prospective-upstox, frozen code /Users/apple/QuantTermResearch/code-34ebdbb1 (official-close exit, A3), root /Users/apple/QuantTermResearch/prospective-upstox (seed 3,007 req, 0 errors, 261 sessions, verify ok), shadow ledger /Users/apple/QuantTermResearch/shadow-upstox, no intel flags.",
+   "next_task": "Five-session checks 1,2,3,4,7 Dec 19:50 IST (docs/research/upstox_first_five_sessions.md); intel capabilities one at a time only after all five pass.",
+   "deployed": "2026-12-01 12:42 IST"
+  },
+  {
+   "id": "D9-STRUCTURE-RERUN",
+   "workstream": "D",
+   "status": "DONE_REVIEW_PENDING",
+   "notes": "Upstox-only index model (prereg 1e3ee99f, amendment 51b05dea, results 39b90dcc; docs/research/d9_structure_rerun_results_2026-12-01.md). Best no-skill case: S0 trails the Nifty 500 proxy by 4.4 / 9.3 / 8.8 pp/yr (2015-19 / 2020-25 / 2005-26), 3.7-11.0 on every sensitivity row; S2 -0.8 / -2.3 / -2.3. Pre-fix stock-level figures withdrawn (NSE inputs, D2). 6 Upstox requests.",
+   "next_task": "Independent review; then owner decision D9 (S2 / S2-F / keep S0; S0-R re-base lever; S-LT)."
+  },
+  {
+   "id": "R-LEDGER-IDENTITY",
+   "workstream": "R",
+   "status": "FIXED_BEFORE_FIRST_RUN",
+   "notes": "shadow_research code_sha256 covered shadow_research.py only; now the ast-derived first-party import closure (ca1562f3), recorded in SPEC.json. Independent review 1 Dec: parent-package __init__ files and relative imports escaped the closure (9 executed files, e.g. product/__init__.py -> product/gather.py); fixed by following every dotted prefix, checked against sys.modules of a fresh interpreter; the closure is now ~537 files (per-file parse memoized on stat). The interpreter and numpy/pandas/scipy versions are recorded (not hashed). Frozen research checkouts code-research-c5ef6b12 (spec v2) and code-research-c1148a17 (narrow hash) are superseded before any run.",
+   "next_task": "Frozen checkout at the CI-green identity fix; first production run (registration) at the 1 Dec 19:50 check."
   }
  ],
  "active_services": {
-  "com.quantterm.research.prospective": {
-   "activated": "2026-11-29 ~19:50 IST by owner approval",
-   "code": "/Users/apple/QuantTermResearch/code-2804934b",
-   "root": "/Users/apple/QuantTermResearch/prospective",
-   "config_sha256": "8b79945b51138ed909769d1a1808c142ade1415eeb422eebc53d936e5f07eec8",
-   "first_session": "2026-11-30",
-   "first_tick": "exit 0, no errors",
-   "upgraded": "2026-11-29 21:09 IST (owner approved)"
+  "com.quantterm.research.prospective-upstox": {
+   "activated": "2026-12-01 12:42 IST (owner-approved after gates A1-A3)",
+   "code": "/Users/apple/QuantTermResearch/code-34ebdbb1",
+   "root": "/Users/apple/QuantTermResearch/prospective-upstox",
+   "shadow": "/Users/apple/QuantTermResearch/shadow-upstox",
+   "first_session": "2026-12-01"
+  },
+  "com.quantterm.research.prospective (NSE)": {
+   "state": "BOOTED OUT 2026-11-30 10:17 IST (D2: NSE ToU); plist/code/root untouched; verified not loaded 1 Dec 15:30 IST"
   }
  },
  "release_evidence": {
