@@ -195,6 +195,74 @@ It measures:
   apart;
 - whether the 30 Nov candle is served by morning.
 
+## Morning validation, 1 Dec 2026 (A1–A3): results
+
+All requests were read-only and bounded. Raw responses are kept outside the
+repository (`/Users/apple/QuantTermResearch/upstox-pilot-20261130/closecheck`).
+Every number below is measured; nothing in it is inferred.
+
+**A1: candle, quote and restatement (07:31 IST)**
+- The 30 Nov daily candle was served by 07:31.
+- Quote = candle exactly on 8 of 8 large names.
+- Re-fetching about 13,750 sessions gave 0 restatements.
+
+**A2: reference and spot checks (07:32)**
+- Five sampled names had candle minus evening bar compared field by field:
+  - two closes differ (+37 bp, −137 bp);
+  - one open differs (−126 bp);
+  - all highs, lows and volumes are equal.
+- Reference confirmation does not apply on an unseeded test root.
+
+**A3: closing semantics (09:16, 28 requests: 7 full quotes, 1 OHLC, 20 CA)**
+
+Pre-set threshold, recorded at 08:15 before any data:
+- **Immaterial** if ≥ 99% of names are equal or explained by a verified action
+  AND the median difference is ≤ 5 bp.
+- **Otherwise material:** a correction is required before deployment.
+
+| Measure | Result |
+| --- | --- |
+| Session identity | The v3 full quote carries `ohlc.ts` (IST midnight of the quote's session). 2,984 of 2,998 quotes were dated 1 Dec. **14 had not rolled** (dated 30 Nov, last trade 30 Nov; 12 BE, 1 BZ, 1 EQ). Their `prev_close_price` names an older session, so they are refused |
+| `ohlc.ts` ≠ "traded today" | 517 quotes were dated 1 Dec although their last trade was 30 Nov. The date says which session's state the quote carries, not that the name traded |
+| Evening close vs `prev_close_price` | Of 2,983 correctly dated names: **1,586 equal (53.2%); 1,397 differ, median 33.6 bp** (quartiles 13.9 / 66.1 bp, 99th pct 384 bp, max 796 bp); signs balanced (45.7% official above). 0 explained by a verified action (20 checked). **MATERIAL by the pre-set threshold** |
+| Structure | Equal share by turnover decile: 98.3% in the most liquid decile, 23–33% in deciles 2–5 (median gap 16–26 bp), 48% in the least liquid. EQ 53.6%, BE 42.7%, BZ 68.8% |
+| Is `prev_close_price` the exchange close Upstox serves? | **16 of 16 correctly dated names checked:** `prev_close_price` = Upstox's 30 Nov daily candle close exactly. This is 4 spot names plus 12 drawn at random (fixed seed) across turnover deciles: 8 that differ and 4 equal. The fifth spot name was an unrolled BE quote: excluded, and the tool's check fixed to apply the session filter |
+| Rest of the evening bar | On all 16, the evening open, high, low and volume equal the candle's exactly. **The only differing field is the close.** The only open discrepancy seen (A2) is a BE name; BE/BZ are never eligible |
+| `prev_ohlc` (OHLC endpoint) | Null on all 500 sampled at 09:16, as at 20:07 on 30 Nov. **It is not a source** of the official bar. A missed evening can therefore not be recovered from it |
+| Index | Index quotes carry no `prev_close_price` (null), and `reference_price` is 0.0 for every equity at 09:16. The reference-index session check cannot use them |
+| Corporate actions near the largest gaps | 18 lists (the 14 most negative and 4 most positive gaps, −796 to +581 bp): none has an action near 1 Dec, and none lists a future ex-date (latest 5 Nov). The large gaps are not base adjustments, as far as Upstox's own lists show |
+| **Unmeasured** | (1) Whether Upstox lists an action by its ex-date (timeliness). (2) Whether `prev_close_price` is dividend-adjusted on an ex-date. No name with a 1 Dec ex-date was found within budget. Neither is assumed: see the collector's design below |
+
+**Provider limitation vs QuantTerm defect**
+- **Provider (documented, not a defect):** the evening quote's close is the last
+  traded price. The exchange's close appears only as the next session's
+  `prev_close_price`. Index quotes carry no previous close.
+- **QuantTerm defect (fixed before deployment):**
+  - the collector used the last-trade close as the exit price;
+  - the close-check tool counted one unrolled quote (fixed, with a test).
+
+**Collector correction (official-close exit):**
+- **What changes:**
+  - outcomes exit at `prev_close_price`, read the next session into a
+    write-once receipt that `verify` re-derives from raw;
+  - features keep the evening values, as observed at the freeze.
+- **What stays UNRESOLVED, never the last trade:**
+  - names with no official close;
+  - unrolled quotes;
+  - implausible values (> 20% from the evening close);
+  - names whose next session is an ex-date.
+- **Unmeasured points (timeliness, dividend adjustment):**
+  - maturity waits for corporate-action lists fetched several sessions after
+    the exit's next session;
+  - the collector measures how late lists show new events.
+- **Review:** independently reviewed (`docs/audits/2026-12-01-official-close-review.md`).
+
+**Known limitation, not a defect:** seeded history comes from daily candles,
+which carry the exchange close. Live features use the evening last-trade close.
+Returns are never formed across the boundary (SEED_BOUNDARY), but multi-month
+features mix the two closing definitions. A later feature-spec version can use
+the captured official closes.
+
 ## What this means
 
 **For the qualified-history plan:**

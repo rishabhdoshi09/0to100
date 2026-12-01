@@ -170,14 +170,20 @@ def ohlc_semantics(bars: Mapping[str, Mapping], full_quotes: Mapping, ohlc_data:
     return out
 
 
-def candle_semantics(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping], full_quotes: Mapping) -> dict:
-    """The reference receipt's spot checks hold candle minus evening per field: is the candle close official?"""
+def candle_semantics(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping], full_quotes: Mapping,
+                     expected_next: str | None = None) -> dict:
+    """The reference receipt's spot checks hold candle minus evening per field: is the candle close official?
+
+    Only quotes dated ``expected_next`` count: an unrolled quote's prev_close names an older session."""
     full = _by_token(full_quotes)
     out = {"checked": 0, "candle_equals_official": 0, "evening_equals_official": 0}
     for chk in ref_checks:
         key = f"NSE_EQ|{chk.get('isin')}"
-        official = (full.get(key) or {}).get("prev_close_price")
+        q = full.get(key) or {}
+        official = q.get("prev_close_price")
         if "close_diff" not in chk or key not in bars or official is None:
+            continue
+        if expected_next is not None and _quote_session(q) != expected_next:
             continue
         out["checked"] += 1
         evening = float(bars[key]["close"])
@@ -286,7 +292,7 @@ def main(argv: Iterable[str] | None = None) -> int:
     bars = stored_bars(a.collector_root, a.session)
     from research.prospective.upstox_collector import UpstoxStore
     ref = UpstoxStore(Path(a.collector_root)).ref_receipt(date.fromisoformat(a.session)) or {}
-    result["candle_vs_official"] = candle_semantics(bars, ref.get("checks") or [], quotes)
+    result["candle_vs_official"] = candle_semantics(bars, ref.get("checks") or [], quotes, expected_next=str(nxt))
     result["reference"] = reference_check(quotes, UpstoxStore(Path(a.collector_root)).source_receipt(
         date.fromisoformat(a.session)) or {}, ref_key, str(nxt))
     extra = 0

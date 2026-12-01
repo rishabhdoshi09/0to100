@@ -104,3 +104,14 @@ def test_reference_index_previous_close_against_the_stored_evening_close():
     out = K.reference_check(q, rec, "NSE_INDEX|Nifty 50", "2026-12-01")
     assert out == {"prev_close_minus_evening": 0.5, "quote_session": "2026-12-01", "dated_next": True}
     assert K.reference_check({}, rec, "NSE_INDEX|Nifty 50", "2026-12-01")["prev_close_minus_evening"] is None
+
+
+def test_candle_semantics_ignores_quotes_from_another_session():
+    """A3, 1 Dec: one spot name's quote had not rolled to the next session; its prev_close named an older one."""
+    bars = {"NSE_EQ|A": {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5, "volume": 100.0}}
+    checks = [{"isin": "A", "close_diff": 0.0}]
+    stale = {"a": {"instrument_token": "NSE_EQ|A", "prev_close_price": 10.2, "ohlc": {"ts": _ts("2026-11-30", 0, 0)}}}
+    assert K.candle_semantics(bars, checks, stale, expected_next="2026-12-01")["checked"] == 0
+    fresh = {"a": {"instrument_token": "NSE_EQ|A", "prev_close_price": 10.5, "ohlc": {"ts": _ts("2026-12-01", 0, 0)}}}
+    assert K.candle_semantics(bars, checks, fresh, expected_next="2026-12-01") == {
+        "checked": 1, "candle_equals_official": 1, "evening_equals_official": 1}
