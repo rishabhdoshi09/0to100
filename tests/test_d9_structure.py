@@ -52,7 +52,7 @@ def test_fill_share_scales_deployment():
 
 def _legs(n=505, ew=0.0004, mkt=0.0004):
     idx = pd.bdate_range("2015-01-01", periods=n)
-    return {"n50": pd.Series(mkt, index=idx), "n500": pd.Series(mkt, index=idx), "ew": pd.Series(ew, index=idx)}
+    return {"n50": pd.Series(mkt, index=idx), "n500": pd.Series(mkt, index=idx), "sleeve": pd.Series(ew, index=idx)}
 
 
 def test_core_only_structure_tracks_the_proxy_up_to_costs():
@@ -76,15 +76,23 @@ def test_window_legs_use_only_sessions_every_series_has():
     idx = pd.bdate_range("2015-01-01", periods=10)
     a = pd.Series(np.arange(1, 11, dtype=float), index=idx)
     b = a.drop(idx[3])
-    legs, info = D.window_legs({"n50": a, "n500": a, "ew": b}, "2015-01-01", "2015-12-31")
+    legs, info = D.window_legs({"n50": a, "n500": a, "sleeve": b}, "2015-01-01", "2015-12-31")
     assert info["sessions"] == 9 and info["dropped_sessions"] == 1
-    assert legs["ew"].iloc[0] == 0.0
+    assert legs["sleeve"].iloc[0] == 0.0
+
+
+def test_a_window_without_common_sessions_is_refused_not_crashed():
+    idx = pd.bdate_range("2015-01-01", periods=10)
+    a = pd.Series(np.arange(1, 11, dtype=float), index=idx)
+    late = pd.Series([1.0, 2.0], index=pd.bdate_range("2024-12-17", periods=2))
+    with pytest.raises(ValueError, match="no common sessions"):
+        D.window_legs({"n50": a, "n500": a, "sleeve": late}, "2015-01-01", "2019-09-30")
 
 
 def test_run_reports_every_structure_and_every_sensitivity_row():
     idx = pd.bdate_range("2015-01-01", "2016-06-30")
     c = pd.Series(np.linspace(100, 120, len(idx)), index=idx)
-    out = D.run({"n50": c, "n500": c, "ew": c}, {"W": ("2015-01-01", "2016-06-30")})
+    out = D.run({"n50": c, "n500": c, "sleeve": c}, {"W": ("2015-01-01", "2016-06-30")})
     w = out["windows"]["W"]
     assert set(w["primary"]) == set(D.STRUCTURES)
     assert len(w["sensitivity"]) == sum(len(v) for v in D.SENSITIVITY.values())

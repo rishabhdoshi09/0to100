@@ -5,10 +5,16 @@ stock-level figures of ``core_active_assessment_2026-11-30.md``, whose inputs
 were held NSE files (D2 unresolved), with an index model:
 
 * the core is an index ETF leg (``index + DY - TD``), as ``allocation.core_nav``;
-* the no-skill active sleeve holds ``n`` slots in the equal-weight index, reset
+* the no-skill active sleeve holds ``n`` slots in a SLEEVE PROXY index, reset
   every ``H`` sessions to FIXED rupee caps (``min(₹10k, sleeve equity / n)``,
   the QT-C5-10 fix), paying half the round trip on each sale and purchase;
 * idle cash earns 0; the benchmark is the Nifty 500 proxy ``Nifty 500 + DY − 0.72%``.
+
+**Amendment (1 Dec, before any result was computed):** Upstox serves the
+Nifty500 EW index only from 2024-12-17, so the registered sleeve proxy does not
+exist for W1/W2. The primary sleeve proxy is the Nifty 500 itself (no skill =
+the benchmark's return before costs: pure structure); NIFTY500 MULTICAP (Track 1
+store, 0 requests) and Nifty500 EW (its own short span) are sensitivity rows.
 
 Idiosyncratic dispersion of a 5-name book is NOT modelled. With every slot
 filled (``fill=1``) and no stops this is the most favourable case for the
@@ -26,6 +32,8 @@ import pandas as pd
 from research import allocation as al
 
 N50, N500, EW = "NSE_INDEX|Nifty 50", "NSE_INDEX|Nifty 500", "NSE_INDEX|Nifty500 EW"
+MULTICAP = "NSE_INDEX|NIFTY500 MULTICAP"     # Track 1 store, 0 requests
+EW_FIRST = "2024-12-17"                      # first Upstox bar of Nifty500 EW (measured 1 Dec 2026)
 FETCH_KEYS = (N50, EW)                    # Nifty 500 is read from the Track 1 store (0 requests)
 START = date(2005, 1, 1)
 MAX_REQUESTS = 8
@@ -95,7 +103,8 @@ def _cagr(nav: pd.Series) -> float:
 
 def structure(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: int, rt_cost: float,
               fill: float) -> dict:
-    """One structure on one window. ``legs``: daily PRICE returns for 'n50', 'n500', 'ew' (same index)."""
+    """One structure on one window. ``legs``: daily PRICE returns for 'n50', 'n500' and the sleeve proxy
+    'sleeve' (same index)."""
     core, ccap, scap, n = STRUCTURES[name]
     idx = legs["n500"].index
     tot = {k: v + dy / 252.0 for k, v in legs.items()}
@@ -108,7 +117,7 @@ def structure(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: 
         invested = invested + c
         costs += ccap * al.ONE_WAY_COST_CORE
     if n:
-        s, si, sc = sleeve_nav(tot["ew"], scap, n, reset_every=reset_every, rt_cost=rt_cost, fill=fill)
+        s, si, sc = sleeve_nav(tot["sleeve"], scap, n, reset_every=reset_every, rt_cost=rt_cost, fill=fill)
         parts.append(s)
         invested = invested + si
         costs += sc
@@ -128,6 +137,8 @@ def window_legs(closes: dict[str, pd.Series], start: str, end: str) -> tuple[dic
     j = pd.concat({k: v for k, v in closes.items()}, axis=1)
     full = j.dropna()
     w = full.loc[start:end]
+    if len(w) < 2:
+        raise ValueError(f"no common sessions in {start}..{end}")
     ret = w.pct_change()
     ret.iloc[0] = 0.0
     info = {"first": str(w.index[0].date()), "last": str(w.index[-1].date()), "sessions": int(len(w)),
@@ -179,11 +190,19 @@ def main(argv=None) -> int:
         plan = [c for k in FETCH_KEYS for c in H.plan_chunks(k, "days", 1, START, date.fromisoformat(a.end))]
         rep = H.acquire(U.UpstoxClient(), store, plan, max_requests=MAX_REQUESTS)
         print(json.dumps({"acquire": rep}))
-    closes = {"n50": closes_from_store(store, N50), "ew": closes_from_store(store, EW),
-              "n500": closes_from_store(H.Store(Path(a.track1_root).expanduser().resolve()), N500)}
-    first_common = pd.concat(closes, axis=1).dropna().index[0]
-    res = run(closes, {**WINDOWS, "W3 full common history": (str(first_common.date()), a.end)})
-    res["series_spans"] = {k: [str(v.index[0].date()), str(v.index[-1].date()), int(len(v))] for k, v in closes.items()}
+    t1 = H.Store(Path(a.track1_root).expanduser().resolve())
+    series = {"n50": closes_from_store(store, N50), "n500": closes_from_store(t1, N500),
+              "multicap": closes_from_store(t1, MULTICAP), "ew": closes_from_store(store, EW)}
+    base = {"n50": series["n50"], "n500": series["n500"]}
+    first_common = pd.concat(base, axis=1).dropna().index[0]
+    long_w = {**WINDOWS, "W3 full common history": (str(first_common.date()), a.end)}
+    res = {"amendment": "registered sleeve proxy (Nifty500 EW) starts 2024-12-17 on Upstox; primary sleeve proxy = "
+                        "Nifty 500 (pure structure), sensitivity = NIFTY500 MULTICAP and Nifty500 EW (short span); "
+                        "decided before any result was computed",
+           "primary_sleeve_nifty500": run({**base, "sleeve": series["n500"]}, long_w),
+           "sleeve_multicap": run({**base, "sleeve": series["multicap"]}, long_w),
+           "sleeve_ew_short": run({**base, "sleeve": series["ew"]}, {"W4 EW span": (EW_FIRST, a.end)})}
+    res["series_spans"] = {k: [str(v.index[0].date()), str(v.index[-1].date()), int(len(v))] for k, v in series.items()}
     (root / "d9_structure_report.json").write_text(json.dumps(res, indent=1, default=str))
     print(json.dumps(res, indent=1, default=str))
     return 0

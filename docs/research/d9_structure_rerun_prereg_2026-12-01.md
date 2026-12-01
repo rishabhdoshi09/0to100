@@ -108,3 +108,23 @@ structures' results (more cost, more idle slots), so the primary is the
 4. **Nothing here changes a limit** or chooses a factor tilt. D9 remains the
    owner's decision.
 5. **Every sensitivity row is reported, whatever its sign.**
+
+## Amendment 1 (1 Dec 14:55 IST, before any result was computed)
+
+**What happened:**
+- The fetch spent 6 of the 8 budgeted requests, with 0 errors.
+- **Upstox serves `Nifty500 EW` only from 2024-12-17,** with no backfill: the
+  2005–2014 window came back EMPTY, and the next window held 7 bars. The
+  registered sleeve proxy therefore does not exist for W1 and W2.
+- The first run stopped with an error at the first window, before any
+  structure was evaluated. No result has been seen.
+
+**What changes:**
+
+| Role | Series | Why |
+| --- | --- | --- |
+| **Primary sleeve proxy** | `Nifty 500` | No skill means earning the benchmark's own return before costs, so the result is pure structure (cash, caps, costs) |
+| Sensitivity | `NIFTY500 MULTICAP` | A mid/small tilt closer to an equal-weight liquid universe. Already in the Track 1 store, 0 requests |
+| Sensitivity | `Nifty500 EW` | Over its own span only, 2024-12-17 → 2026-11-30 (window W4) |
+
+**Unchanged:** every other parameter, structure, window and rule above.
