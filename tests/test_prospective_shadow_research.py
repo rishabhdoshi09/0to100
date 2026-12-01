@@ -169,3 +169,36 @@ def test_wrong_signed_information_is_rejected_by_its_ic(tmp_path):
 def test_advancement_needs_information_as_well_as_economics(monkeypatch):
     assert "rank IC" in R.SPEC["advance_rule"] and "rank IC" in R.SPEC["reject_rule"]
     assert R.SPEC["schema"].endswith("/3")
+
+
+
+# ------------------------------------------------ code identity covers every first-party dependency
+def test_code_identity_covers_the_modules_that_compute_features_and_verdicts():
+    closure = set(R.code_closure())
+    for rel in ("research/prospective/shadow_research.py", "research/prospective/shadow.py",
+                "research/learning/features.py", "research/sources/upstox_fundamentals.py", "research/harness.py"):
+        assert rel in closure
+    assert not any(c.startswith(("numpy", "pandas")) for c in closure)
+
+
+def test_code_identity_changes_when_any_dependency_changes(tmp_path):
+    import shutil
+    for rel in R.code_closure():
+        dst = tmp_path / rel
+        dst.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(R._REPO / rel, dst)
+    before = R.code_sha256(tmp_path)
+    assert before == R.code_sha256()                        # identity depends on content, not location
+    f = tmp_path / "research/learning/features.py"
+    f.write_text(f.read_text() + "\n# a later edit\n")
+    assert R.code_sha256(tmp_path) != before
+
+
+def test_registration_records_the_closure_and_refuses_a_changed_dependency(tmp_path, monkeypatch):
+    c = _collector(tmp_path)
+    R.run(c, tmp_path / "ledger", now=EVENING("2026-12-01"))
+    reg = json.loads((tmp_path / "ledger" / "SPEC.json").read_text())
+    assert "research/learning/features.py" in reg["code_closure"] and reg["code_sha256"] == R.code_sha256()
+    monkeypatch.setattr(R, "code_sha256", lambda root=None: "f" * 64)
+    with pytest.raises(ValueError, match="different spec or code"):
+        R.run(c, tmp_path / "ledger", now=EVENING("2026-12-02"))

@@ -34,6 +34,7 @@ imputed into a decision.
 """
 from __future__ import annotations
 
+import ast
 import gzip
 import hashlib
 import json
@@ -124,8 +125,45 @@ def spec_sha256() -> str:
     return hashlib.sha256(json.dumps(SPEC, sort_keys=True).encode()).hexdigest()
 
 
-def code_sha256() -> str:
-    return hashlib.sha256(Path(__file__).read_bytes()).hexdigest()
+_REPO = Path(__file__).resolve().parents[2]
+
+
+def _module_file(root: Path, name: str) -> Path | None:
+    p = root.joinpath(*name.split("."))
+    if p.with_suffix(".py").is_file():
+        return p.with_suffix(".py")
+    return p / "__init__.py" if (p / "__init__.py").is_file() else None
+
+
+def code_closure(root: Path | None = None) -> list[str]:
+    """Every first-party module the ledger process can execute: the transitive imports of this module,
+    read from the SOURCE (``ast``), each resolved to a file under the repository root. Third-party packages
+    do not resolve there and are excluded. Mechanical, so no dependency can be left out by judgment."""
+    root = Path(root) if root is not None else _REPO
+    seen: dict[str, None] = {}
+    todo = ["research.prospective.shadow_research"]
+    while todo:
+        f = _module_file(root, todo.pop())
+        if f is None or str(f) in seen:
+            continue
+        seen[str(f)] = None
+        for node in ast.walk(ast.parse(f.read_bytes())):
+            if isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+                todo += [node.module] + [f"{node.module}.{a.name}" for a in node.names]
+            elif isinstance(node, ast.Import):
+                todo += [a.name for a in node.names]
+    return sorted(str(Path(f).relative_to(root)) for f in seen)
+
+
+def code_sha256(root: Path | None = None) -> str:
+    """Identity of the registered CODE: every file of ``code_closure`` (path and bytes), not this file alone.
+    A change to a feature builder, the fundamentals parser or the statistics changes the identity (review
+    1 Dec: the earlier hash covered shadow_research.py only)."""
+    root = Path(root) if root is not None else _REPO
+    h = hashlib.sha256()
+    for rel in code_closure(root):
+        h.update(rel.encode() + b"\0" + (root / rel).read_bytes() + b"\0")
+    return h.hexdigest()
 
 
 # --------------------------------------------------------------- as observed --
@@ -232,7 +270,8 @@ def run(collector_root, out_root, *, intel_root=None, now: datetime | None = Non
         raise ValueError("the research ledger must live outside the collector root")
     spec_path = oroot / "SPEC.json"
     if not spec_path.exists():
-        spec_path.write_text(json.dumps({"spec": SPEC, "spec_sha256": spec_sha256(), "code_sha256": code_sha256()},
+        spec_path.write_text(json.dumps({"spec": SPEC, "spec_sha256": spec_sha256(), "code_sha256": code_sha256(),
+                                         "code_closure": code_closure()},
                                         indent=1, sort_keys=True))
     else:
         reg = json.loads(spec_path.read_text())
