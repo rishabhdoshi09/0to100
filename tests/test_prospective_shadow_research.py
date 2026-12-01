@@ -28,7 +28,7 @@ def test_price_candidate_predicts_and_fundamental_candidates_wait_for_their_data
     assert st["R2_residual_momentum"] == "PREDICTED"
     assert all(st[k] == "FEATURES_UNAVAILABLE" for k in st if k != "R2_residual_momentum")
     p = json.loads((tmp_path / "ledger" / "predictions" / "2026-12-01.json").read_text())
-    assert len(p["models"]["R2_residual_momentum"]["book"]) == R.TOP_K and p["spec_sha256"] == R.spec_sha256()
+    assert len(p["models"]["R2_residual_momentum"]["book"]) == R.SPEC["top_k"] and p["spec_sha256"] == R.spec_sha256()
     assert R.run(c, tmp_path / "ledger", now=EVENING("2026-12-01"))["already"] == ["2026-12-01"]
 
 
@@ -52,22 +52,23 @@ def test_ratios_observed_after_the_freeze_are_invisible(tmp_path):
 def _history(c, ledger, weeks, sign):
     from datetime import date
     s = date(2026, 12, 1)
-    sessions = [s + timedelta(days=21 * k) for k in range(weeks)]       # non-overlapping 20-session windows
+    sessions = [s + timedelta(days=61 * k) for k in range(weeks)]       # non-overlapping 60-session windows
     for d in sessions:
         _freeze(c, str(d))
     for d in sessions:
         R.run(c, ledger, now=EVENING(str(d)))
     for d in sessions:
-        window = [str(d + timedelta(days=j)) for j in range(1, 21)]
-        _outcome(c, str(d), 20, window, {f"INE{i:03d}A01011": sign * (i - 20) / 1000 for i in range(40)})
+        window = [str(d + timedelta(days=j)) for j in range(1, 61)]
+        _outcome(c, str(d), 60, window, {f"INE{i:03d}A01011": sign * (i - 20) / 1000 for i in range(40)})
     return sessions
 
 
 def test_candidates_are_rejected_or_advanced_by_their_registered_rules(tmp_path):
     c = _collector(tmp_path)
-    _history(c, tmp_path / "ledger", 14, sign=-1)        # top residual-momentum names do worst every time
+    _history(c, tmp_path / "ledger", 8, sign=-1)         # top residual-momentum names do worst every time
     ev = R.evaluate(c, tmp_path / "ledger")["candidates"]["R2_residual_momentum"]
-    assert ev["status"] == "REJECTED" and len(ev["formations"]) >= 12
+    assert ev["status"] == "REJECTED" and len(ev["formations"]) >= R.SPEC["candidates"]["R2_residual_momentum"][
+        "reject"]["min_formations"]
     assert all(k in R.evaluate(c, tmp_path / "ledger")["candidates"] for k in R.SPEC["candidates"])
 
 
@@ -79,3 +80,46 @@ def test_rehearsal_roots_are_never_evidence(tmp_path):
     _history(c, tmp_path / "ledger", 6, sign=1)
     ev = R.evaluate(c, tmp_path / "ledger")
     assert ev["rehearsal"] and ev["candidates"]["R2_residual_momentum"]["formations"] == []
+
+
+
+# ------------------------------------------------ independent review (research branch) regressions
+def test_every_decision_constant_is_inside_the_spec_hash(monkeypatch):
+    h = R.spec_sha256()
+    for k, v in (("top_k", 3), ("round_trip_cost", 0.0), ("min_coverage", 0.0)):
+        monkeypatch.setitem(R.SPEC, k, v)
+        assert R.spec_sha256() != h
+
+
+def test_raw_momentum_beating_the_candidate_blocks_advancement(tmp_path):
+    c = _collector(tmp_path)
+    _history(c, tmp_path / "ledger", 14, sign=1)          # raw mom_12_1 (B1) is the best possible ranking
+    ev = R.evaluate(c, tmp_path / "ledger")["candidates"]["R2_residual_momentum"]
+    assert not ev["status"].startswith("ADVANCEMENT") and ev["vs_baseline"]["baseline"] == "B1_mom_12_1"
+
+
+def test_a_withheld_basket_is_skipped_not_a_crash(tmp_path):
+    c = _collector(tmp_path)
+    _history(c, tmp_path / "ledger", 1, sign=1)
+    of = c / "outcomes" / "2026-12-01" / "h60.json"
+    res = json.loads(of.read_text())
+    res["basket_gross"] = None
+    for r in res["rows"]:
+        r["excess"] = None
+    of.write_text(json.dumps(res))
+    ev = R.evaluate(c, tmp_path / "ledger")["candidates"]["R2_residual_momentum"]
+    assert ev["skipped"]["no_basket"] == 1 and ev["formations"] == []
+
+
+def test_book_names_without_an_outcome_take_the_worst_result_not_dropped():
+    g, missing = R._book_gross(["A", "B", "C"], {"A": 0.05, "B": 0.03, "Z": -0.2}, worst=-0.2)
+    assert missing == 1 and g == pytest.approx((0.05 + 0.03 - 0.2) / 3)
+
+
+def test_ledger_refuses_code_changes_after_registration(tmp_path, monkeypatch):
+    c = _collector(tmp_path)
+    _freeze(c, "2026-12-01")
+    R.run(c, tmp_path / "ledger", now=EVENING("2026-12-01"))
+    monkeypatch.setattr(R, "code_sha256", lambda: "0" * 64)
+    with pytest.raises(ValueError, match="registered spec and code"):
+        R.evaluate(c, tmp_path / "ledger")

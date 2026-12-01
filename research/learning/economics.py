@@ -73,14 +73,19 @@ def decompose(f: FormationBook) -> dict:
         return {"session": f.session, "selected": 0, "basket": basket}
     held = float(hold[sel].mean())
     realised = float(f.realised.reindex(sel).fillna(hold[sel]).mean()) if f.realised is not None else held
-    beta = float(f.beta.reindex(sel).fillna(1.0).mean()) if f.beta is not None else 1.0
+    # A missing beta is UNMEASURED, never assumed to be 1 (review): exposure matching is then not computed.
+    beta = float(f.beta.reindex(sel).mean()) if f.beta is not None and f.beta.reindex(sel).notna().any() else None
     cost = f.cost * f.turnover
     net_sel = realised - cost
     account = f.deployed * net_sel + (1 - f.deployed) * f.cash
     passive = f.index if f.index is not None else basket
-    wins = (f.realised.reindex(sel).fillna(hold[sel]) - f.cost) if f.realised is not None else (hold[sel] - f.cost)
+    per_name = f.realised.reindex(sel).fillna(hold[sel]) if f.realised is not None else hold[sel]
+    wins = per_name - cost                                  # the same cost basis as the account (cost x turnover)
+    # Exposure-matched benchmark = cash + beta x (basket - cash): a zero-alpha low-beta book earns exactly that.
+    matched = (held - (f.cash + beta * (basket - f.cash))) if beta is not None else None
     out = {"session": f.session, "selected": len(sel), "basket": basket, "market_opportunity": basket,
-           "selection": held - basket, "exposure_matched_excess": held - beta * basket, "selected_beta": beta,
+           "selection": held - basket, "exposure_matched_excess": matched, "selected_beta": beta,
+           "held_account": f.deployed * (held - cost) + (1 - f.deployed) * f.cash,
            "timing": realised - held, "cost_drag": -cost, "net_selected": net_sel,
            "allocation": account - net_sel, "account": account, "vs_cash": account - f.cash,
            "vs_passive": account - passive, "win_rate": float((wins > 0).mean())}
@@ -95,7 +100,10 @@ def decompose(f: FormationBook) -> dict:
 def random_selection_percentile(books: list[FormationBook], *, draws: int = 500, seed: int = 0) -> dict:
     """Where the candidate's mean account return sits among random same-size selections (same costs, cash)."""
     rng = np.random.default_rng(seed)
-    actual = float(np.mean([decompose(b)["account"] for b in books if b.selected]))
+    # Same holding rule on both sides: random names held to the window end vs the candidate's names held to the
+    # window end (timing is reported separately and never credited as selection).
+    decs = [decompose(b) for b in books]
+    actual = float(np.mean([d["held_account"] for d in decs if "held_account" in d]))
     prepared = []
     for b in books:
         hold = b.hold.dropna()
@@ -120,8 +128,11 @@ def diagnose(books: list[FormationBook], *, frozen: list[FormationBook] | None =
     if df.empty:
         return out
     for col in ("market_opportunity", "selection", "exposure_matched_excess", "timing", "cost_drag", "allocation",
-                "account", "vs_cash", "vs_passive"):
-        x = df[col].to_numpy(dtype=float)
+                "account", "vs_cash", "vs_passive", "net_selected"):
+        if col not in df or df[col].isna().all():
+            out["components"][col] = None
+            continue
+        x = df[col].dropna().to_numpy(dtype=float)
         ci = harness.block_bootstrap_mean_ci(x, n_boot=n_boot, seed=seed) if len(x) >= 4 else {}
         out["components"][col] = {"mean": float(x.mean()), "ci_lower": ci.get("ci_lower"),
                                   "ci_upper": ci.get("ci_upper")}
@@ -133,14 +144,17 @@ def diagnose(books: list[FormationBook], *, frozen: list[FormationBook] | None =
         fz = [decompose(b) for b in frozen]
         out["vs_frozen"] = comp["account"]["mean"] - float(np.mean([r["account"] for r in fz if r.get("selected")]))
     sel_raw = comp["selection"]["mean"]
-    if sel_raw > 0 and (comp["exposure_matched_excess"]["ci_lower"] or -1) <= 0 \
-            and comp["exposure_matched_excess"]["mean"] < sel_raw / 2:
+    em = comp["exposure_matched_excess"]
+    if em is None:
+        out["flags"].append("BETA_UNMEASURED")             # exposure cannot be separated from skill
+    elif sel_raw > 0 and (em["ci_lower"] if em["ci_lower"] is not None else -1) <= 0 and em["mean"] < sel_raw / 2:
         out["flags"].append("MARKET_EXPOSURE_NOT_SKILL")
-    if out["win_rate"] > 0.5 and comp["vs_cash"]["mean"] < 0:
-        out["flags"].append("HIGH_WIN_RATE_NEGATIVE_EV")
+    if out["win_rate"] > 0.5 and comp["net_selected"]["mean"] < 0:
+        out["flags"].append("HIGH_WIN_RATE_NEGATIVE_EV")    # expected value judged against zero, not cash
     if out["mean_rank_ic"] is not None and out["mean_rank_ic"] > 0 and comp["vs_cash"]["mean"] < 0:
         out["flags"].append("ACCURATE_BUT_UNPROFITABLE")
-    if comp["allocation"]["mean"] < 0 and abs(comp["allocation"]["mean"]) > max(comp["selection"]["mean"], 0):
+    alloc = comp["allocation"]["mean"]
+    if alloc < 0 and abs(alloc) > max(abs(sel_raw), 0.001):     # a MATERIAL drag larger than selection's effect
         out["flags"].append("CASH_DRAG_DOMINATES")
     out["label"] = ("ENGINEERING_ONLY: descriptive decomposition, never evidence of market effectiveness"
                     if data_kind != "PROSPECTIVE" else

@@ -102,10 +102,18 @@ def fundamental_features(store_root: str | Path, isins: Iterable[str], as_of: da
     obs = [r for r in st.observations() if datetime.fromisoformat(r["observed_at"]) <= as_of]
     latest: dict[tuple, dict] = {}
     first_seen: dict[tuple, datetime] = {}
-    for r in obs:
-        latest[(r["isin"], r["kind"], json.dumps(r["params"], sort_keys=True))] = r
+    seen_series: set[tuple] = set()
+    known_periods: dict[tuple, set] = {}
+    for r in sorted(obs, key=lambda x: x["observed_at"]):
+        sid = (r["isin"], r["kind"], json.dumps(r["params"], sort_keys=True))
+        latest[sid] = r
         for p in r["periods"]:
-            first_seen.setdefault((r["isin"], r["kind"], p), datetime.fromisoformat(r["observed_at"]))
+            # A period is "newly seen" only when an EARLIER snapshot of the same series lacked it. The first
+            # snapshot of a series shows what was already public, never a new event (cold start, review).
+            if sid in seen_series and p not in known_periods.get(sid, set()):
+                first_seen.setdefault((r["isin"], r["kind"], p), datetime.fromisoformat(r["observed_at"]))
+        known_periods.setdefault(sid, set()).update(r["periods"])
+        seen_series.add(sid)
     out = {}
     for isin in isins:
         f = {"rev_qoq": np.nan, "results_seen_5d": 0.0, "promoter_change": np.nan}

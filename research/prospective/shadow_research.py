@@ -46,56 +46,72 @@ import pandas as pd
 from research.prospective import shadow as base
 from research.prospective import shadow_upstox as su
 
-ROUND_TRIP_COST = 0.00456
 SPEC = {
-    "schema": "research.prospective.shadow-research/1",
+    "schema": "research.prospective.shadow-research/2",
     "collector_schema": "prospective-eod-upstox/1",
     "first_session": "2026-12-01",
+    # Every constant a decision depends on is INSIDE the hashed spec (review): changing any of them is a new spec.
+    "top_k": 5, "round_trip_cost": 0.00456, "min_coverage": 0.5,
+    "p_beat_map": "p = 0.5 + 0.2 * (rank - 0.5)",
     "executable_rule": "top 5 by score among eligible names with the score; buy at next session open in equal ₹10k "
                        "slots; hold to the horizon's last session close; no stops; 45.6 bp round trip",
+    "book_missing_outcome": "a book name without a usable outcome takes the formation's WORST gross (conservative, "
+                            "never dropped); counted per formation",
+    "advance_rule": "formations >= advance.min AND one-sided 95% block-bootstrap lower bound of exposure-matched "
+                    "net excess (book gross - cost - beta_book x basket gross) > 0 AND random 5-name selection "
+                    "percentile (same names' gross, same rule) >= 0.90 AND paired net difference vs the baseline "
+                    "book has a lower bound > 0",
+    "reject_rule": "formations >= reject.min AND upper bound of exposure-matched net excess < 0. Realised cost is "
+                   "not measurable in shadow (no fills): it is checked in any later paper trial",
     "candidates": {
         "R1_value_profitability": {
             "score": "rank(1 / P/E) + rank(ROCE), key ratios AS OBSERVED at or before the freeze",
-            "features": ["key_ratio:P/E", "key_ratio:ROCE"], "availability": "AS_OBSERVED", "horizon": 20,
-            "prior": "India HML +6.6%/yr long-short (IIMA); OSAP B/M t 5.7, gross profitability t 2.5",
-            "expected_gross_excess_per_formation": [0.000, 0.003, 0.006],
-            "advance": {"min_formations": 24, "rule": "exposure-matched net excess CI lower > 0 AND random-selection "
-                                                      "percentile >= 0.90 AND beats B2 net"},
-            "reject": {"min_formations": 12, "rule": "net excess CI upper < 0, OR realised cost > 2x registered"}},
+            "features": ["key_ratio:P/E", "key_ratio:ROCE"], "availability": "AS_OBSERVED", "horizon": 60,
+            "baseline": "B2_dist_52wh",
+            "prior": "India HML +6.6%/yr long-short (IIMA); OSAP B/M t 5.7, gross profitability t 2.5. At 45.6 bp "
+                     "a round trip, a 20-session hold costs about 5.5 pp/yr, above the plausible premium; 60 "
+                     "sessions costs about 1.8 pp/yr",
+            "expected_gross_excess_per_formation": [-0.005, 0.009, 0.02],
+            "advance": {"min_formations": 12}, "reject": {"min_formations": 6}},
         "R2_residual_momentum": {
             "score": "rank(mom_12_1 - beta_60 * median(mom_12_1)) among eligible names (beta-adjusted momentum)",
-            "features": ["mom_12_1", "beta_60"], "availability": "FREEZE", "horizon": 20,
-            "prior": "India WML +10.7%/yr long-short (IIMA); OSAP residual momentum t 8.2; QuantTerm 12-1 long-only "
-                     "alpha was beta (G5), which this score removes",
-            "expected_gross_excess_per_formation": [-0.002, 0.003, 0.008],
-            "advance": {"min_formations": 24, "rule": "as R1, AND beats B1 (raw 12-1) net"},
-            "reject": {"min_formations": 12, "rule": "as R1"}},
+            "features": ["mom_12_1", "beta_60"], "availability": "FREEZE", "horizon": 60,
+            "baseline": "B1_mom_12_1",
+            "prior": "India WML +10.7%/yr long-short (IIMA); OSAP residual momentum t 8.2; NSE Momentum-30 index "
+                     "+4.5%/yr vs Nifty 500 over 2005-26 (largely backfilled) but negative in 2021-25",
+            "expected_gross_excess_per_formation": [-0.01, 0.009, 0.025],
+            "advance": {"min_formations": 12}, "reject": {"min_formations": 6}},
         "R3_promoter_increase": {
             "score": "rank(promoter % change, latest vs previous observed quarter); names with an increase only",
             "features": ["promoter_change"], "availability": "AS_OBSERVED", "horizon": 60,
-            "prior": "Insider/promoter buying: H-INS-01 information +0.25 pp/mo, H-INS-02 +0.41/+0.56 (INSUFFICIENT)",
-            "expected_gross_excess_per_formation": [0.000, 0.006, 0.015],
-            "advance": {"min_formations": 8, "rule": "as R1 (event-driven, fewer formations)"},
-            "reject": {"min_formations": 6, "rule": "as R1"}},
+            "baseline": "B2_dist_52wh",
+            "prior": "WEAK: in H-INS-01 promoter/group information was +0.22 pp/mo vs +1.24 for director/KMP-only; "
+                     "H-INS-02 family B (+0.56) excluded promoters. Quarterly holdings are coarser than trades",
+            "expected_gross_excess_per_formation": [-0.01, 0.0, 0.012],
+            "advance": {"min_formations": 8}, "reject": {"min_formations": 6}},
         "R4_fundamental_acceleration": {
-            "score": "rank(revenue q/q) among names whose new quarter was FIRST OBSERVED within 5 days",
+            "score": "rank(revenue q/q) among names whose new quarter was first observed within 5 days (an earlier "
+                     "snapshot of the same series lacked it)",
             "features": ["rev_qoq", "results_seen_5d"], "availability": "AS_OBSERVED", "horizon": 20,
-            "prior": "OSAP revenue surprise / fundamental momentum (US); India untested",
-            "expected_gross_excess_per_formation": [-0.002, 0.004, 0.010],
-            "advance": {"min_formations": 16, "rule": "as R1"}, "reject": {"min_formations": 8, "rule": "as R1"}},
+            "baseline": "B2_dist_52wh",
+            "prior": "OSAP revenue surprise / fundamental momentum (US); India untested. At most about 2 non-"
+                     "overlapping formations per results season",
+            "expected_gross_excess_per_formation": [-0.005, 0.006, 0.015],
+            "advance": {"min_formations": 8}, "reject": {"min_formations": 6}},
         "R5_results_reaction": {
             "score": "rank(gap_ret_0 + intraday_0) among names whose new quarter was first observed within 5 days",
             "features": ["gap_ret_0", "intraday_0", "results_seen_5d"], "availability": "FREEZE+AS_OBSERVED",
-            "horizon": 20,
-            "prior": "H-EAR-01: top-reaction announcers beat all announcers by +0.58 pp/mo gross (secondary, INSUFF.); "
-                     "OSAP announcement return t 9.3",
-            "expected_gross_excess_per_formation": [-0.003, 0.004, 0.012],
-            "advance": {"min_formations": 16, "rule": "as R1"}, "reject": {"min_formations": 8, "rule": "as R1"}},
+            "horizon": 20, "baseline": "B2_dist_52wh",
+            "prior": "H-EAR-01: top-reaction announcers beat all announcers by +0.58 pp/mo gross (secondary only; the "
+                     "primary was +0.014); OSAP announcement return t 9.3",
+            "expected_gross_excess_per_formation": [-0.005, 0.006, 0.015],
+            "advance": {"min_formations": 8}, "reject": {"min_formations": 6}},
     },
+    "baselines": {"B1_mom_12_1": "top 5 by mom_12_1", "B2_dist_52wh": "top 5 by dist_52wh"},
     "authority": "none: advancement recommends an owner-approved paper trial; it never creates a BUY",
 }
-MIN_COVERAGE = 0.5
-TOP_K = 5
+# Read through SPEC at every use, so no decision can change without changing spec_sha256 (review).
+RANDOM_DRAWS = 500
 
 
 def spec_sha256() -> str:
@@ -168,7 +184,7 @@ def candidate_scores(freeze: dict, as_of: datetime, intel_root: Path | None) -> 
             out[cid] = "FEATURES_UNAVAILABLE"
             continue
         have = int(s.notna().sum())
-        need = max(TOP_K, int(MIN_COVERAGE * len(rows))) if cid in cross_sectional else TOP_K
+        need = max(SPEC["top_k"], int(SPEC["min_coverage"] * len(rows))) if cid in cross_sectional else SPEC["top_k"]
         if have < need:                                  # never imputed: too little coverage, no prediction
             out[cid] = "FEATURES_UNAVAILABLE"
     return out
@@ -183,7 +199,7 @@ def predict(freeze: dict, freeze_sha: str, *, now: datetime, as_of: datetime, in
             models[cid] = {"status": s, "predicted": 0, "rows": []}
             continue
         ok = s.dropna()
-        top = set(ok.sort_values(ascending=False).index[:TOP_K])
+        top = set(ok.sort_values(ascending=False).index[:SPEC["top_k"]])
         models[cid] = {"status": "PREDICTED", "predicted": int(len(ok)), "book": sorted(top),
                        "rows": [{"isin": i, "rank": round(float(ok[i]), 6), "p_beat": round(0.5 + 0.2 * (ok[i] - 0.5), 6),
                                  "in_book": i in top} for i in ok.index]}
@@ -203,12 +219,19 @@ def run(collector_root, out_root, *, intel_root=None, now: datetime | None = Non
     clock = (lambda: now) if now is not None else (lambda: datetime.now(timezone.utc))
     pdir, rdir = oroot / "predictions", oroot / "receipts"
     for d in (pdir, rdir):
+        if d.is_symlink():
+            raise ValueError(f"the {d.name} directory must not be a symlink")
         d.mkdir(parents=True, exist_ok=True)
+    if base._inside(pdir, croot) or base._inside(rdir, croot) or base._inside(oroot.resolve(), croot):
+        raise ValueError("the research ledger must live outside the collector root")
     spec_path = oroot / "SPEC.json"
     if not spec_path.exists():
-        spec_path.write_text(json.dumps({"spec": SPEC, "spec_sha256": spec_sha256()}, indent=1, sort_keys=True))
-    elif json.loads(spec_path.read_text()).get("spec_sha256") != spec_sha256():
-        raise ValueError("this ledger was registered under a different spec; start a new ledger root")
+        spec_path.write_text(json.dumps({"spec": SPEC, "spec_sha256": spec_sha256(), "code_sha256": code_sha256()},
+                                        indent=1, sort_keys=True))
+    else:
+        reg = json.loads(spec_path.read_text())
+        if reg.get("spec_sha256") != spec_sha256() or reg.get("code_sha256") != code_sha256():
+            raise ValueError("this ledger was registered under a different spec or code; start a new ledger root")
     report = {"written": [], "already": [], "before_spec": [], "statuses": {}}
     for f in sorted((croot / "freezes").glob("*.json")):
         session = f.name[:10]
@@ -236,21 +259,34 @@ def run(collector_root, out_root, *, intel_root=None, now: datetime | None = Non
 
 
 # ------------------------------------------------------------------ evaluate --
+def _book_gross(names, gross: dict, worst: float) -> tuple[float, int]:
+    """Mean gross of a book; a name without an outcome takes the formation's worst gross (never dropped)."""
+    vals = [gross.get(i, worst) for i in names]
+    return float(np.mean(vals)), sum(1 for i in names if i not in gross)
+
+
 def evaluate(collector_root, out_root) -> dict:
-    """Per candidate, on its own horizon: book net excess, rank IC, advancement/rejection status. All reported."""
+    """Per candidate, on its own horizon, against its REGISTERED rule. Every candidate is reported."""
+    from research import harness
     croot, oroot = Path(collector_root), Path(out_root)
-    if json.loads((oroot / "SPEC.json").read_text()).get("spec_sha256") != spec_sha256():
-        raise ValueError("evaluate under the registered spec only")
+    reg = json.loads((oroot / "SPEC.json").read_text())
+    if reg.get("spec_sha256") != spec_sha256() or reg.get("code_sha256") != code_sha256():
+        raise ValueError("evaluate under the registered spec and code only")
     rehearsal = su._rehearsal(croot)
-    out = {"spec_sha256": spec_sha256(), "rehearsal": rehearsal, "candidates": {},
-           "authority": SPEC["authority"]}
+    out = {"spec_sha256": spec_sha256(), "rehearsal": rehearsal, "candidates": {}, "authority": SPEC["authority"]}
     preds = sorted((oroot / "predictions").glob("*.json"))
+    rng = np.random.default_rng(0)
     for cid, cand in SPEC["candidates"].items():
         h = cand["horizon"]
-        per, skipped, last_end = [], {"unavailable": 0, "immature": 0, "inadmissible": 0, "overlap": 0,
-                                       "rehearsal": 0}, ""
+        per, last_end = [], ""
+        skipped = {"unavailable": 0, "immature": 0, "inadmissible": 0, "overlap": 0, "rehearsal": 0,
+                   "foreign_spec_or_code": 0, "no_basket": 0}
+        random_means = []
         for pf in preds:
             pred = json.loads(pf.read_text())
+            if pred.get("spec_sha256") != reg["spec_sha256"] or pred.get("code_sha256") != reg["code_sha256"]:
+                skipped["foreign_spec_or_code"] += 1          # never pooled across spec or code
+                continue
             m = pred["models"].get(cid, {})
             if m.get("status") != "PREDICTED":
                 skipped["unavailable"] += 1
@@ -273,31 +309,54 @@ def evaluate(collector_root, out_root) -> dict:
             if session <= last_end:
                 skipped["overlap"] += 1
                 continue
+            gross = {r["isin"]: r["gross"] for r in res["rows"] if r.get("gross") is not None}
+            basket = res.get("basket_gross")
+            if basket is None or len(gross) < 10:
+                skipped["no_basket"] += 1                    # the collector withheld the basket (coverage)
+                continue
             last_end = res["window"][-1]
-            ex = {r["isin"]: r.get("excess") for r in res["rows"] if r.get("excess") is not None}
-            gross = {r["isin"]: r.get("gross") for r in res["rows"] if r.get("gross") is not None}
-            book = [i for i in m["book"] if i in gross]
-            ranks = pd.Series({r["isin"]: r["rank"] for r in m["rows"]})
-            y = pd.Series(ex)
-            common = ranks.index.intersection(y.index)
-            per.append({"session": session, "book_n": len(book),
-                        "book_net_excess": float(np.mean([ex[i] for i in book]) - ROUND_TRIP_COST) if book else None,
-                        "book_net": float(np.mean([gross[i] for i in book]) - ROUND_TRIP_COST) if book else None,
-                        "rank_ic": float(ranks[common].corr(y[common], method="spearman")) if len(common) >= 10
-                        else None})
-        xs = np.array([r["book_net_excess"] for r in per if r["book_net_excess"] is not None], dtype=float)
+            worst = min(gross.values())
+            freeze = json.loads((croot / "freezes" / f"{session}.json").read_bytes())
+            feats = pd.DataFrame({r["isin"]: r["features"] for r in freeze["rows"] if r.get("eligible")}).T \
+                .apply(pd.to_numeric, errors="coerce")
+            book = list(m["book"])
+            book_gross, missing = _book_gross(book, gross, worst)
+            beta = float(feats["beta_60"].reindex(book).mean()) if "beta_60" in feats else float("nan")
+            base_feat = {"B1_mom_12_1": "mom_12_1", "B2_dist_52wh": "dist_52wh"}[cand["baseline"]]
+            base_book = list(feats[base_feat].dropna().sort_values(ascending=False).index[:SPEC["top_k"]]) \
+                if base_feat in feats else []
+            base_gross, _ = _book_gross(base_book, gross, worst) if base_book else (float("nan"), 0)
+            names = np.array(list(gross.values()), dtype=float)
+            random_means.append(names)
+            per.append({"session": session, "book_n": len(book), "book_missing_outcome": missing,
+                        "book_gross": book_gross, "basket_gross": basket, "book_beta": beta,
+                        "exposure_matched_net_excess": (book_gross - SPEC["round_trip_cost"] - beta * basket)
+                        if np.isfinite(beta) else None,
+                        "vs_baseline_net": book_gross - base_gross if np.isfinite(base_gross) else None})
+        em = np.array([r["exposure_matched_net_excess"] for r in per if r["exposure_matched_net_excess"] is not None])
+        vb = np.array([r["vs_baseline_net"] for r in per if r["vs_baseline_net"] is not None])
+        ci_em = harness.block_bootstrap_mean_ci(em, n_boot=1000, seed=0) if len(em) >= 4 else {}
+        ci_vb = harness.block_bootstrap_mean_ci(vb, n_boot=1000, seed=0) if len(vb) >= 4 else {}
+        pct = None
+        if per:
+            actual = np.mean([r["book_gross"] for r in per])
+            sims = [np.mean([rng.choice(x, size=min(SPEC["top_k"], len(x)), replace=False).mean() for x in random_means])
+                    for _ in range(RANDOM_DRAWS)]
+            pct = float(np.mean(np.array(sims) < actual))
+        n = len(per)
         status = "COLLECTING"
-        if len(xs) >= 4:
-            from research import harness
-            ci = harness.block_bootstrap_mean_ci(xs, n_boot=1000, seed=0)
-            if len(xs) >= cand["reject"]["min_formations"] and (ci["ci_upper"] or 0) < 0:
-                status = "REJECTED"
-            elif len(xs) >= cand["advance"]["min_formations"] and (ci["ci_lower"] or 0) > 0:
-                status = "ADVANCEMENT_CANDIDATE (economic diagnostic and owner review required)"
-        else:
-            ci = {}
+        if n >= cand["reject"]["min_formations"] and ci_em.get("ci_upper") is not None and ci_em["ci_upper"] < 0:
+            status = "REJECTED"
+        elif (n >= cand["advance"]["min_formations"] and (ci_em.get("ci_lower") or 0) > 0 and (pct or 0) >= 0.90
+              and (ci_vb.get("ci_lower") or 0) > 0):
+            status = "ADVANCEMENT_CANDIDATE (owner review required; no authority)"
         out["candidates"][cid] = {"horizon": h, "formations": per, "skipped": skipped, "status": status,
-                                  "mean_book_net_excess": float(xs.mean()) if len(xs) else None,
-                                  "ci_lower": ci.get("ci_lower"), "ci_upper": ci.get("ci_upper"),
+                                  "exposure_matched_net_excess": {"mean": float(em.mean()) if len(em) else None,
+                                                                  "ci_lower": ci_em.get("ci_lower"),
+                                                                  "ci_upper": ci_em.get("ci_upper")},
+                                  "vs_baseline": {"baseline": cand["baseline"],
+                                                  "mean": float(vb.mean()) if len(vb) else None,
+                                                  "ci_lower": ci_vb.get("ci_lower")},
+                                  "random_selection_percentile": pct,
                                   "registered_expectation": cand["expected_gross_excess_per_formation"]}
     return out

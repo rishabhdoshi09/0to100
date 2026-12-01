@@ -133,3 +133,17 @@ def test_f05_caller_label_cannot_certify_synthetic_inputs():
     except (ValueError, KeyError, PermissionError):
         return
     assert out["evidence"] is False
+
+
+
+def test_first_snapshot_is_never_a_new_results_event(tmp_path):
+    from research.sources import upstox_fundamentals as SF
+    ist = timezone(timedelta(hours=5, minutes=30))
+    t1 = datetime(2026, 12, 1, 18, tzinfo=ist)
+    st = SF.SnapshotStore(tmp_path / "f")
+    q = {"income_statement": [{"category": "revenue", "history": [{"period": "Jun 2026", "value": 100.0},
+                                                                   {"period": "Sep 2026", "value": 110.0}]}]}
+    sid = SF.series_id("INE1", "income-statement", {"time_period": "quarterly", "fs": "true"})
+    st.put(sid, "INE1", "income-statement", {"time_period": "quarterly", "fs": "true"}, q, {}, t1)
+    ff = F.fundamental_features(tmp_path / "f", ["INE1"], t1 + timedelta(days=1))
+    assert ff.loc["INE1", "results_seen_5d"] == 0.0           # cold start: an old quarter is not a new event

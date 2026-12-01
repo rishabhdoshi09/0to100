@@ -30,8 +30,9 @@ new alpha claim needed)**
     SMB −3.71%/yr.
   - NSE lists cheap long-only factor ETFs: momentum, value, quality, low
     volatility, equal weight, Nifty 500.
-  - QuantTerm's own momentum study found no long-only alpha over about 4 years,
-    which is consistent with low power. It is not a refutation.
+  - QuantTerm's own momentum study found the raw excess was beta and the alpha
+    inconclusive (37 months). That is consistent with low power. It is not a
+    refutation, and the NSE Momentum-30 index was also negative in 2021–25.
 - **The decision** belongs to the owner (portfolio structure package): a
   core-plus-active book, with the core in a broad index, optionally tilted to
   momentum, value or quality ETFs. ETFs are chosen by their **index
@@ -51,11 +52,11 @@ savings, not hypotheses.
 
 | Rank | Candidate | Economic rationale | Published evidence | Information (permitted) | Novel vs past work? | Point-in-time feasibility | Formations/yr; power | Turnover & cost hurdle | Capital | Benchmark | First evidence | Verdict |
 | ---: | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
-| 1 | **H. Relative valuation + profitability** (E/P, B/M, gross profitability as observed) | Risk/mispricing premia; cash-flow yield | India HML +6.6%/yr (IIMA); US B/M t 5.7, GP t 2.5 (OSAP) | F-A annual statements, as observed, + Upstox prices | Yes: no fundamental family has ever been tested | Usable from the first observation (current statements, observed now) | 12 monthly; IC MDE 0.07 at 1 yr. Track 1 covers the premium; this tests stock-level selection | Annual change, monthly rebalance; hurdle < 1 pp/yr | Fits ₹1L | Value ETF + Nifty 500 | Monthly from activation (~Jan 2027) | **Register** |
-| 2 | **F. Industry-relative / residual momentum** | Underreaction to industry news; momentum without beta | India WML +10.7%/yr; OSAP residual momentum t 8.2, industry momentum t 4.7 | Upstox prices (seed + live) + sector from the company profile (as observed) | Partly: momentum failed as BETA (G5); residual and industry-neutral forms remove exactly that | Prices from the seed: yes. Sector map as observed | 12 monthly; same MDE | Monthly; ~1 pp/yr at ₹20k+ slots | Fits | Momentum ETF; exposure-matched | Dec 2026 (price data exist) | **Register** |
-| 3 | **D. Ownership changes** (promoter / FII / DII quarterly change) | Informed holders; promoter skin in the game | Weak to moderate in the US; promoter buying is strongly suggested by H-INS (insider) point estimates | F-A share-holdings, as observed | Yes: a related channel to the INSUF insider result, with a different, permitted source | As observed; quarterly | ~4 event clusters/yr × ~800 names; slow | Quarterly; low | Fits | Exposure-matched basket | Feb 2027 (Dec quarter filings) | **Register** |
-| 4 | **A. Fundamental acceleration** (revenue q/q, margin change at the new quarter) | Underreaction to fundamental news | OSAP revenue surprise; US fundamental momentum | F-A quarterly, as observed (the first observation is the clock) | Yes | As observed; the clock is an upper bound | 4 seasons/yr × weekly reporter cohorts (~24 formations/yr) | 20–60 sessions; moderate | Fits | Reporters' basket | Jan–Feb 2027 season | **Register** |
-| 5 | **C. Corporate events** (results-seen drift; dated buybacks/bonuses from Upstox corporate actions) | Event underreaction | US announcement return t 9.3; H-EAR top-reaction +0.58 gross (INSUF) | F-A clock; Upstox corporate actions dated | A permitted rebuild of H-EAR | As observed | Event-time; season-driven | Hold 20; cost-sensitive | ₹20k+ slots | Event basket | Feb 2027 | **Register**, after A shares its clock |
+| 1 | **H. Relative valuation + profitability** (E/P and ROCE, as observed) | Risk/mispricing premia; cash-flow yield | India HML +6.6%/yr (IIMA); US B/M t 5.7, GP t 2.5 (OSAP) | F-A key ratios, as observed | Yes: no fundamental family has ever been tested | Usable from the first observation | **h = 60, ≤ 4 non-overlapping formations/yr**: evidence takes years | 45.6 bp per 60 sessions ≈ 1.8 pp/yr (a 20-session hold would cost ≈ 5.5 pp/yr, more than the plausible premium) | Fits ₹1L | B2 frozen; exposure-matched | First formation once F-A is active | **Registered (R1)** |
+| 2 | **F. Residual (beta-adjusted) momentum** | Momentum without the beta that explained G5 | India WML +10.7%/yr; OSAP residual momentum t 8.2, industry momentum t 4.7 | Freeze features (`mom_12_1`, `beta_60`) | Partly: removes exactly the beta of G5 | Yes, from 1 Dec | h = 60, ≤ 4/yr | ≈ 1.8 pp/yr | Fits | B1 frozen raw momentum; exposure-matched | Dec 2026 | **Registered (R2)** |
+| 3 | **D. Ownership changes** (promoter / FII / DII quarterly change) | Informed holders | Weak to moderate in the US. In H-INS-01, promoter/group information was +0.22 vs +1.24 pp/mo for director/KMP-only; H-INS-02 family B excluded promoters. **The prior is weak** | F-A share-holdings, as observed | A different channel from insider trades | As observed; quarterly | h = 60, ≤ 4/yr | Quarterly; low | Fits | B2; exposure-matched | Feb 2027 | **Registered (R3), central prior 0** |
+| 4 | **A. Fundamental acceleration** (revenue q/q at a newly seen quarter) | Underreaction to fundamental news | OSAP revenue surprise; US fundamental momentum | F-A quarterly, as observed (a quarter counts as new only if an earlier snapshot lacked it) | Yes | As observed; the clock is an upper bound | h = 20: at most ~2 non-overlapping formations per season (~8/yr) | 20 sessions; ≈ 5.5 pp/yr if traded continuously, but event-only | Fits | B2; exposure-matched | Feb 2027 season | **Registered (R4)** |
+| 5 | **C. Corporate events** (results-seen drift; dated buybacks/bonuses from Upstox corporate actions) | Event underreaction | US announcement return t 9.3; H-EAR top-reaction +0.58 gross (INSUF) | F-A clock; Upstox corporate actions dated | A permitted rebuild of H-EAR | As observed | Event-time; season-driven | Hold 20; cost-sensitive | ₹20k+ slots | Event basket | Feb 2027 | **Registered (R5)**, sharing R4's results-seen clock |
 | 6 | **B. Earnings quality** (accruals, consistency) | Accrual mispricing | OSAP accruals t 4.7, abnormal accruals t 8.4 | F-A annual cash flow + income | Yes | As observed, annual | Ranks change once a year | Annual | Fits | Quality ETF | First full cross-section ~Jun 2027 (FY26 statements) | Register later (needs a complete cross-section) |
 | 7 | **G. Microstructure** (spread, depth imbalance as cost predictors; Amihud) | Costs are the binding loss (G3/G4) | Execution literature | F-C depth; `amihud_20` already frozen | Yes, as cost reduction | Snapshot | Daily | — | — | Realised versus predicted cost | 2 weeks after F-C | **Build** (Track 3) |
 | 8 | **I. Lower-turnover systematic** (monthly, factor-tilted) | Cost and turnover control | pysystemtrade-style buffering; ETF tilts | All | — | — | — | Lowest | — | — | — | Folded into Track 1 + J |
@@ -68,8 +69,12 @@ trade construction. They stay as frozen shadow baselines only.
 
 ## What runs now
 
-1. **Shadow research candidates** for 1, 2, 3, 4 and 5 are registered with
-   immutable specs before their data exist (`research/prospective/shadow_research.py`).
+1. **Shadow research candidates** R1–R5 are registered with immutable specs
+   (`research/prospective/shadow_research.py`).
+   - **Scheduling:** `run` is NOT in the deployed collector tick. It runs from
+     the scheduled post-freeze monitoring task, before 09:15 IST. A freeze not
+     predicted before its cutoff is permanently unscoreable, and recorded as
+     such.
 2. **The economic diagnostic** (`research/learning/economics.py`) is the
    standard report for every candidate and baseline.
 3. **The Track 1 decision package** goes to the owner (portfolio structure).

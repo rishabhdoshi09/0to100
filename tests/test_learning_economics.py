@@ -67,3 +67,57 @@ def test_accurate_ranking_can_still_lose_money():
 def test_timing_rules_are_measured_against_holding_the_same_names():
     d = E.diagnose(_books(skill=0.01, stop=0.03, seed=6), n_boot=200)
     assert d["components"]["timing"]["mean"] < 0                     # tight stops and capped winners cost money
+
+
+
+# ------------------------------------------------ independent review regressions
+def test_trivial_cash_drag_does_not_dominate():
+    idx = [f"N{i}" for i in range(50)]
+    rng = np.random.default_rng(0)
+    books = []
+    for t in range(20):
+        hold = pd.Series(0.01 + rng.normal(0, 0.001, 50), index=idx)
+        hold[idx[:5]] = 0.008
+        books.append(E.FormationBook(session=str(t), hold=hold, selected=tuple(idx[:5]), deployed=0.99))
+    assert "CASH_DRAG_DOMINATES" not in E.diagnose(books, n_boot=100)["flags"]
+
+
+def test_selected_name_without_outcome_does_not_crash():
+    idx = [f"N{i}" for i in range(20)]
+    ok = E.FormationBook(session="a", hold=pd.Series(0.01, index=idx), selected=("N0",))
+    hold = pd.Series(0.01, index=idx)
+    hold["N1"] = np.nan
+    gone = E.FormationBook(session="b", hold=hold, selected=("N1",))
+    assert E.diagnose([ok, gone, ok, ok, ok], n_boot=50)["formations"] == 4
+
+
+def test_random_benchmark_never_credits_timing_as_selection():
+    idx = [f"N{i}" for i in range(100)]
+    rng = np.random.default_rng(1)
+    books = []
+    for t in range(30):
+        hold = pd.Series(rng.normal(0, 0.05, 100), index=idx)
+        books.append(E.FormationBook(session=str(t), hold=hold, selected=tuple(rng.choice(idx, 5, replace=False)),
+                                     realised=hold + 0.02))
+    d = E.diagnose(books, n_boot=100)
+    assert d["random_selection"]["percentile"] < 0.95 and d["components"]["timing"]["mean"] > 0.019
+
+
+def test_zero_alpha_low_beta_book_has_zero_exposure_matched_excess():
+    idx = [f"N{i}" for i in range(20)]
+    beta = pd.Series(1.0, index=idx)
+    beta[idx[:5]] = 0.5
+    cash = 0.005
+    hold = pd.Series(0.01, index=idx)
+    hold[idx[:5]] = cash + 0.5 * (0.01 - cash)
+    basket = float(hold.mean())
+    hold[idx[:5]] = cash + 0.5 * (basket - cash)
+    r = E.decompose(E.FormationBook(session="x", hold=hold, selected=tuple(idx[:5]), beta=beta, cash=cash))
+    assert abs(r["exposure_matched_excess"]) < 1e-3
+
+
+def test_missing_beta_is_unmeasured_not_one():
+    books = _books(skill=0.0, market=0.02, seed=9)
+    books = [E.FormationBook(session=b.session, hold=b.hold, selected=b.selected) for b in books]
+    d = E.diagnose(books, n_boot=100)
+    assert "BETA_UNMEASURED" in d["flags"] and d["components"]["exposure_matched_excess"] is None
