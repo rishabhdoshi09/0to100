@@ -82,7 +82,7 @@ def sleeve_nav(ret: pd.Series, capital: float, n_slots: int, *, slot: float = al
                 costs += c
                 pos = 0.0
             cap = slot_share * cash if slot_share else slot
-            per = min(cap, cash / n_slots) * fill         # fixed rupee cap (QT-C5-10) unless re-based
+            per = min(cap, cash / (n_slots * (1.0 + half))) * fill   # fixed cap (QT-C5-10); cost inside cash
             buy = per * n_slots
             if buy > 0:
                 c = buy * half
@@ -100,9 +100,13 @@ def core_nav(ret: pd.Series, capital: float, td: float) -> pd.Series:
     return al.core_nav(r, capital, td) if capital > 0 else pd.Series(0.0, index=ret.index)
 
 
-def _cagr(nav: pd.Series) -> float:
+def _cagr(nav: pd.Series, start: float | None = None) -> float:
+    """CAGR from ``start`` (the capital put in) to the last NAV. Erratum 1 (review, 1 Dec): measuring from
+    ``nav.iloc[0]`` left the day-0 entry costs out of every structure's CAGR, because the first NAV is
+    already net of them."""
     years = (len(nav) - 1) / 252.0
-    return float((nav.iloc[-1] / nav.iloc[0]) ** (1 / years) - 1) if years > 0 else float("nan")
+    base = float(nav.iloc[0]) if start is None else float(start)
+    return float((nav.iloc[-1] / base) ** (1 / years) - 1) if years > 0 else float("nan")
 
 
 def structure(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: int, rt_cost: float,
@@ -129,7 +133,8 @@ def structure(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: 
                        al.ACCOUNT - ccap - scap, idx)
     m = al.metrics(nav, proxy.iloc[1:])
     years = (len(idx) - 1) / 252.0
-    return {"cagr": _cagr(nav), "proxy_cagr": _cagr(proxy_nav), "cagr_diff_pp": 100 * (_cagr(nav) - _cagr(proxy_nav)),
+    cagr, proxy_cagr = _cagr(nav, al.ACCOUNT), _cagr(proxy_nav, 1.0)
+    return {"cagr": cagr, "proxy_cagr": proxy_cagr, "cagr_diff_pp": 100 * (cagr - proxy_cagr),
             "share_of_years_behind": m["share_of_years_behind_benchmark"], "max_drawdown": m["max_drawdown"],
             "tracking_error_annual": m["tracking_error_annual"],
             "mean_invested_share": float((invested / nav).mean()),
@@ -148,8 +153,8 @@ def breakeven_alpha(legs: dict[str, pd.Series], name: str, *, dy: float, reset_e
         shifted = {**legs, "sleeve": legs["sleeve"] + a / 252.0}
         return structure(shifted, name, dy=dy, reset_every=reset_every, rt_cost=rt_cost, fill=fill)["cagr_diff_pp"]
     lo, hi = -0.5, 2.0
-    if gap(hi) < 0:
-        return float("inf")
+    if gap(hi) < 0 or gap(lo) >= 0:     # outside the bracket: no number, never a silent bound (review 1 Dec)
+        return None
     for _ in range(50):
         mid = (lo + hi) / 2
         lo, hi = (mid, hi) if gap(mid) < 0 else (lo, mid)
@@ -165,7 +170,8 @@ def s0_rebased(legs: dict[str, pd.Series], *, dy: float, reset_every: int, rt_co
     proxy_nav = (1 + proxy.iloc[1:]).cumprod().reindex(proxy.index).fillna(1.0)
     nav, inv, _ = sleeve_nav(tot["sleeve"], al.ACCOUNT, 5, reset_every=reset_every, rt_cost=rt_cost, fill=fill,
                              slot_share=al.SLOT / al.ACCOUNT)
-    return {"cagr_diff_pp": 100 * (_cagr(nav) - _cagr(proxy_nav)), "mean_invested_share": float((inv / nav).mean())}
+    return {"cagr_diff_pp": 100 * (_cagr(nav, al.ACCOUNT) - _cagr(proxy_nav, 1.0)),
+            "mean_invested_share": float((inv / nav).mean())}
 
 
 def window_legs(closes: dict[str, pd.Series], start: str, end: str) -> tuple[dict[str, pd.Series], dict]:
@@ -186,7 +192,8 @@ def run(closes: dict[str, pd.Series], windows: dict[str, tuple[str, str]] | None
     """Primary and one-at-a-time sensitivity rows, every structure, every window."""
     windows = dict(windows or WINDOWS)
     out = {"label": "index-based no-skill model (Upstox-only); stock-level dispersion not reproduced; "
-                    "primary = most favourable case for the active structures",
+                    "primary = the registered central parameters with every slot filled and no stops (NOT the "
+                    "most favourable case on every axis: some sensitivity rows trail by less; erratum 1)",
            "primary": PRIMARY, "windows": {}}
     for wname, (lo, hi) in windows.items():
         legs, info = window_legs(closes, lo, hi)

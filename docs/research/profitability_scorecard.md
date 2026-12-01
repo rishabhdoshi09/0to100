@@ -20,7 +20,7 @@
 | Historical out-of-sample | **1** | Low-vol failed its held-out year; momentum not significant; the H-EAR/H-INS looks INCONCLUSIVE | No further historical looks planned (budgets preserved) |
 | Independent forward performance | **0** | About 1 paper trade; the Upstox collector starts 1 Dec | Shadow candidates passing advancement criteria |
 | Execution feasibility | **3** | Costs measured precisely (37.6 bp floor), quote and close semantics being validated | Realised vs predicted cost tracking (F-C) |
-| Portfolio performance | **0** | The approved structure trails the Nifty 500 proxy by 4.4 / 9.3 / 8.8 pp/yr (2015–19 / 2020–25 / 2005–26) by construction, in the most favourable no-skill case (Upstox-only re-run, 1 Dec) | Core-active re-run, D9 decision, then a prospective paper period at the new structure |
+| Portfolio performance | **0** | The approved structure trails the Nifty 500 proxy by 4.4 / 9.4 / 8.8 pp/yr (2015–19 / 2020–25 / 2005–26) by construction, with no skill, every slot filled and no stops; 3.7–11.0 on every reported row (Upstox-only re-run, 1 Dec, erratum 1) | D9 decision, then a prospective paper period at the new structure |
 | Demonstrated adaptive improvement | **0** | Learning changed 0 decisions; adaptive replay effectiveness UNMEASURED (one trade per branch) | L1 beating B1 and B2 under the pre-registered paired rule |
 | **Validated profitability** | **0** | — | All of the above |
 

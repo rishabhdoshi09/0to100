@@ -114,3 +114,34 @@ def test_breakeven_alpha_closes_the_gap_and_is_none_without_a_sleeve():
     shifted = {**legs, "sleeve": legs["sleeve"] + a / 100 / 252}
     assert D.structure(shifted, name, **p)["cagr_diff_pp"] == pytest.approx(0.0, abs=1e-3)
     assert D.breakeven_alpha(legs, "S4 Nifty 50 core Rs100k, no active (limit change)", **p) is None
+
+
+def test_entry_costs_are_inside_the_cagr():
+    """Erratum 1 (review 1 Dec): flat market, 252 sessions, no resets. The account loses exactly the entry
+    cost, so S0 trails the proxy by its TD plus that cost; it used to equal the proxy's TD."""
+    idx = pd.bdate_range("2021-01-01", periods=253)
+    flat = pd.Series(0.0, index=idx)
+    legs = {"n50": flat, "n500": flat, "sleeve": flat}
+    s0 = next(k for k in D.STRUCTURES if k.startswith("S0"))
+    out = D.structure(legs, s0, dy=0.0, reset_every=10_000, rt_cost=0.00456, fill=1.0)
+    entry = 5 * 10_000 * 0.00456 / 2
+    expected = 100 * ((D.al.ACCOUNT - entry) / D.al.ACCOUNT - 1) - 100 * ((1 - D.PROXY_TD / 252.0) ** 252 - 1)
+    assert abs(out["cagr_diff_pp"] - expected) < 1e-9
+
+
+def test_a_sleeve_never_spends_more_than_its_cash():
+    """Erratum 1 (review 1 Dec): when cash / n binds, the purchase cost used to drive cash below zero."""
+    r = pd.Series(0.0, index=pd.RangeIndex(5))
+    nav, inv, costs = D.sleeve_nav(r, 50_000, 5, reset_every=60, rt_cost=0.00456)
+    assert (nav - inv).min() >= -1e-9
+    assert abs(nav.iloc[0] + costs - 50_000) < 1e-9
+
+
+def test_breakeven_outside_its_bracket_is_none_not_a_bound():
+    """Review 1 Dec: a gap already >= 0 at alpha = -50%/yr used to return ~-50 silently, and an unreachable
+    one wrote non-standard JSON Infinity."""
+    idx = pd.bdate_range("2021-01-01", periods=253)
+    up = pd.Series(0.05, index=idx)                      # the sleeve proxy runs far ahead of the benchmark
+    flat = pd.Series(0.0, index=idx)
+    s0 = next(k for k in D.STRUCTURES if k.startswith("S0"))
+    assert D.breakeven_alpha({"n50": flat, "n500": flat, "sleeve": up}, s0, **D.PRIMARY) is None

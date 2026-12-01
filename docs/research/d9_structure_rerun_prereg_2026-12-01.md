@@ -109,7 +109,10 @@ structures' results (more cost, more idle slots), so the primary is the
    owner's decision.
 5. **Every sensitivity row is reported, whatever its sign.**
 
-## Amendment 1 (1 Dec 14:55 IST, before any result was computed)
+## Amendment 1 (1 Dec, committed 14:37:19 IST, before any result was computed)
+
+*(Heading time corrected by erratum 1: it originally read "14:55 IST", which is
+after the results commit; git shows 14:37:19.)*
 
 **What happened:**
 - The fetch spent 6 of the 8 budgeted requests, with 0 errors.
@@ -128,3 +131,16 @@ structures' results (more cost, more idle slots), so the primary is the
 | Sensitivity | `Nifty500 EW` | Over its own span only, 2024-12-17 → 2026-11-30 (window W4) |
 
 **Unchanged:** every other parameter, structure, window and rule above.
+
+## Erratum note (1 Dec evening, after the results; added, nothing above changed except the amendment heading time)
+
+- "Primary (best case)" in *How results are used* was imprecise: the primary
+  fills every slot and has no stops, but its dividend yield, holding period
+  and cost are central values, so some sensitivity rows trail by less. The
+  results state the range over every reported row instead.
+- W3 changed definition with amendment 1 without saying so: with the Nifty 500
+  as the primary sleeve it starts at the first common Nifty 50 / Nifty 500
+  session (2005-01-03), not at the equal-weight series' first session. It
+  stays descriptive.
+- Entry costs were outside the CAGR in the first report; see the results'
+  erratum 1 (corrected report re-run offline, 0 requests).

@@ -412,9 +412,9 @@
   {
    "id": "D9-STRUCTURE-RERUN",
    "workstream": "D",
-   "status": "DONE_REVIEW_PENDING",
-   "notes": "Upstox-only index model (prereg 1e3ee99f, amendment 51b05dea, results 39b90dcc; docs/research/d9_structure_rerun_results_2026-12-01.md). Best no-skill case: S0 trails the Nifty 500 proxy by 4.4 / 9.3 / 8.8 pp/yr (2015-19 / 2020-25 / 2005-26), 3.7-11.0 on every sensitivity row; S2 -0.8 / -2.3 / -2.3. Pre-fix stock-level figures withdrawn (NSE inputs, D2). 6 Upstox requests.",
-   "next_task": "Independent review; then owner decision D9 (S2 / S2-F / keep S0; S0-R re-base lever; S-LT)."
+   "status": "DONE_REVIEWED_ERRATUM_1",
+   "notes": "Upstox-only index model (prereg 1e3ee99f, amendment 51b05dea, results 39b90dcc; docs/research/d9_structure_rerun_results_2026-12-01.md). Independent review 1 Dec -> erratum 1: entry costs now inside the CAGR (gaps widen <=0.1 pp/yr), sleeve cash never negative, 'best case' wording withdrawn (DY 0 / H=120 / 37.6 bp / MULTICAP rows trail by less), causal claim about the pre-fix figures withdrawn, amendment heading time corrected (committed 14:37:19), W3 redefinition stated. Corrected report sha256 03906b84 (offline, 0 requests, /Users/apple/QuantTermResearch/d9-structure-20261201-erratum1); original 26e660c0 kept. Primary (no skill, all slots filled, no stops): S0 trails the Nifty 500 proxy by 4.4 / 9.4 / 8.8 pp/yr (2015-19 / 2020-25 / 2005-26); every reported row 3.7-6.0 (W1), 8.4-11.0 (W2), 7.7-9.8 (W3); S2 -0.8 / -2.4 / -2.3. Pre-fix stock-level figures withdrawn (NSE inputs, D2). 6 Upstox requests.",
+   "next_task": "Owner decision D9 (S2 / S2-F / keep S0; S0-R re-base lever; S-LT)."
   },
   {
    "id": "R-LEDGER-IDENTITY",
