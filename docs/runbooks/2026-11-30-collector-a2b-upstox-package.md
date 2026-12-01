@@ -107,6 +107,20 @@ UNRESOLVED_CA_UNAVAILABLE five sessions later, never OK.
 | U5d Resources at full scale (synthetic, offline) | 3,000 stocks × 261 sessions: seed assembly peak 168 MB RSS; first freeze **9 s at 556 MB peak RSS**; swap unchanged (1.5 GB free). The evening freeze is the heaviest moment: no other heavy job beside it | **Passed** |
 | U8 Shadow ledger | `research/prospective/shadow_upstox.py`: own spec, outside the collector root, run inside each tick after the freeze | Built, tested (7 tests) |
 
+| U5f Rehearsal at the deploy SHA **34ebdbb1** (CI 5/5) | **R4:** real 10-stock seed on a test root. Complete, 261 sessions, 12 requests (cap 22), CONFIG declares `exit_close`, `verify ok`. **R5:** today's REAL full quotes (A3) replayed offline through `capture_official` and `verify` on a labelled copy of r2b, with 0 requests. The 09:30 attempt was PENDING (14 unrolled quotes); the 15:50 attempt wrote 2,983 official closes, 1,397 differing from the evening close (matching A3 exactly), 0 suspect; `verify ok` re-derived every value from raw. Roots: `/Users/apple/QuantTermResearch/rehearsal-upstox-official-20261201/` (labelled test) | **Passed** |
+
+## Activation record (1 Dec 2026)
+
+| Step | Result |
+| --- | --- |
+| Code | Frozen detached checkout `/Users/apple/QuantTermResearch/code-34ebdbb1` at 34ebdbb1 (clean; CI 5/5 at that exact SHA) |
+| init | 09:46 IST, `--start 2026-12-01`, schema prospective-eod-upstox/1, `exit_close` declared, not a test root |
+| Seed | 09:46 → 10:19 IST (before the 16:30 cutoff): complete, 261 sessions, **3,007 requests (cap 3,037), 0 errors, no pauses**, label BACKFILL_NOT_PROSPECTIVE. Completeness: 3,005 stocks; 2,379 with full history; 2,902 history-eligible; 734 also turnover-eligible and ordinary; 1 without history |
+| verify | ok (chain empty before the first freeze); 18 s, peak RSS 88 MB; root 43 MB |
+| launchd | `com.quantterm.research.prospective-upstox` bootstrapped 12:42 IST from the frozen checkout, `--shadow-root /Users/apple/QuantTermResearch/shadow-upstox`, **no `--intel` flags**. First tick: exit 0, nothing due before 16:30, 150 CA lists (0 errors), shadow ledger ran, no errors |
+| Unchanged | The NSE collector stays paused (its agent is not loaded); the series are never pooled; the production desk is not touched; live trading HARD-LOCKED |
+| Expected next | ≥ 16:30 1 Dec: acquire, SESSION, FREEZE before 09:00 2 Dec, shadow prediction. 2 Dec from 09:20: official-close capture for 1 Dec (morning attempt; final after 15:45). Outcomes wait for the listing buffer |
+
 ## Execute (only after U1–U7)
 
 **Planned start: Tue 1 Dec 2026**, the earliest session that can be collected
