@@ -101,9 +101,75 @@ class UpstoxRefused(RuntimeError):
 
 
 class UpstoxError(RuntimeError):
-    def __init__(self, message: str, *, status: int | None = None, code: str = "", provenance: dict | None = None):
+    def __init__(self, message: str, *, status: int | None = None, code: str = "", provenance: dict | None = None,
+                 detail: str = "", elapsed_s: float | None = None, exception_class: str = ""):
         super().__init__(message)
         self.status, self.code, self.provenance = status, code, provenance or {}
+        # Sanitized diagnostics (1 Dec: 13 TRANSPORT failures were unclassifiable). ``detail`` is a fixed
+        # category from ``transport_category``; ``exception_class`` a Python class name. Neither carries a
+        # message, a host address, a URL or a token.
+        self.detail, self.elapsed_s, self.exception_class = detail, elapsed_s, exception_class
+
+
+TRANSPORT_CATEGORIES = ("DNS", "PROXY", "TLS", "CONNECT_TIMEOUT", "READ_TIMEOUT", "CONNECTION_REFUSED",
+                        "CONNECTION_RESET", "NETWORK_UNREACHABLE", "INCOMPLETE_BODY", "CONNECT_FAILED",
+                        "OTHER_TRANSPORT")
+
+
+def _exception_chain(exc: BaseException) -> list[BaseException]:
+    """The exception, its causes and contexts, and the exceptions requests/urllib3 keep in ``args``/``reason``."""
+    out: list[BaseException] = []
+    todo = [exc]
+    while todo and len(out) < 32:
+        e = todo.pop(0)
+        if e is None or any(e is x for x in out):
+            continue
+        out.append(e)
+        todo += [e.__cause__, e.__context__, getattr(e, "reason", None)]
+        todo += [a for a in getattr(e, "args", ()) if isinstance(a, BaseException)]
+    return [e for e in out if isinstance(e, BaseException)]
+
+
+def transport_category(exc: BaseException) -> str:
+    """One of ``TRANSPORT_CATEGORIES`` for a failed request. The message is read only to classify, never kept:
+    it can carry hosts, addresses or (in a URL) a token. Ordered from most to least specific."""
+    import socket
+    import ssl
+    chain = _exception_chain(exc)
+    names = {type(e).__name__ for e in chain}
+    text = " ".join(str(e).lower() for e in chain)
+    errnos = {getattr(e, "errno", None) for e in chain}
+    if (any(isinstance(e, socket.gaierror) for e in chain) or "NameResolutionError" in names
+            or any(t in text for t in ("nodename nor servname", "name or service not known",
+                                       "temporary failure in name resolution", "failed to resolve"))):
+        return "DNS"
+    if "ProxyError" in names:
+        return "PROXY"
+    if any(isinstance(e, ssl.SSLError) for e in chain) or "SSLError" in names:
+        return "TLS"
+    if names & {"ConnectTimeout", "ConnectTimeoutError"}:
+        return "CONNECT_TIMEOUT"
+    if names & {"ReadTimeout", "ReadTimeoutError"} or any(isinstance(e, (TimeoutError, socket.timeout))
+                                                           for e in chain):
+        return "READ_TIMEOUT"
+    if any(isinstance(e, ConnectionRefusedError) for e in chain) or "connection refused" in text:
+        return "CONNECTION_REFUSED"
+    if (any(isinstance(e, ConnectionResetError) for e in chain) or "RemoteDisconnected" in names
+            or "connection reset" in text or "connection aborted" in text):
+        return "CONNECTION_RESET"
+    if errnos & {50, 51, 64, 65, 101, 113} or "network is unreachable" in text or "no route to host" in text:
+        return "NETWORK_UNREACHABLE"
+    if names & {"ChunkedEncodingError", "IncompleteRead", "ProtocolError", "ContentDecodingError"}:
+        return "INCOMPLETE_BODY"
+    if names & {"NewConnectionError", "ConnectionError", "MaxRetryError"}:
+        return "CONNECT_FAILED"
+    return "OTHER_TRANSPORT"
+
+
+def _transport_error(exc: BaseException, token: str | None, started: float) -> "UpstoxError":
+    return UpstoxError(_redact(f"{type(exc).__name__}: {exc}", token), code="TRANSPORT",
+                       detail=transport_category(exc), elapsed_s=round(time.monotonic() - started, 3),
+                       exception_class=type(exc).__name__)
 
 
 def _header(resp, name: str) -> str | None:
@@ -293,10 +359,11 @@ class UpstoxClient:
             self._spend()
             lim.acquire()
             fetched_at = datetime.now(timezone.utc).isoformat()
+            started = time.monotonic()
             try:
                 resp = self._s.get(url, headers=headers, timeout=self._timeout, allow_redirects=False)
             except Exception as exc:
-                raise UpstoxError(_redact(f"{type(exc).__name__}: {exc}", self._token), code="TRANSPORT") from None
+                raise _transport_error(exc, self._token, started) from None
             body = resp.content or b""
             prov = {"source_id": "upstox_api", "endpoint": _redact(path, self._token), "params": safe_params,
                     "http_status": resp.status_code, "fetched_at": fetched_at,
@@ -397,11 +464,12 @@ class UpstoxClient:
         SP.require(url)
         self._spend()
         self._limiter.acquire()
+        started = time.monotonic()
         try:
             resp = self._s.get(url, headers={"Accept": "application/octet-stream"}, timeout=self._timeout,
                                allow_redirects=False)
         except Exception as exc:
-            raise UpstoxError(_redact(f"{type(exc).__name__}: {exc}", self._token), code="TRANSPORT") from None
+            raise _transport_error(exc, self._token, started) from None
         body = resp.content or b""
         prov = {"source_id": "upstox_api", "endpoint": url, "http_status": resp.status_code,
                 "fetched_at": datetime.now(timezone.utc).isoformat(), "server_date": _header(resp, "Date"),

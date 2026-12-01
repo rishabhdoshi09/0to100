@@ -760,6 +760,23 @@ def _finish_seed(store, plan, master, keys, done, spent, report, start, clock) -
 
 
 # -------------------------------------------------------------------- acquire --
+def _unavailable(prefix: str, exc: BaseException) -> str:
+    """``PREFIX:CODE`` plus, for a transport failure, its sanitized category (``MASTER_UNAVAILABLE:TRANSPORT:DNS``).
+    The pending reason is what the tick log keeps, so the category must be in it (1 Dec: 13 unclassifiable
+    failures)."""
+    code = getattr(exc, "code", "REFUSED") or "REFUSED"
+    detail = getattr(exc, "detail", "")
+    return f"{prefix}:{code}:{detail}" if detail else f"{prefix}:{code}"
+
+
+def _diagnostic(stage: str, exc: BaseException, **extra) -> dict:
+    """Sanitized failure facts for the tick log: categories, a class name and timings, never a message."""
+    return {"stage": stage, "code": getattr(exc, "code", "REFUSED") or "REFUSED",
+            "category": getattr(exc, "detail", "") or None, "exception_class": getattr(exc, "exception_class", "")
+            or type(exc).__name__, "elapsed_s": getattr(exc, "elapsed_s", None),
+            "http_status": getattr(exc, "status", None), **extra}
+
+
 def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     """Fetch and judge one date. Returns the (possibly final) source receipt."""
     from data import upstox_client as U
@@ -771,7 +788,8 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     try:
         master_rows, mprov = source.instrument_master()
     except (U.UpstoxError, U.UpstoxRefused) as exc:
-        receipt.update(status="PENDING", reason=f"MASTER_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}")
+        receipt.update(status="PENDING", reason=_unavailable("MASTER_UNAVAILABLE", exc),
+                       diagnostic=_diagnostic("master", exc))
         return receipt
     master = ordinary_master(master_rows)
     counts: dict[str, int] = {}
@@ -789,7 +807,8 @@ def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
         try:
             data, prov = source.quotes_ohlc(keys[i:i + QUOTE_BATCH])
         except (U.UpstoxError, U.UpstoxRefused) as exc:
-            receipt.update(status="PENDING", reason=f"QUOTES_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}",
+            receipt.update(status="PENDING", reason=_unavailable("QUOTES_UNAVAILABLE", exc),
+                           diagnostic=_diagnostic("quotes", exc, batch=i // QUOTE_BATCH),
                            master={"sha256": master_sha, "n": len(master)})
             return receipt
         shas.append(_store_raw(store, ("raw", "quotes"), {"provenance": prov, "data": data}))
@@ -1133,7 +1152,7 @@ def capture_official(store: UpstoxStore, source, now: datetime, budget: int) -> 
             try:
                 data, prov = source.quotes_full(keys[i:i + QUOTE_BATCH])
             except (U.UpstoxError, U.UpstoxRefused) as exc:
-                failed = f"QUOTES_UNAVAILABLE:{getattr(exc, 'code', 'REFUSED')}"
+                failed = _unavailable("QUOTES_UNAVAILABLE", exc)
                 break
             shas.append(_store_raw(store, ("raw", "official"), {"provenance": prov, "data": data}))
             provs.append(prov)
@@ -1322,6 +1341,8 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                     final = c.finalize_pending(store, d, now, store.cv)
                     if final is None:
                         report["pending"].append(f"{d}:{rec.get('reason')}")
+                        if rec.get("diagnostic"):
+                            report.setdefault("diagnostics", []).append({"date": str(d), **rec["diagnostic"]})
                         if now < c.freeze_deadline(d, store.cv):
                             break              # chronology: never acquire past a still-open date
                         continue

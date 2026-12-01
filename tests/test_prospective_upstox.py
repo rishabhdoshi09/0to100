@@ -334,6 +334,28 @@ def test_upstox_errors_leave_the_date_pending(tmp_path):
     assert rep["pending"] == [f"{PROSPECTIVE[0]}:QUOTES_UNAVAILABLE:RATE_LIMITED"] and rep["frozen"] == []
 
 
+def test_a_master_transport_failure_is_classified_in_the_tick_log(tmp_path):
+    """1 Dec: 13 ticks said only MASTER_UNAVAILABLE:TRANSPORT. The category now reaches the pending reason and a
+    sanitized diagnostic in the tick report; the date stays pending and nothing is frozen."""
+    import requests
+    import urllib3
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+
+    class NoDns(FakeSource):
+        def instrument_master(self):
+            exc = requests.exceptions.ReadTimeout(urllib3.exceptions.ReadTimeoutError(None, "/x", "Read timed out."))
+            raise U.UpstoxError("x", code="TRANSPORT", detail=U.transport_category(exc), elapsed_s=30.0,
+                                exception_class=type(exc).__name__)
+
+    clock.t = evening(PROSPECTIVE[0])
+    rep = X.tick(root, source=NoDns(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0)
+    assert rep["pending"] == [f"{PROSPECTIVE[0]}:MASTER_UNAVAILABLE:TRANSPORT:READ_TIMEOUT"] and rep["frozen"] == []
+    assert rep["diagnostics"] == [{"date": str(PROSPECTIVE[0]), "stage": "master", "code": "TRANSPORT",
+                                   "category": "READ_TIMEOUT", "exception_class": "ReadTimeout", "elapsed_s": 30.0,
+                                   "http_status": None}]
+
+
 def test_first_session_without_history_or_actions_freezes_without_crashing(tmp_path):
     """Real rehearsal 30 Nov: a root with one session and no CA list made daily_returns object-typed (empty
     action frames, pandas 3), and a zero-volume name then raised ZeroDivisionError inside the freeze."""

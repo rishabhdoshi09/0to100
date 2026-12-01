@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  QuantTerm research operations supervisor (prospective research, no trading).
+  TEMPLATE: NOT LOADED. Activation needs the owner's words; see
+  docs/runbooks/2026-12-02-research-supervisor.md.
+
+  __CODE__ is the supervisor's own frozen checkout (git worktree add -\-detach at
+  the approved, CI-green SHA). __STATE__ is its state root
+  (/Users/apple/QuantTermResearch/supervisor), outside every evidence root. The
+  research ledger is run from ITS frozen checkout named in __STATE__/CONFIG.json,
+  never from __CODE__.
+
+  Reads TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID from the host .env (those keys
+  only, never written here or logged). Contacts only the owner's Telegram chat,
+  and, while an acquisition is pending on a transport failure, the public Upstox
+  hosts for a DNS/TCP/TLS/HEAD probe (no token). Never restarts anything.
+-->
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>Label</key>
+  <string>com.quantterm.research.supervisor</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/nice</string>
+    <string>-n</string>
+    <string>10</string>
+    <string>/Users/apple/0to100/.venv/bin/python</string>
+    <string>-m</string>
+    <string>research.prospective.ops_supervisor</string>
+    <string>tick</string>
+    <string>--state-root</string>
+    <string>__STATE__</string>
+  </array>
+  <key>WorkingDirectory</key>
+  <string>__CODE__</string>
+  <key>EnvironmentVariables</key>
+  <dict>
+    <key>PYTHONPATH</key>
+    <string>__CODE__</string>
+    <key>QT_HOST_ENV_FILE</key>
+    <string>/Users/apple/0to100/.env</string>
+    <key>PYTHONDONTWRITEBYTECODE</key>
+    <string>1</string>
+  </dict>
+  <key>StartInterval</key>
+  <integer>600</integer>
+  <key>RunAtLoad</key>
+  <true/>
+  <key>ProcessType</key>
+  <string>Background</string>
+  <key>LowPriorityIO</key>
+  <true/>
+  <key>Nice</key>
+  <integer>10</integer>
+  <key>StandardOutPath</key>
+  <string>__STATE__/log/launchd.out.log</string>
+  <key>StandardErrorPath</key>
+  <string>__STATE__/log/launchd.err.log</string>
+</dict>
+</plist>
