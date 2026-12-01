@@ -771,7 +771,7 @@ def test_exit_uses_the_exchange_official_close_captured_the_next_session(tmp_pat
     clock = Clock()
     root, _ = setup(tmp_path, clock)
     shift = {i: 0.4 for i in range(0, LIQUID, 4)}
-    run(root, PROSPECTIVE[:8], clock, official=shift)
+    run(root, PROSPECTIVE[:11], clock, official=shift)          # h=5 exits P5; lists must reach P6 + 3 sessions
     d, nxt = PROSPECTIVE[0], PROSPECTIVE[1]
     off = json.loads((root / "receipts/official" / f"{d}.json").read_text())
     assert off["status"] == "OK" and off["quote_session"] == str(nxt) and off["dated"] == N
@@ -828,7 +828,7 @@ def test_an_ex_date_right_after_the_exit_never_uses_an_adjusted_base(tmp_path):
     clock = Clock()
     root, _ = setup(tmp_path, clock)
     ca = {"INE004A01011": [_ca("Dividend", PROSPECTIVE[2], amount=2.0)]}
-    run(root, PROSPECTIVE[:9], clock, ca=ca)
+    run(root, PROSPECTIVE[:7], clock, ca=ca)
     h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())   # exits at PROSPECTIVE[1]
     row = {r["isin"]: r for r in h1["rows"]}
     assert row["INE004A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT" and row["INE004A01011"]["gross"] is None
@@ -838,7 +838,7 @@ def test_an_ex_date_right_after_the_exit_never_uses_an_adjusted_base(tmp_path):
 def test_an_implausible_official_close_is_kept_out(tmp_path):
     clock = Clock()
     root, _ = setup(tmp_path, clock)
-    run(root, PROSPECTIVE[:3], clock, official={8: 60.0})         # an unannounced base adjustment, say
+    run(root, PROSPECTIVE[:7], clock, official={8: 60.0})         # an unannounced base adjustment, say
     off = json.loads((root / "receipts/official" / f"{PROSPECTIVE[0]}.json").read_text())
     assert "INE008A01011" in off["suspect"] and "INE008A01011" not in off["values"]
     h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
@@ -888,7 +888,7 @@ def test_ex_date_guard_waits_for_a_list_fetched_on_the_exit_next_session(tmp_pat
            min_free_bytes=0, upkeep_budget=500)
     assert (root / "receipts/official" / f"{PROSPECTIVE[1]}.json").exists()
     assert not (root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").exists()       # waits for the exit's next day
-    run(root, PROSPECTIVE[2:4], clock, ca=ca, ca_from_ex=True)
+    run(root, PROSPECTIVE[2:7], clock, ca=ca, ca_from_ex=True)
     h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
     row = {r["isin"]: r for r in h1["rows"]}
     assert row["INE004A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT"
@@ -919,3 +919,19 @@ def test_a_root_initialised_before_the_official_exit_keeps_its_protocol(tmp_path
     assert not list((root / "receipts/official").glob("*.json"))
     h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
     assert h1["exit_close"].startswith("LAST_TRADE") and h1["counts"] == {"OK": LIQUID}
+
+
+def test_maturity_waits_for_the_listing_buffer_and_lag_is_measured(tmp_path):
+    """Listing timeliness is unmeasured (A3): lists must be fetched CA_LISTING_BUFFER_SESSIONS after the exit's
+    next session, and an action first listed after its ex-date is counted, never silently absorbed."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    late = {"INE006A01011": [_ca("Dividend", PROSPECTIVE[2], amount=1.0)]}
+    run(root, PROSPECTIVE[:4], clock)                                       # the action is not listed yet
+    h1 = root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json"
+    assert not h1.exists()                                                  # exit P1, next P2, buffer to P5
+    run(root, PROSPECTIVE[4:7], clock, ca=late)                             # listed only from P4: 2 days late
+    row = {r["isin"]: r for r in json.loads(h1.read_text())["rows"]}
+    assert row["INE006A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT"
+    lag = X.ca_listing_lag(X.UpstoxStore(root))
+    assert lag["listed_after_ex_date"] == 1 and lag["max_days_after_ex"] >= 1

@@ -91,6 +91,9 @@ OFFICIAL_SUSPECT_MOVE = 0.20          # official vs last trade beyond this: an u
 OFFICIAL_BUDGET = 8                   # full-quote requests per tick (one session of about 3,000 keys is 7)
 OFFICIAL_FINAL_AFTER = time(15, 45)   # after the close the day's dated set is final: partial capture accepted
 OFFICIAL_MAX_ATTEMPTS = 4             # per stored session, morning included: a failing source is not hammered
+# Whether Upstox lists an action by its ex-date is UNMEASURED (A3, 1 Dec). Maturity therefore waits for lists
+# fetched this many sessions after the exit's next session; ``ca_listing_lag`` measures the real lag.
+CA_LISTING_BUFFER_SESSIONS = 3
 EXIT_CLOSE = ("OFFICIAL: the exchange's closing price for the exit session, read as the next session's "
               "prev_close_price (v3 full quote) after it opens; rows whose next session is an ex-date, or "
               "with no official close, stay UNRESOLVED (never the last-trade close)")
@@ -960,9 +963,16 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
     # outcome waits; after CA_GRACE_SESSIONS more sessions, names still uncovered settle UNRESOLVED.
     cover = store.ca_coverage()
     eligible = [r["isin"] for r in freeze["rows"] if r["eligible"]]
-    # With the official exit, coverage must reach the exit's NEXT session: an ex-date there makes the
-    # exchange's previous close the adjusted base, and only a list fetched that day is sure to show it.
-    through = exit_next or after[-1]
+    # With the official exit, coverage must reach past the exit's NEXT session: an ex-date there may make the
+    # exchange's previous close an adjusted base, and a list fetched then shows it only if listed in time
+    # (unmeasured), hence the buffer.
+    through = after[-1]
+    if exit_next is not None:
+        through = exit_next
+        for _ in range(CA_LISTING_BUFFER_SESSIONS):
+            through = c.next_calendar_session(through, store.cv)
+            if through is None:
+                return None                              # calendar not verified that far yet: wait
     uncovered = {i for i in eligible if i not in cover or cover[i][0] < through}
     if uncovered:
         later = [x for x in sessions if x > through]
@@ -1496,6 +1506,33 @@ def summarize(store: UpstoxStore) -> dict:
             "ca_lists": len({r["isin"] for r in store.ca_index()})}
 
 
+def ca_listing_lag(store: UpstoxStore) -> dict:
+    """How late Upstox lists actions: for each event first seen in a LATER list of its ISIN, fetch day minus
+    ex-date (negative = listed ahead). A first list establishes the baseline and says nothing about timing."""
+    from data import upstox_client as U
+    seen: dict[str, set] = {}
+    lags: list[int] = []
+    for rec in store.ca_index():
+        if rec.get("status") != "OK":
+            continue
+        try:
+            day = datetime.fromisoformat(rec["fetched_at"]).astimezone(IST).date()
+            data = json.loads(gzip.decompress(store.p("ca", "raw", f"{rec['sha256']}.json.gz").read_bytes()))
+        except (KeyError, TypeError, ValueError, OSError, EOFError, zlib.error):
+            continue
+        events, _ = U.corporate_actions_to_events(data if isinstance(data, list) else [])
+        keys = {(e["kind"], e["ex_date"], str(e.get("amount")), str(e.get("ratio"))) for e in events}
+        if rec["isin"] in seen:
+            lags += [(day - date.fromisoformat(k[1])).days for k in keys - seen[rec["isin"]]]
+            seen[rec["isin"]] |= keys
+        else:
+            seen[rec["isin"]] = keys
+    late = [x for x in lags if x > 0]
+    return {"isins": len(seen), "new_events": len(lags), "listed_after_ex_date": len(late),
+            "max_days_after_ex": max(late) if late else None,
+            "buffer_sessions": CA_LISTING_BUFFER_SESSIONS}
+
+
 # --------------------------------------------------------------------- verify --
 def verify(root) -> dict:
     """Re-hash the chain and every binding a freeze or outcome makes."""
@@ -1603,7 +1640,7 @@ def main(argv=None) -> int:
     ap = argparse.ArgumentParser(prog="python -m research.prospective.upstox_collector",
                                  description="Upstox-sourced prospective EOD collector (A2-b; prepared, not deployed)")
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("init", "seed", "tick", "status", "verify"):
+    for name in ("init", "seed", "tick", "status", "verify", "ca-lag"):
         sp = sub.add_parser(name)
         sp.add_argument("--root", required=True)
         sp.add_argument("--ephemeral-test", action="store_true")
@@ -1633,6 +1670,8 @@ def main(argv=None) -> int:
         root = _root(a.root, ephemeral_test=a.ephemeral_test)
         f = root / "status.json"
         out = json.loads(f.read_text()) if f.exists() else summarize(UpstoxStore(root))
+    elif a.cmd == "ca-lag":
+        out = ca_listing_lag(UpstoxStore(_root(a.root, ephemeral_test=a.ephemeral_test)))
     else:
         out = verify(a.root)
     print(json.dumps(out, indent=1, default=str))
