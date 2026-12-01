@@ -188,6 +188,26 @@ def candle_semantics(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping],
     return out
 
 
+def prev_ohlc_vs_candle(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping], ohlc_data: Mapping,
+                        session: str) -> dict:
+    """Spot names only (candle = evening + the receipt's diff): which prev_ohlc fields equal the candle's."""
+    ohlc = _by_token(ohlc_data)
+    out = {"checked": 0, "field_equals_candle": {f: 0 for f in FIELDS[:4]}}
+    for chk in ref_checks:
+        key = f"NSE_EQ|{chk.get('isin')}"
+        prev = (ohlc.get(key) or {}).get("prev_ohlc") or {}
+        if key not in bars or _quote_session({"ohlc": prev}) != session or "close_diff" not in chk:
+            continue
+        out["checked"] += 1
+        for f in FIELDS[:4]:
+            try:
+                if abs(float(prev[f]) - (float(bars[key][f]) + float(chk[f"{f}_diff"]))) <= TOL:
+                    out["field_equals_candle"][f] += 1
+            except (KeyError, TypeError, ValueError):
+                pass
+    return out
+
+
 def stored_bars(collector_root: str | Path, session: str) -> dict[str, dict]:
     from research.prospective.upstox_collector import UpstoxStore
     store = UpstoxStore(Path(collector_root))
@@ -258,12 +278,16 @@ def main(argv: Iterable[str] | None = None) -> int:
     if a.ohlc_sample > 0:
         from research.sources.upstox_history import Store
         diff = set(result["different_keys"])
-        sample = ([k for k in keys if k in diff] + [k for k in keys if k not in diff])[:min(a.ohlc_sample, BATCH)]
+        spot = [f"NSE_EQ|{x['isin']}" for x in ref.get("checks") or [] if x.get("isin")]
+        order = [k for k in spot if k in stored] + [k for k in keys if k in diff] + keys    # spot names: candle known
+        sample = list(dict.fromkeys(order))[:min(a.ohlc_sample, BATCH)]
         resp = client.quotes(sample, kind="ohlc", interval="1d")
         extra = 1
         sha = Store(Path(a.store).expanduser().resolve()).put_raw({"provenance": resp.provenance, "data": resp.data})
         result["prev_ohlc_vs_official"] = {**ohlc_semantics(bars, quotes, resp.data or {}, a.session),
-                                           "raw_sha256": sha, "sampled_different": len(diff & set(sample))}
+                                           "raw_sha256": sha, "sampled_different": len(diff & set(sample)),
+                                           "vs_candle": prev_ohlc_vs_candle(bars, ref.get("checks") or [],
+                                                                            resp.data or {}, a.session)}
     result.update(session=a.session, next_session=str(nxt), requests=len(provs) + used + extra,
                   ex_date_checks=used, fetched_at=[p.get("fetched_at") for p in provs])
     store = Path(a.store).expanduser().resolve()

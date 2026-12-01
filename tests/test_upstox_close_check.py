@@ -86,3 +86,12 @@ def test_spot_candles_compared_with_official_close_without_requests():
             "b": {"instrument_token": "NSE_EQ|B", "prev_close_price": 20.5}}
     out = K.candle_semantics(bars, checks, full)
     assert out == {"checked": 2, "candle_equals_official": 2, "evening_equals_official": 1}
+
+
+def test_prev_ohlc_compared_with_spot_candles():
+    bars = {"NSE_EQ|A": {"open": 10.0, "high": 11.0, "low": 9.0, "close": 10.5, "volume": 100.0}}
+    checks = [{"isin": "A", "open_diff": -0.1, "high_diff": 0.0, "low_diff": 0.0, "close_diff": 0.2}]
+    ohlc = {"a": {"instrument_token": "NSE_EQ|A", "prev_ohlc": {"open": 9.9, "high": 11.0, "low": 9.0, "close": 10.5,
+                                                               "ts": _ts("2026-11-30", 9, 15)}}}
+    out = K.prev_ohlc_vs_candle(bars, checks, ohlc, "2026-11-30")
+    assert out == {"checked": 1, "field_equals_candle": {"open": 1, "high": 1, "low": 1, "close": 0}}
