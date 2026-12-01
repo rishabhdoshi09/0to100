@@ -53,6 +53,7 @@ from __future__ import annotations
 import gzip
 import hashlib
 import json
+import zlib
 from datetime import date, datetime, time, timedelta, timezone
 from pathlib import Path
 from typing import Any, Sequence
@@ -88,6 +89,8 @@ MAX_SEED_REQUESTS = 4000
 OFFICIAL_AFTER = time(9, 20)          # the next session has opened: prev_close_price names the stored session
 OFFICIAL_SUSPECT_MOVE = 0.20          # official vs last trade beyond this: an unannounced base adjustment, kept out
 OFFICIAL_BUDGET = 8                   # full-quote requests per tick (one session of about 3,000 keys is 7)
+OFFICIAL_FINAL_AFTER = time(15, 45)   # after the close the day's dated set is final: partial capture accepted
+OFFICIAL_MAX_ATTEMPTS = 4             # per stored session, morning included: a failing source is not hammered
 EXIT_CLOSE = ("OFFICIAL: the exchange's closing price for the exit session, read as the next session's "
               "prev_close_price (v3 full quote) after it opens; rows whose next session is an ex-date, or "
               "with no official close, stay UNRESOLVED (never the last-trade close)")
@@ -941,38 +944,46 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
             return {"status": "UNRESOLVED_MISSING_SESSION", "window": [str(x) for x in after], "at": str(s),
                     "reason": "REFERENCE_DID_NOT_CONFIRM"}
     chain = [d] + after
-    official = store.official_receipt(after[-1])
-    if official is None:
-        return None                                      # captured once the exit's next session opens
-    if official.get("status") != "OK":
-        return {"status": "UNRESOLVED_OFFICIAL_CLOSE", "window": [str(x) for x in after], "at": str(after[-1]),
-                "reason": official.get("reason")}
+    official = None
+    exit_next = None
+    if official_protocol(store):
+        official = store.official_receipt(after[-1])
+        if official is None:
+            return None                                  # captured once the exit's next session opens
+        if official.get("status") != "OK":
+            return {"status": "UNRESOLVED_OFFICIAL_CLOSE", "window": [str(x) for x in after],
+                    "at": str(after[-1]), "reason": official.get("reason")}
+        exit_next = date.fromisoformat(official["quote_session"])
     freeze = json.loads(store.p("freezes", f"{d}.json").read_bytes())
     # Corporate-action coverage through the window end for every eligible name (UPX-02): a list fetched on or
     # after the last window session holds any action with an ex-date inside the window. Until then the
     # outcome waits; after CA_GRACE_SESSIONS more sessions, names still uncovered settle UNRESOLVED.
     cover = store.ca_coverage()
     eligible = [r["isin"] for r in freeze["rows"] if r["eligible"]]
-    uncovered = {i for i in eligible if i not in cover or cover[i][0] < after[-1]}
+    # With the official exit, coverage must reach the exit's NEXT session: an ex-date there makes the
+    # exchange's previous close the adjusted base, and only a list fetched that day is sure to show it.
+    through = exit_next or after[-1]
+    uncovered = {i for i in eligible if i not in cover or cover[i][0] < through}
     if uncovered:
-        later = [x for x in sessions if x > after[-1]]
+        later = [x for x in sessions if x > through]
         if len(later) < CA_GRACE_SESSIONS:
             return None
     panel = _panel(store, chain)
-    # Exit at the exchange's official close. Intermediate closes cancel in the compounded path, so only the
-    # exit session's close is replaced; names without one, or whose next session is an ex-date (the exchange's
-    # previous close is then the ADJUSTED base), are never given the last-trade close instead.
-    off_vals = official["values"]
-    exit_ts = pd.Timestamp(after[-1])
-    at_exit = panel["date"] == exit_ts
-    panel.loc[at_exit, "close"] = panel.loc[at_exit, "key"].map(off_vals).astype("float64")
-    exit_next = c.next_calendar_session(after[-1], store.cv)
+    # Exit at the exchange's official close. Only the exit session's close is replaced: intermediate closes
+    # cancel in the compounded path exactly for share factors; with a cash dividend inside the window the
+    # dividend yield is taken on that day's last-trade close (second order, measured < 0.03 pp). Names without
+    # an official close, or whose next session is an ex-date (the exchange's previous close is then the
+    # ADJUSTED base), are never given the last-trade close instead.
     acts = store.actions()
-    ex_next = set()
-    for frame in acts.values():
-        if len(frame):
-            hit = frame[pd.to_datetime(frame["ex_date"]).dt.date == exit_next]
-            ex_next.update(hit["symbol"].astype(str))
+    off_vals = official["values"] if official is not None else None
+    ex_next: set[str] = set()
+    if off_vals is not None:
+        at_exit = panel["date"] == pd.Timestamp(after[-1])
+        panel.loc[at_exit, "close"] = panel.loc[at_exit, "key"].map(off_vals).astype("float64")
+        for frame in acts.values():
+            if len(frame):
+                hit = frame[pd.to_datetime(frame["ex_date"]).dt.date == exit_next]
+                ex_next.update(hit["symbol"].astype(str))
     rets = fp.daily_returns(panel, acts, store.adjacency_frame(chain))
     rets = rets.astype({"ret": "float64", "gap_ret": "float64", "intraday": "float64"})
     rets = rets.set_index(["symbol", "date"]).sort_index()
@@ -985,7 +996,7 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
         if key in ex_next:
             rows.append({"isin": key, "status": "UNRESOLVED_EXIT_EX_DATE_NEXT", "gross": None})
             continue
-        if key not in off_vals:
+        if off_vals is not None and key not in off_vals:
             rows.append({"isin": key, "status": "UNRESOLVED_OFFICIAL_CLOSE", "gross": None})
             continue
         try:
@@ -1019,8 +1030,9 @@ def mature(store: UpstoxStore, d: date, h: int) -> dict | None:
     return {"schema": SCHEMA, "kind": "OUTCOME", "session": str(d), "horizon": h, "label": "PROSPECTIVE",
             "freeze_sha256": c._sha(store.p("freezes", f"{d}.json").read_bytes()),
             "window": [str(x) for x in after], "entry": "open of first window session (bar-simulated)",
-            "exit_close": EXIT_CLOSE,
-            "official_sha256": c._sha(store.p("receipts", "official", f"{after[-1]}.json").read_bytes()),
+            **({"exit_close": EXIT_CLOSE,
+                "official_sha256": c._sha(store.p("receipts", "official", f"{after[-1]}.json").read_bytes())}
+               if official is not None else {"exit_close": "LAST_TRADE (root initialised before the official exit)"}),
             "coverage": round(coverage, 6), "basket_gross": c._clean(basket), "status": "MATURED",
             "bars_sha256": {str(s): c._sha(store.bars_bytes(s)) for s in chain}, "rows": rows,
             "ca_sha256": {i: cover[i][1] for i in eligible if i in cover and i not in uncovered},
@@ -1058,10 +1070,28 @@ def official_values(items: dict, session: date, next_session: date, evening: dic
             "wrong_session": wrong}
 
 
+def official_protocol(store: UpstoxStore) -> bool:
+    """Only roots initialised with the official exit use it: a frozen protocol never changes mid-study."""
+    return "exit_close" in store.config
+
+
+def _attempts(store: UpstoxStore, d: date) -> list[str]:
+    f = store.p("log", "official_attempts.jsonl")
+    if not f.exists():
+        return []
+    return [r["at"] for r in (json.loads(x) for x in f.read_text().splitlines() if x.strip())
+            if r.get("session") == str(d)]
+
+
 def capture_official(store: UpstoxStore, source, now: datetime, budget: int) -> list[dict]:
-    """Write-once official-close receipts for stored sessions whose next session is open now. Bounded."""
+    """Write-once official-close receipts for stored sessions whose next session is open now. Bounded.
+
+    Two attempts a day at most: the first tick after 09:20 (written only if every returned name is already
+    dated the next session), and after 15:45 (the day's dated set is final; undated names stay UNRESOLVED)."""
     from data import upstox_client as U
     out = []
+    if not official_protocol(store):
+        return out
     start = date.fromisoformat(store.config["start"])
     for d in (s for s in store.sessions() if s >= start):
         if store.official_receipt(d) is not None:
@@ -1077,8 +1107,12 @@ def capture_official(store: UpstoxStore, source, now: datetime, budget: int) -> 
             c.write_once(store.p("receipts", "official", f"{d}.json"), c._enc(rec))
             out.append({"session": str(d), "status": "UNAVAILABLE"})
             continue
+        final = now >= datetime.combine(nxt, OFFICIAL_FINAL_AFTER, IST)
+        tried = _attempts(store, d)
+        if (not final and tried) or len(tried) >= OFFICIAL_MAX_ATTEMPTS:
+            break                                          # one morning attempt; then after 15:45, bounded
         evening = {r.isin: float(r.close) for r in store.bars(d).itertuples(index=False)}
-        keys = [f"NSE_EQ|{i}" for i in sorted(evening)]
+        keys = [REFERENCE_KEY] + [f"NSE_EQ|{i}" for i in sorted(evening)]
         need = -(-len(keys) // QUOTE_BATCH)
         if budget < need:
             out.append({"session": str(d), "status": "PENDING", "reason": "BUDGET"})
@@ -1097,18 +1131,36 @@ def capture_official(store: UpstoxStore, source, now: datetime, budget: int) -> 
         if failed:
             out.append({"session": str(d), "status": "PENDING", "reason": failed, "requests": len(shas) + 1})
             break
+        _append_line(store.p("log", "official_attempts.jsonl"), {"session": str(d), "at": now.isoformat(),
+                                                                  "responses": shas})
         got = official_values(items, d, nxt, evening)
-        asked = len(keys)
+        asked = len(keys) - 1
         dated = got["returned"] - got["wrong_session"]
-        if got["returned"] < MIN_RETURNED_SHARE * asked or dated < MIN_DATED_SHARE * got["returned"]:
-            reason = "QUOTES_INCOMPLETE" if got["returned"] < MIN_RETURNED_SHARE * asked else "NOT_DATED_NEXT_SESSION"
+        reason = None
+        if got["returned"] < MIN_RETURNED_SHARE * asked:
+            reason = "QUOTES_INCOMPLETE"
+        elif got["wrong_session"] and not final:
+            reason = "NOT_ALL_DATED_YET"                   # names not yet traded today: retried after the close
+        elif dated < MIN_DATED_SHARE * got["returned"] and not final:
+            reason = "NOT_DATED_NEXT_SESSION"
+        if reason:
             out.append({"session": str(d), "status": "PENDING", "reason": reason, "requests": len(shas)})
             break
+        # Evidence that prev_close names the stored session: the reference index's previous close against the
+        # stored evening index close (recorded; not yet a gate until measured over the first sessions).
+        ref_item = next((v for v in items.values() if isinstance(v, dict)
+                         and v.get("instrument_token") == REFERENCE_KEY), {})
+        ref_bar = ((store.source_receipt(d) or {}).get("quotes") or {}).get("reference_bar") or {}
+        try:
+            ref_diff = round(float(ref_item["prev_close_price"]) - float(ref_bar["close"]), 4)
+        except (KeyError, TypeError, ValueError):
+            ref_diff = None
         last = max(provs, key=lambda p: p.get("completed_at") or p.get("fetched_at") or "")
         vals = got["values"]
         rec = {**base, "status": "OK", "source": "v3 full quote prev_close_price", "responses": shas,
                "requests": len(shas), "asked": asked, "returned": got["returned"], "dated": dated,
-               "wrong_session": got["wrong_session"], "suspect": got["suspect"],
+               "wrong_session": got["wrong_session"], "suspect": got["suspect"], "final_attempt": final,
+               "reference_prev_close_minus_evening": ref_diff,
                "differs_from_evening": sum(1 for k, v in vals.items() if abs(v - evening[k]) > 0.005),
                "captured_at": last.get("completed_at") or last.get("fetched_at"),
                "server_date": last.get("server_date"), "values": vals}
@@ -1495,7 +1547,7 @@ def verify(root) -> dict:
             again = official_values(items, s, date.fromisoformat(rec["quote_session"]), evening)
             if again["values"] != rec["values"]:
                 problems.append(f"official {rec['session']}: values do not derive from its raw responses")
-        except (OSError, EOFError, ValueError, KeyError, gzip.BadGzipFile):
+        except (OSError, EOFError, ValueError, KeyError, gzip.BadGzipFile, zlib.error):
             problems.append(f"official {f.name[:10]}: raw responses missing or changed")
     for f in store.p("outcomes").glob("*/*.json"):
         rec = json.loads(f.read_bytes())
@@ -1520,7 +1572,7 @@ def verify(root) -> dict:
         try:
             if c._sha(gzip.decompress(path.read_bytes())) != path.name.split(".")[0]:
                 problems.append(f"{label} changed")
-        except (OSError, EOFError, ValueError, gzip.BadGzipFile):
+        except (OSError, EOFError, ValueError, gzip.BadGzipFile, zlib.error):
             problems.append(f"{label} missing or unreadable")
     if seed:
         plan_f = store.p("receipts", "seed", "PLAN.json")
