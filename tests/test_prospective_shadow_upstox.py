@@ -53,7 +53,8 @@ def _outcome(c, session, h, window, excess):
         _session(c, w)
     d = c / "outcomes" / session
     d.mkdir(parents=True, exist_ok=True)
-    rows = [{"isin": k, "status": "OK", "excess": e, "net": e + 0.001 - 0.0032} for k, e in excess.items()]
+    rows = [{"isin": k, "status": "OK", "excess": e, "gross": e + 0.001, "net": e + 0.001 - 0.0032}
+            for k, e in excess.items()]                                   # as the collector writes them
     rows.append({"isin": "INE040A01011", "status": "NO_ENTRY", "excess": None, "net": None})
     (d / f"h{h:02d}.json").write_text(json.dumps({"status": "MATURED", "freeze_sha256": hashlib.sha256(raw).hexdigest(),
                                                   "window": window, "rows": rows, "basket_gross": 0.001,
