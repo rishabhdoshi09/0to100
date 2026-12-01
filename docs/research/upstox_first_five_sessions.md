@@ -9,8 +9,13 @@
   run by the scheduled evening checks, after the freeze and before 09:15 IST,
   **from the frozen checkout named below and nothing else**, so that its
   registered code hash stays fixed:
-  - research ledger code: `/Users/apple/QuantTermResearch/code-research-<SHA8>`
-    (spec `research.prospective.shadow-research/3`), recorded at creation.
+  - research ledger code: `/Users/apple/QuantTermResearch/code-research-c1148a17`
+    (detached at c1148a17, CI 5/5 green; spec `research.prospective.shadow-research/3`,
+    spec sha256 `440ae98db82b11bf…`, code sha256 `edfc221cbfcabccf…`), created
+    1 Dec 14:30 IST.
+  - `/Users/apple/QuantTermResearch/code-research-c5ef6b12` was created at
+    12:53 IST with spec **v2**, before v3 landed. It has never run and must
+    **not** be used: v3 was registered before the ledger's first production run.
 
 **A session passes when:**
 - the source receipt is SESSION (returned ≥ 98%, dated ≥ 97%, clock trusted);
