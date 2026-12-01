@@ -36,3 +36,14 @@ made no network calls and read no real data.
 - **verify:** it skips UNAVAILABLE receipts and older outcomes without a
   binding.
 - **Arithmetic:** no division by zero; float round-trips are exact.
+
+## After A3 (1 Dec 09:16, real data)
+
+- **Finding 3 resolved:** real v3 full quotes carry `ohlc.ts`, dated IST
+  midnight of the quote's session. 14 of 2,998 had not rolled to 1 Dec and are
+  refused.
+- **Listing timeliness:** whether Upstox lists an action by its ex-date could
+  not be measured within budget. Rather than assume it, maturity now waits for
+  lists fetched 3 sessions after the exit's next session, and
+  `ca_listing_lag` / `ca-lag` reports actions first listed after their ex-date.
+  The monitoring of the first five sessions reads it.
