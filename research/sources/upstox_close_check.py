@@ -208,6 +208,18 @@ def prev_ohlc_vs_candle(bars: Mapping[str, Mapping], ref_checks: Iterable[Mappin
     return out
 
 
+def reference_check(quotes: Mapping, source_receipt: Mapping, ref_key: str, expected_next: str) -> dict:
+    """The index's previous close (next session) against the stored evening index close: same session?"""
+    q = _by_token(quotes).get(ref_key) or {}
+    bar = ((source_receipt.get("quotes") or {}).get("reference_bar") or {})
+    try:
+        diff = round(float(q["prev_close_price"]) - float(bar["close"]), 4)
+    except (KeyError, TypeError, ValueError):
+        diff = None
+    return {"prev_close_minus_evening": diff, "quote_session": _quote_session(q),
+            "dated_next": _quote_session(q) == expected_next}
+
+
 def stored_bars(collector_root: str | Path, session: str) -> dict[str, dict]:
     from research.prospective.upstox_collector import UpstoxStore
     store = UpstoxStore(Path(collector_root))
@@ -266,7 +278,8 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(json.dumps({"error": "OVER_BUDGET", "requests_needed": need, "max_requests": a.max_requests}))
         return 2
     client = U.UpstoxClient()
-    quotes, provs = fetch_full_quotes(client, keys, Path(a.store))
+    ref_key = "NSE_INDEX|Nifty 50"          # rides in the first batch: no extra request (2,642 keys: 6 batches)
+    quotes, provs = fetch_full_quotes(client, [ref_key] + keys, Path(a.store))
     first = compare(stored, quotes, expected_next=str(nxt))
     adj, used = verified_adjustments(client, first["different_keys"], stored, str(nxt), a.verify_ex_dates)
     result = compare(stored, quotes, adj, expected_next=str(nxt))
@@ -274,6 +287,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     from research.prospective.upstox_collector import UpstoxStore
     ref = UpstoxStore(Path(a.collector_root)).ref_receipt(date.fromisoformat(a.session)) or {}
     result["candle_vs_official"] = candle_semantics(bars, ref.get("checks") or [], quotes)
+    result["reference"] = reference_check(quotes, UpstoxStore(Path(a.collector_root)).source_receipt(
+        date.fromisoformat(a.session)) or {}, ref_key, str(nxt))
     extra = 0
     if a.ohlc_sample > 0:
         from research.sources.upstox_history import Store

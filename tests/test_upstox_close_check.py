@@ -95,3 +95,12 @@ def test_prev_ohlc_compared_with_spot_candles():
                                                                "ts": _ts("2026-11-30", 9, 15)}}}
     out = K.prev_ohlc_vs_candle(bars, checks, ohlc, "2026-11-30")
     assert out == {"checked": 1, "field_equals_candle": {"open": 1, "high": 1, "low": 1, "close": 0}}
+
+
+def test_reference_index_previous_close_against_the_stored_evening_close():
+    q = {"i": {"instrument_token": "NSE_INDEX|Nifty 50", "prev_close_price": 25050.0,
+               "ohlc": {"ts": _ts("2026-12-01", 9, 15)}}}
+    rec = {"quotes": {"reference_bar": {"close": 25049.5}}}
+    out = K.reference_check(q, rec, "NSE_INDEX|Nifty 50", "2026-12-01")
+    assert out == {"prev_close_minus_evening": 0.5, "quote_session": "2026-12-01", "dated_next": True}
+    assert K.reference_check({}, rec, "NSE_INDEX|Nifty 50", "2026-12-01")["prev_close_minus_evening"] is None
