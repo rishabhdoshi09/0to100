@@ -1,6 +1,6 @@
 {
  "schema": "quantterm-backlog/1",
- "updated": "2026-12-01 (cycle 13: Upstox collector live; research ledger frozen checkout; D9 structure re-run Upstox-only)",
+ "updated": "2026-12-02 (cycle 14: session 1 PASS; ledger registered; supervisor prepared; R1-R5 review; diagnostics; decision sheet; structure shadow)",
  "branch": "claude/takeover-20261129",
  "panel_sha256": "da58279ff9832b912b0afb886b2d8666c881c462e807025fb1fa67225acdb84a",
  "budget_ledger": {
@@ -419,16 +419,65 @@
   {
    "id": "C-COLLECTOR-MASTER-DIAG",
    "workstream": "C",
-   "status": "OPEN_NEXT_REDEPLOY",
+   "status": "CODE_READY_NOT_DEPLOYED",
    "notes": "1 Dec: 13 ticks (16:44-19:49 IST) PENDING MASTER_UNAVAILABLE:TRANSPORT, success at 20:58; the acquisition receipt drops the client's redacted exception text, so DNS / connect / read-timeout cannot be told apart.",
-   "next_task": "Keep the redacted exception text in the pending reason and tick log; bundle with the 2027-calendar redeploy (~15 Dec); test first."
+   "next_task": "Built at 1b81497d (sanitized category DNS/CONNECT_TIMEOUT/READ_TIMEOUT/TLS/... in pending reasons and a tick diagnostic; 13 tests). Deploy only with the next approved collector redeploy (intel gate or 2027 calendar), via a new frozen CI-green checkout; v1 shadow bytes must stay pinned. Meanwhile the supervisor's live probe classifies failures without a redeploy."
   },
   {
    "id": "C-SHADOW-UPSTOX-IDENTITY",
    "workstream": "C",
-   "status": "OPEN_NEXT_SHADOW_ROOT",
+   "status": "PROPOSAL_AWAITING_APPROVAL",
    "notes": "Review 1 Dec: shadow_upstox.py code identity hashes only its own file, not shadow.py (same defect class as R-LEDGER-IDENTITY). The registered in-tick shadow spec cannot change without a new shadow root.",
-   "next_task": "Adopt the closure identity at the next collector redeploy that starts a new shadow root; record the old root's narrow identity as a known limitation."
+   "next_task": "v1 bytes pinned by tests/test_shadow_v1_frozen_bytes.py (1b81497d). v2 proposal: docs/research/shadow_identity_migration_proposal.md (out-of-tick, own frozen checkout, closure identity, new root, no back-fill). Owner words: 'approve shadow v2'."
+  },
+  {
+   "id": "SUP-RESEARCH-SUPERVISOR",
+   "workstream": "C",
+   "status": "PREPARED_AWAITING_APPROVAL",
+   "notes": "research/prospective/ops_supervisor.py + deploy/launchd/com.quantterm.research.supervisor.plist; runbook docs/runbooks/2026-12-02-research-supervisor.md. Runs the frozen research ledger on time through an on-time view (never a late prediction), collector watch + escalation + live transport probe, verify, ledger audit, maturation counts, one sanitized report per session, Telegram/local alerts. CI 10/10 at 1b81497d; live dry run and a live rehearsal of the frozen-ledger path (identical registration and prediction) on 1 Dec.",
+   "next_task": "Owner words 'approve research supervisor'; then runbook S1-S5 at a CI-green SHA."
+  },
+  {
+   "id": "R-CANDIDATE-REVIEW-20261202",
+   "workstream": "R",
+   "status": "DONE",
+   "notes": "docs/research/r1_r5_candidate_review_2026-12-02.md (55010b6a): R2 == B1 (Spearman 1.000, top-5 5/5); R2b refused before registration (0.981); R2c frog-in-the-pan distinct (0.40); R3 % change conflates issuance; R4 q/q seasonal; R5 window misaligned; power 9-20% at 12 formations; cost speed limit fails at 45.6 bp.",
+   "next_task": "Build spec v4 (R2c, R4b, R5b) in a new module + frozen checkout + root; register with the supervisor's approval; R2c distinctness re-checked on the registration freeze."
+  },
+  {
+   "id": "DIAG-INTERMEDIATE",
+   "workstream": "R",
+   "status": "REGISTERED",
+   "notes": "research/prospective/diagnostics.py + docs/research/intermediate_diagnostics_protocol.md (55010b6a): rank IC, top-quintile, cost-adjusted payoff, calibration, risk-adjusted IC, persistence, deterioration; overlap-aware block bootstrap; BH within a look; O'Brien-Fleming boundary over 24 planned monthly looks; look ledger. No authority.",
+   "next_task": "First scheduled look after the first h=20 outcomes (about January 2027), from an evening check."
+  },
+  {
+   "id": "DECISION-SHEET",
+   "workstream": "R",
+   "status": "BUILT",
+   "notes": "research/prospective/decision_sheet.py: research-only per-candidate sheet; expectations only when calibrated by the diagnostics; costs always; downside as a labelled volatility statistic. 1 Dec sheet written privately to /Users/apple/QuantTermResearch/decision-sheets.",
+   "next_task": "Generate each session (supervisor extension or evening check); per-name cost after the depth gate (D1)."
+  },
+  {
+   "id": "D9-PROSPECTIVE-SHADOW",
+   "workstream": "D",
+   "status": "BUILT",
+   "notes": "research/prospective/structure_shadow.py: S0, S2, S3, P, S0R, CASH and an exposure-matched twin of each active structure, on the ledger's R2 books and collector prices; signal value = NAV(s) - NAV(twin). Private output /Users/apple/QuantTermResearch/structure-shadow. First holding period enters 2 Dec open.",
+   "next_task": "Run each session after the freeze; report quarterly (one 60-session period per quarter)."
+  },
+  {
+   "id": "FUND-FEATURE-DEFINITIONS",
+   "workstream": "R",
+   "status": "DEFINED",
+   "notes": "docs/research/fundamental_feature_definitions_2026-12-02.md: F1 accruals, F2 implied shares (PAT/EPS), F3 net issuance, F4 promoter net of issuance, F5 institutional flow, F6/F7 sector-relative value/profitability (company vs sector ratio), F8/F9 YoY growth, F10 asset growth, F11 leverage, N1/N2 news, D1/D2 depth; capability checks per gate.",
+   "next_task": "Implement with synthetic tests before the 7 Dec intel gate; compute only after each capability's validation."
+  },
+  {
+   "id": "OSS-TRANSFER-20261202",
+   "workstream": "R",
+   "status": "DONE",
+   "notes": "docs/research/methodology_transfer_2026-12-02.md: OSAP 9f053398, JKP 8477adf3 (code/taxonomy only; data licence D8), alphagen 259687e8, pysystemtrade bbf5cf82, skfolio a845bd4c, FinGPT 464916bd, awesome-systematic-trading e02f4143, IIMA release 2025-12. 15 methods mapped to gaps; M1/M8/M12 applied.",
+   "next_task": "M10 (multiple randomized backtests) at the next D9 historical refresh; M13 attribution at the first IIMA release covering Dec 2026."
   },
   {
    "id": "R-LEDGER-IDENTITY",
