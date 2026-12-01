@@ -56,7 +56,8 @@ Shorter questions can be answered sooner:
 | Is any candidate clearly failing? | Shadow research rejection rules | R1/R2/R3 (h = 60, rejection after 6 formations): about 1.5 years. R4/R5 (h = 20, about 2 per season, rejection after 6): about 3 seasons | A REJECTION can come earlier than an advancement; neither is quick |
 | Implementation shortfall of documented premia (factor ETF tracking, spread) | Upstox ETF prices + depth | 1–3 months | Implementation quality, not premia |
 | Calibration of p_beat | Reliability bins | ~3 months of h=1/h=5 formations | Calibration, not profitability |
-| Information in a new family | Shadow research | Years (power) | Only the pre-registered rule decides |
+| Does a candidate's RANKING carry information? | Shadow research spec v3: cross-sectional rank IC over every predicted name, per formation, with a block-bootstrap CI | At `advance.min` formations, but far better powered than a 5-name book. Measured 1 Dec: a top-5 book's 60-session excess has about 6–7% idiosyncratic noise per formation; the IC uses the whole cross-section | `information_evidence` (SUPPORTED / CONTRADICTED / INCONCLUSIVE) is intermediate evidence about the ranking, never about tradable profit. Advancement needs it AND the economic rule |
+| Information in a new family, tradably | Shadow research | Years (power) | Only the pre-registered rule decides |
 
 **What stays fixed:**
 - no historical look is spent;

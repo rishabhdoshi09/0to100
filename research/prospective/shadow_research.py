@@ -47,7 +47,7 @@ from research.prospective import shadow as base
 from research.prospective import shadow_upstox as su
 
 SPEC = {
-    "schema": "research.prospective.shadow-research/2",
+    "schema": "research.prospective.shadow-research/3",
     "collector_schema": "prospective-eod-upstox/1",
     "first_session": "2026-12-01",
     # Every constant a decision depends on is INSIDE the hashed spec (review): changing any of them is a new spec.
@@ -60,9 +60,15 @@ SPEC = {
     "advance_rule": "formations >= advance.min AND one-sided 95% block-bootstrap lower bound of exposure-matched "
                     "net excess (book gross - cost - beta_book x basket gross) > 0 AND random 5-name selection "
                     "percentile (same names' gross, same rule) >= 0.90 AND paired net difference vs the baseline "
-                    "book has a lower bound > 0",
-    "reject_rule": "formations >= reject.min AND upper bound of exposure-matched net excess < 0. Realised cost is "
-                   "not measurable in shadow (no fills): it is checked in any later paper trial",
+                    "book has a lower bound > 0 AND the lower bound of the mean cross-sectional rank IC > 0",
+    "reject_rule": "formations >= reject.min AND (upper bound of exposure-matched net excess < 0 OR upper bound of "
+                   "the mean cross-sectional rank IC < 0). Realised cost is not measurable in shadow (no fills): it "
+                   "is checked in any later paper trial",
+    "information_rule": "per formation, the Spearman rank IC between the PREDICTED rank (every predicted name, as "
+                        "stored at prediction time) and the outcome's gross over names with a usable outcome (>= 10); "
+                        "block-bootstrap CI of the mean over formations. information_evidence is SUPPORTED / "
+                        "CONTRADICTED / INCONCLUSIVE from advance.min formations: intermediate evidence about the "
+                        "ranking, never about tradable profit, and no authority",
     "candidates": {
         "R1_value_profitability": {
             "score": "rank(1 / P/E) + rank(ROCE), key ratios AS OBSERVED at or before the freeze",
@@ -328,15 +334,24 @@ def evaluate(collector_root, out_root) -> dict:
             base_gross, _ = _book_gross(base_book, gross, worst) if base_book else (float("nan"), 0)
             names = np.array(list(gross.values()), dtype=float)
             random_means.append(names)
+            ranks = {r["isin"]: r["rank"] for r in m.get("rows") or []}
+            common = [i for i in ranks if i in gross]
+            ic = None
+            if len(common) >= 10:
+                v = pd.Series([ranks[i] for i in common]).corr(pd.Series([gross[i] for i in common]), method="spearman")
+                ic = float(v) if np.isfinite(v) else None
             per.append({"session": session, "book_n": len(book), "book_missing_outcome": missing,
                         "book_gross": book_gross, "basket_gross": basket, "book_beta": beta,
                         "exposure_matched_net_excess": (book_gross - SPEC["round_trip_cost"] - beta * basket)
                         if np.isfinite(beta) else None,
-                        "vs_baseline_net": book_gross - base_gross if np.isfinite(base_gross) else None})
+                        "vs_baseline_net": book_gross - base_gross if np.isfinite(base_gross) else None,
+                        "rank_ic": ic, "ic_n": len(common)})
         em = np.array([r["exposure_matched_net_excess"] for r in per if r["exposure_matched_net_excess"] is not None])
         vb = np.array([r["vs_baseline_net"] for r in per if r["vs_baseline_net"] is not None])
         ci_em = harness.block_bootstrap_mean_ci(em, n_boot=1000, seed=0) if len(em) >= 4 else {}
         ci_vb = harness.block_bootstrap_mean_ci(vb, n_boot=1000, seed=0) if len(vb) >= 4 else {}
+        ics = np.array([r["rank_ic"] for r in per if r["rank_ic"] is not None])
+        ci_ic = harness.block_bootstrap_mean_ci(ics, n_boot=1000, seed=0) if len(ics) >= 4 else {}
         pct = None
         if per:
             actual = np.mean([r["book_gross"] for r in per])
@@ -345,11 +360,17 @@ def evaluate(collector_root, out_root) -> dict:
             pct = float(np.mean(np.array(sims) < actual))
         n = len(per)
         status = "COLLECTING"
-        if n >= cand["reject"]["min_formations"] and ci_em.get("ci_upper") is not None and ci_em["ci_upper"] < 0:
+        ic_up, ic_lo = ci_ic.get("ci_upper"), ci_ic.get("ci_lower")
+        if n >= cand["reject"]["min_formations"] and (
+                (ci_em.get("ci_upper") is not None and ci_em["ci_upper"] < 0) or (ic_up is not None and ic_up < 0)):
             status = "REJECTED"
         elif (n >= cand["advance"]["min_formations"] and (ci_em.get("ci_lower") or 0) > 0 and (pct or 0) >= 0.90
-              and (ci_vb.get("ci_lower") or 0) > 0):
+              and (ci_vb.get("ci_lower") or 0) > 0 and (ic_lo or 0) > 0):
             status = "ADVANCEMENT_CANDIDATE (owner review required; no authority)"
+        info = "COLLECTING"
+        if len(ics) >= cand["advance"]["min_formations"]:
+            info = ("SUPPORTED" if (ic_lo or 0) > 0 else "CONTRADICTED" if (ic_up is not None and ic_up < 0)
+                    else "INCONCLUSIVE")
         out["candidates"][cid] = {"horizon": h, "formations": per, "skipped": skipped, "status": status,
                                   "exposure_matched_net_excess": {"mean": float(em.mean()) if len(em) else None,
                                                                   "ci_lower": ci_em.get("ci_lower"),
@@ -358,6 +379,9 @@ def evaluate(collector_root, out_root) -> dict:
                                                   "mean": float(vb.mean()) if len(vb) else None,
                                                   "ci_lower": ci_vb.get("ci_lower")},
                                   "random_selection_percentile": pct,
+                                  "rank_ic": {"mean": float(ics.mean()) if len(ics) else None,
+                                              "ci_lower": ic_lo, "ci_upper": ic_up, "formations": int(len(ics))},
+                                  "information_evidence": info,
                                   "registered_expectation": cand["expected_gross_excess_per_formation"]}
     return out
 

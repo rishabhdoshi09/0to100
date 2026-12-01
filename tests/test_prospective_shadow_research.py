@@ -132,3 +132,40 @@ def test_cli_runs_the_ledger_and_reports(tmp_path, capsys):
     assert json.loads(capsys.readouterr().out)["written"] == ["2026-12-01"]
     assert R.main(["evaluate", "--collector-root", str(c), "--out-root", str(tmp_path / "ledger")]) == 0
     assert "candidates" in json.loads(capsys.readouterr().out)
+
+
+# ------------------------------------------------ spec v3: cross-sectional information (rank IC)
+def _ic_history(c, ledger, n, sign):
+    """Outcomes equal to +/- the candidate's own predicted rank: IC = +/-1 in every formation."""
+    from datetime import date
+    s = date(2026, 12, 1)
+    sessions = [s + timedelta(days=61 * k) for k in range(n)]
+    for d in sessions:
+        _freeze(c, str(d))
+        R.run(c, ledger, now=EVENING(str(d)))
+    for d in sessions:
+        pred = json.loads((ledger / "predictions" / f"{d}.json").read_text())
+        ranks = {r["isin"]: r["rank"] for r in pred["models"]["R2_residual_momentum"]["rows"]}
+        window = [str(d + timedelta(days=j)) for j in range(1, 61)]
+        _outcome(c, str(d), 60, window, {i: sign * (rk - 0.5) / 10 for i, rk in ranks.items()})
+    return sessions
+
+
+def test_rank_ic_is_reported_per_formation_and_gives_information_evidence(tmp_path):
+    c = _collector(tmp_path)
+    _ic_history(c, tmp_path / "ledger", 12, sign=1)
+    ev = R.evaluate(c, tmp_path / "ledger")["candidates"]["R2_residual_momentum"]
+    assert all(f["rank_ic"] == pytest.approx(1.0) for f in ev["formations"])
+    assert ev["rank_ic"]["ci_lower"] > 0 and ev["information_evidence"] == "SUPPORTED"
+
+
+def test_wrong_signed_information_is_rejected_by_its_ic(tmp_path):
+    c = _collector(tmp_path)
+    _ic_history(c, tmp_path / "ledger", 6, sign=-1)
+    ev = R.evaluate(c, tmp_path / "ledger")["candidates"]["R2_residual_momentum"]
+    assert ev["rank_ic"]["ci_upper"] < 0 and ev["status"] == "REJECTED"
+
+
+def test_advancement_needs_information_as_well_as_economics(monkeypatch):
+    assert "rank IC" in R.SPEC["advance_rule"] and "rank IC" in R.SPEC["reject_rule"]
+    assert R.SPEC["schema"].endswith("/3")
