@@ -128,6 +128,111 @@ def verified_adjustments(client, keys: list[str], stored: Mapping[str, float], e
     return out, used
 
 
+FIELDS = ("open", "high", "low", "close", "volume")
+
+
+def _by_token(items: Mapping) -> dict[str, Mapping]:
+    return {str(q.get("instrument_token")): q for q in (items or {}).values() if isinstance(q, Mapping)}
+
+
+def ohlc_semantics(bars: Mapping[str, Mapping], full_quotes: Mapping, ohlc_data: Mapping, session: str) -> dict:
+    """After the next session opens: is the OHLC endpoint's ``prev_ohlc`` the exchange's final bar?
+
+    For every asked key whose ``prev_ohlc`` is dated ``session``: does its close equal the official
+    ``prev_close_price``, does it equal the evening close, and which evening fields does it keep. Counts only."""
+    full, ohlc = _by_token(full_quotes), _by_token(ohlc_data)
+    out = {"asked": len(ohlc), "dated": 0, "undated": 0, "close_equals_official": 0, "official_missing": 0,
+           "close_equals_evening": 0, "field_equals_evening": {f: 0 for f in FIELDS}}
+    for key, item in ohlc.items():
+        prev = item.get("prev_ohlc") or {}
+        if _quote_session({"ohlc": prev}) != session or key not in bars:
+            out["undated"] += 1
+            continue
+        out["dated"] += 1
+        try:
+            pc = float(prev["close"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        official = (full.get(key) or {}).get("prev_close_price")
+        if official is None:
+            out["official_missing"] += 1
+        elif abs(pc - float(official)) <= TOL:
+            out["close_equals_official"] += 1
+        ev = bars[key]
+        if abs(pc - float(ev["close"])) <= TOL:
+            out["close_equals_evening"] += 1
+        for f in FIELDS:
+            try:
+                if abs(float(prev[f]) - float(ev[f])) <= (TOL if f != "volume" else 0.5):
+                    out["field_equals_evening"][f] += 1
+            except (KeyError, TypeError, ValueError):
+                pass
+    return out
+
+
+def candle_semantics(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping], full_quotes: Mapping,
+                     expected_next: str | None = None) -> dict:
+    """The reference receipt's spot checks hold candle minus evening per field: is the candle close official?
+
+    Only quotes dated ``expected_next`` count: an unrolled quote's prev_close names an older session."""
+    full = _by_token(full_quotes)
+    out = {"checked": 0, "candle_equals_official": 0, "evening_equals_official": 0}
+    for chk in ref_checks:
+        key = f"NSE_EQ|{chk.get('isin')}"
+        q = full.get(key) or {}
+        official = q.get("prev_close_price")
+        if "close_diff" not in chk or key not in bars or official is None:
+            continue
+        if expected_next is not None and _quote_session(q) != expected_next:
+            continue
+        out["checked"] += 1
+        evening = float(bars[key]["close"])
+        if abs(evening + float(chk["close_diff"]) - float(official)) <= TOL:
+            out["candle_equals_official"] += 1
+        if abs(evening - float(official)) <= TOL:
+            out["evening_equals_official"] += 1
+    return out
+
+
+def prev_ohlc_vs_candle(bars: Mapping[str, Mapping], ref_checks: Iterable[Mapping], ohlc_data: Mapping,
+                        session: str) -> dict:
+    """Spot names only (candle = evening + the receipt's diff): which prev_ohlc fields equal the candle's."""
+    ohlc = _by_token(ohlc_data)
+    out = {"checked": 0, "field_equals_candle": {f: 0 for f in FIELDS[:4]}}
+    for chk in ref_checks:
+        key = f"NSE_EQ|{chk.get('isin')}"
+        prev = (ohlc.get(key) or {}).get("prev_ohlc") or {}
+        if key not in bars or _quote_session({"ohlc": prev}) != session or "close_diff" not in chk:
+            continue
+        out["checked"] += 1
+        for f in FIELDS[:4]:
+            try:
+                if abs(float(prev[f]) - (float(bars[key][f]) + float(chk[f"{f}_diff"]))) <= TOL:
+                    out["field_equals_candle"][f] += 1
+            except (KeyError, TypeError, ValueError):
+                pass
+    return out
+
+
+def reference_check(quotes: Mapping, source_receipt: Mapping, ref_key: str, expected_next: str) -> dict:
+    """The index's previous close (next session) against the stored evening index close: same session?"""
+    q = _by_token(quotes).get(ref_key) or {}
+    bar = ((source_receipt.get("quotes") or {}).get("reference_bar") or {})
+    try:
+        diff = round(float(q["prev_close_price"]) - float(bar["close"]), 4)
+    except (KeyError, TypeError, ValueError):
+        diff = None
+    return {"prev_close_minus_evening": diff, "quote_session": _quote_session(q),
+            "dated_next": _quote_session(q) == expected_next}
+
+
+def stored_bars(collector_root: str | Path, session: str) -> dict[str, dict]:
+    from research.prospective.upstox_collector import UpstoxStore
+    store = UpstoxStore(Path(collector_root))
+    return {f"NSE_EQ|{r.isin}": {f: float(getattr(r, f)) for f in FIELDS}
+            for r in store.bars(date.fromisoformat(session)).itertuples(index=False)}
+
+
 def stored_closes(collector_root: str | Path, session: str) -> dict[str, float]:
     """Evening closes the collector committed for ``session`` (instrument key -> close)."""
     from research.prospective.upstox_collector import UpstoxStore
@@ -164,6 +269,8 @@ def main(argv: Iterable[str] | None = None) -> int:
     ap.add_argument("--max-requests", type=int, default=7)
     ap.add_argument("--verify-ex-dates", type=int, default=20,
                     help="fetch Upstox corporate actions for up to N names that differ (bounded)")
+    ap.add_argument("--ohlc-sample", type=int, default=0,
+                    help="one OHLC request for up to N (<= 500) keys, differing names first: is prev_ohlc official?")
     a = ap.parse_args(list(argv) if argv is not None else None)
     from research.prospective import collector as c
     nxt = c.next_calendar_session(date.fromisoformat(a.session))
@@ -177,11 +284,32 @@ def main(argv: Iterable[str] | None = None) -> int:
         print(json.dumps({"error": "OVER_BUDGET", "requests_needed": need, "max_requests": a.max_requests}))
         return 2
     client = U.UpstoxClient()
-    quotes, provs = fetch_full_quotes(client, keys, Path(a.store))
+    ref_key = "NSE_INDEX|Nifty 50"          # rides in the first batch: no extra request (2,642 keys: 6 batches)
+    quotes, provs = fetch_full_quotes(client, [ref_key] + keys, Path(a.store))
     first = compare(stored, quotes, expected_next=str(nxt))
     adj, used = verified_adjustments(client, first["different_keys"], stored, str(nxt), a.verify_ex_dates)
     result = compare(stored, quotes, adj, expected_next=str(nxt))
-    result.update(session=a.session, next_session=str(nxt), requests=len(provs) + used,
+    bars = stored_bars(a.collector_root, a.session)
+    from research.prospective.upstox_collector import UpstoxStore
+    ref = UpstoxStore(Path(a.collector_root)).ref_receipt(date.fromisoformat(a.session)) or {}
+    result["candle_vs_official"] = candle_semantics(bars, ref.get("checks") or [], quotes, expected_next=str(nxt))
+    result["reference"] = reference_check(quotes, UpstoxStore(Path(a.collector_root)).source_receipt(
+        date.fromisoformat(a.session)) or {}, ref_key, str(nxt))
+    extra = 0
+    if a.ohlc_sample > 0:
+        from research.sources.upstox_history import Store
+        diff = set(result["different_keys"])
+        spot = [f"NSE_EQ|{x['isin']}" for x in ref.get("checks") or [] if x.get("isin")]
+        order = [k for k in spot if k in stored] + [k for k in keys if k in diff] + keys    # spot names: candle known
+        sample = list(dict.fromkeys(order))[:min(a.ohlc_sample, BATCH)]
+        resp = client.quotes(sample, kind="ohlc", interval="1d")
+        extra = 1
+        sha = Store(Path(a.store).expanduser().resolve()).put_raw({"provenance": resp.provenance, "data": resp.data})
+        result["prev_ohlc_vs_official"] = {**ohlc_semantics(bars, quotes, resp.data or {}, a.session),
+                                           "raw_sha256": sha, "sampled_different": len(diff & set(sample)),
+                                           "vs_candle": prev_ohlc_vs_candle(bars, ref.get("checks") or [],
+                                                                            resp.data or {}, a.session)}
+    result.update(session=a.session, next_session=str(nxt), requests=len(provs) + used + extra,
                   ex_date_checks=used, fetched_at=[p.get("fetched_at") for p in provs])
     store = Path(a.store).expanduser().resolve()
     store.mkdir(parents=True, exist_ok=True)

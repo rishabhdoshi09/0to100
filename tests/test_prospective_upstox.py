@@ -60,9 +60,12 @@ class Clock:
 class FakeSource:
     """Upstox as measured: quotes carry today's bar after the close; candles serve a day only from the next day."""
 
-    def __init__(self, clock, *, drop=(), skew_s=0, stale=False, ca=None, ref_skip=()):
+    def __init__(self, clock, *, drop=(), skew_s=0, stale=False, ca=None, ref_skip=(), official=None,
+                 ca_from_ex=False, full_stale=()):
         self.clock, self.drop, self.skew, self.stale = clock, set(drop), skew_s, stale
         self.ca, self.ref_skip = ca or {}, set(ref_skip)
+        self.ca_from_ex, self.full_stale = ca_from_ex, set(full_stale)   # full_stale: not yet traded today
+        self.official = official or {}          # i -> rupees the exchange's official close differs from the LTP
         self.calls = []
 
     def _prov(self):
@@ -100,6 +103,24 @@ class FakeSource:
                                         "live_ohlc": mk(live), "prev_ohlc": mk(prev)}
         return out, self._prov()
 
+    def quotes_full(self, keys):
+        """Full quote: ``ohlc`` is the live session's bar; ``prev_close_price`` the exchange's close before it."""
+        self.calls.append(("full", len(keys)))
+        live, prev = self._live()
+        out = {}
+        for k in keys:
+            if k in self.drop:
+                continue
+            if k == X.REFERENCE_KEY:
+                out["NSE_INDEX:Nifty 50"] = {"instrument_token": k, "ohlc": {"close": 25050.0, "ts": ts(live)},
+                                             "prev_close_price": 25050.0}
+                continue
+            i = int(k[-9:-6])
+            leg = prev if k in self.full_stale else live
+            out[k.replace("|", ":")] = {"instrument_token": k, "ohlc": {**bar(i, leg), "ts": ts(leg)},
+                                        "prev_close_price": round(bar(i, prev)["close"] + self.official.get(i, 0.0), 2)}
+        return out, self._prov()
+
     def candles(self, k, frm, to):
         self.calls.append(("candles", k, frm, to))
         today = self.clock.t.astimezone(IST).date()
@@ -115,7 +136,11 @@ class FakeSource:
 
     def corporate_actions(self, isin):
         self.calls.append(("ca", isin))
-        return self.ca.get(isin, []), self._prov()
+        rows = self.ca.get(isin, [])
+        if self.ca_from_ex:                     # a list shows an action only from its ex-date (review finding 2)
+            today = self.clock.t.astimezone(IST).date()
+            rows = [r for r in rows if datetime.strptime(r["expiry_date"], "%d %b %Y").date() <= today]
+        return rows, self._prov()
 
 
 def evening(d, hh=19):
@@ -170,7 +195,7 @@ def test_full_lifecycle_freezes_confirms_matures_and_verifies(tmp_path, monkeypa
     reps = run(root, PROSPECTIVE, clock)
     status = json.loads((root / "status.json").read_text())
     assert status["freezes"] == len(PROSPECTIVE) and status["missed"] == []
-    assert all(r["requests"] <= 2 for r in reps)                       # master + one quote batch per session
+    assert all(r["requests"] <= 3 for r in reps)       # master + quote batch + official-close batch
     first = json.loads((root / "freezes" / f"{PROSPECTIVE[0]}.json").read_text())
     assert first["source"] == "upstox_api" and first["denominator"] == N and first["eligible"] == LIQUID
     assert {tuple(r["reasons"]) for r in first["rows"] if not r["eligible"]} == {("ILLIQUID",)}
@@ -732,3 +757,181 @@ def test_f11_shadow_runs_before_optional_intel(tmp_path, monkeypatch):
     rep = X.tick(root, source=FakeSource(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0,
                  shadow_root=tmp_path / "shadow", intel_root=tmp_path / "intel", intel=frozenset({"news"}))
     assert rep["frozen"] and order[:1] == ["shadow"]
+
+
+# ------------------------------------------------- official close (1 Dec A3) --
+def _ca(name, ex, amount=None, ratio=None, details=None):
+    return {"name": name, "expiry_date": ex.strftime("%d %b %Y"), "ratio": ratio, "amount": amount,
+            "event_details": [{"name": "Details", "value": details}] if details else []}
+
+
+def test_exit_uses_the_exchange_official_close_captured_the_next_session(tmp_path):
+    """The evening quote close is the last trade; the exchange's official close (prev_close_price once the next
+    session opens) differs for names without closing-session trades. Outcomes exit at the official close."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    shift = {i: 0.4 for i in range(0, LIQUID, 4)}
+    run(root, PROSPECTIVE[:11], clock, official=shift)          # h=5 exits P5; lists must reach P6 + 3 sessions
+    d, nxt = PROSPECTIVE[0], PROSPECTIVE[1]
+    off = json.loads((root / "receipts/official" / f"{d}.json").read_text())
+    assert off["status"] == "OK" and off["quote_session"] == str(nxt) and off["dated"] == N
+    assert off["differs_from_evening"] == len(shift)
+    assert off["values"]["INE000A01011"] == round(bar(0, d)["close"] + 0.4, 2)
+    h1 = json.loads((root / "outcomes" / str(d) / "h01.json").read_text())
+    assert h1["exit_close"].startswith("OFFICIAL") and h1["official_sha256"]
+    row = {r["isin"]: r for r in h1["rows"]}
+    exit_official = round(bar(0, nxt)["close"] + 0.4, 2)
+    assert row["INE000A01011"]["gross"] == pytest.approx(exit_official / bar(0, nxt)["open"] - 1, abs=1e-6)
+    assert row["INE001A01011"]["gross"] == pytest.approx(bar(1, nxt)["close"] / bar(1, nxt)["open"] - 1, abs=1e-6)
+    assert off["reference_prev_close_minus_evening"] == 0.0
+    # h >= 2: entry at the first window session's open, exit at the LAST window session's official close.
+    h5 = json.loads((root / "outcomes" / str(d) / "h05.json").read_text())
+    row5 = {r["isin"]: r for r in h5["rows"]}
+    w = [date.fromisoformat(x) for x in h5["window"]]
+    assert row5["INE000A01011"]["gross"] == pytest.approx(
+        round(bar(0, w[-1])["close"] + 0.4, 2) / bar(0, w[0])["open"] - 1, abs=1e-6)
+    assert row5["INE001A01011"]["gross"] == pytest.approx(bar(1, w[-1])["close"] / bar(1, w[0])["open"] - 1, abs=1e-6)
+    assert X.verify(root)["ok"]
+
+
+def test_official_close_from_another_session_is_never_captured(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:1], clock)
+    store = X.UpstoxStore(root)
+    clock.t = datetime.combine(PROSPECTIVE[1], time(9, 0), IST)                 # the next session has not opened
+    assert X.capture_official(store, FakeSource(clock), clock.t, budget=5) == []
+    clock.t = datetime.combine(PROSPECTIVE[1], time(9, 30), IST)
+    out = X.capture_official(store, FakeSource(clock, stale=True), clock.t, budget=5)
+    assert out[0]["status"] == "PENDING" and out[0]["reason"] == "NOT_ALL_DATED_YET"
+    assert not (root / "receipts/official" / f"{PROSPECTIVE[0]}.json").exists()     # retried, never guessed
+    clock.t = datetime.combine(PROSPECTIVE[1], time(11, 0), IST)
+    assert X.capture_official(store, FakeSource(clock), clock.t, budget=5) == []      # one morning attempt only
+    clock.t = datetime.combine(PROSPECTIVE[1], time(15, 50), IST)
+    out = X.capture_official(store, FakeSource(clock, full_stale={key(5)}), clock.t, budget=5)
+    off = json.loads((root / "receipts/official" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert out[0]["status"] == "OK" and off["final_attempt"] is True and "INE005A01011" not in off["values"]
+
+
+def test_a_missed_capture_window_settles_the_exit_unresolved_not_evening(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:1], clock)
+    d = PROSPECTIVE[0]
+    run(root, PROSPECTIVE[2:9], clock)          # the host was down through the whole next session
+    off = json.loads((root / "receipts/official" / f"{d}.json").read_text())
+    assert off["status"] == "UNAVAILABLE" and off["reason"] == "CAPTURE_WINDOW_PASSED"
+
+
+def test_an_ex_date_right_after_the_exit_never_uses_an_adjusted_base(tmp_path):
+    """On an ex-date the exchange's previous close is the ADJUSTED base price: never an exit close."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    ca = {"INE004A01011": [_ca("Dividend", PROSPECTIVE[2], amount=2.0)]}
+    run(root, PROSPECTIVE[:7], clock, ca=ca)
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())   # exits at PROSPECTIVE[1]
+    row = {r["isin"]: r for r in h1["rows"]}
+    assert row["INE004A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT" and row["INE004A01011"]["gross"] is None
+    assert row["INE008A01011"]["status"] == "OK"
+
+
+def test_an_implausible_official_close_is_kept_out(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:7], clock, official={8: 60.0})         # an unannounced base adjustment, say
+    off = json.loads((root / "receipts/official" / f"{PROSPECTIVE[0]}.json").read_text())
+    assert "INE008A01011" in off["suspect"] and "INE008A01011" not in off["values"]
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
+    row = {r["isin"]: r for r in h1["rows"]}
+    assert row["INE008A01011"]["status"] == "UNRESOLVED_OFFICIAL_CLOSE" and row["INE008A01011"]["gross"] is None
+    assert row["INE012A01011"]["status"] == "OK"
+
+
+def test_tampered_official_receipt_is_detected(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:3], clock)
+    f = root / "receipts/official" / f"{PROSPECTIVE[0]}.json"      # bound by no outcome: only re-derivation
+    rec = json.loads(f.read_text())
+    rec["values"]["INE000A01011"] = 1.0
+    f.chmod(0o644)
+    f.write_text(json.dumps(rec))
+    assert any("official" in p for p in X.verify(root)["problems"])
+
+
+def test_unavailable_official_close_settles_the_outcome_unresolved_never_last_trade(tmp_path):
+    class DownOnP2(FakeSource):
+        def quotes_full(self, keys):
+            if self.clock.t.astimezone(IST).date() == PROSPECTIVE[2]:
+                raise U.UpstoxError("unavailable", status=500, code="HTTP_500")
+            return super().quotes_full(keys)
+
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    for d in PROSPECTIVE[:6]:
+        clock.t = evening(d)
+        X.tick(root, source=DownOnP2(clock), now=clock.t, ephemeral_test=True, min_free_bytes=0, upkeep_budget=500)
+    off = json.loads((root / "receipts/official" / f"{PROSPECTIVE[1]}.json").read_text())
+    assert off["status"] == "UNAVAILABLE"
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())   # exits at PROSPECTIVE[1]
+    assert h1["status"] == "UNRESOLVED_OFFICIAL_CLOSE" and "rows" not in h1
+
+
+def test_ex_date_guard_waits_for_a_list_fetched_on_the_exit_next_session(tmp_path):
+    """Review finding 2: a list shows an action only from its ex-date; a 09:35 tick must not mature first."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    ca = {"INE004A01011": [_ca("Dividend", PROSPECTIVE[2], amount=2.0)]}
+    run(root, PROSPECTIVE[:2], clock, ca=ca, ca_from_ex=True)
+    clock.t = datetime.combine(PROSPECTIVE[2], time(9, 35), IST)
+    X.tick(root, source=FakeSource(clock, ca=ca, ca_from_ex=True), now=clock.t, ephemeral_test=True,
+           min_free_bytes=0, upkeep_budget=500)
+    assert (root / "receipts/official" / f"{PROSPECTIVE[1]}.json").exists()
+    assert not (root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").exists()       # waits for the exit's next day
+    run(root, PROSPECTIVE[2:7], clock, ca=ca, ca_from_ex=True)
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
+    row = {r["isin"]: r for r in h1["rows"]}
+    assert row["INE004A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT"
+
+
+def test_corrupt_official_raw_is_reported_not_raised(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    run(root, PROSPECTIVE[:2], clock)
+    rec = json.loads((root / "receipts/official" / f"{PROSPECTIVE[0]}.json").read_text())
+    f = root / "raw/official" / f"{rec['responses'][0]}.json.gz"
+    f.chmod(0o644)
+    good = f.read_bytes()
+    f.write_bytes(good[:10] + bytes(len(good) - 10))               # a gzip header, then a corrupt body
+    out = X.verify(root)
+    assert not out["ok"] and any("official" in p for p in out["problems"])
+
+
+def test_a_root_initialised_before_the_official_exit_keeps_its_protocol(tmp_path):
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    cfg_f = root / "CONFIG.json"
+    cfg = json.loads(cfg_f.read_text())
+    cfg.pop("exit_close")
+    cfg_f.chmod(0o644)
+    cfg_f.write_text(json.dumps(cfg, indent=1, sort_keys=True))
+    run(root, PROSPECTIVE[:4], clock, official={0: 0.4})
+    assert not list((root / "receipts/official").glob("*.json"))
+    h1 = json.loads((root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json").read_text())
+    assert h1["exit_close"].startswith("LAST_TRADE") and h1["counts"] == {"OK": LIQUID}
+
+
+def test_maturity_waits_for_the_listing_buffer_and_lag_is_measured(tmp_path):
+    """Listing timeliness is unmeasured (A3): lists must be fetched CA_LISTING_BUFFER_SESSIONS after the exit's
+    next session, and an action first listed after its ex-date is counted, never silently absorbed."""
+    clock = Clock()
+    root, _ = setup(tmp_path, clock)
+    late = {"INE006A01011": [_ca("Dividend", PROSPECTIVE[2], amount=1.0)]}
+    run(root, PROSPECTIVE[:4], clock)                                       # the action is not listed yet
+    h1 = root / "outcomes" / str(PROSPECTIVE[0]) / "h01.json"
+    assert not h1.exists()                                                  # exit P1, next P2, buffer to P5
+    run(root, PROSPECTIVE[4:7], clock, ca=late)                             # listed only from P4: 2 days late
+    row = {r["isin"]: r for r in json.loads(h1.read_text())["rows"]}
+    assert row["INE006A01011"]["status"] == "UNRESOLVED_EXIT_EX_DATE_NEXT"
+    lag = X.ca_listing_lag(X.UpstoxStore(root))
+    assert lag["listed_after_ex_date"] == 1 and lag["max_days_after_ex"] >= 1

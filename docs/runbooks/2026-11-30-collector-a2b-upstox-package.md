@@ -80,7 +80,8 @@ UNRESOLVED_CA_UNAVAILABLE five sessions later, never OK.
 | --- | --- | --- |
 | U1 Authenticated read-only access | `health()` ok | **Passed** (four calls, 0.28–0.34 s) |
 | U2 Pilot measured | `upstox_pilot_2026-11-30.md` | **Passed**, Upstox-only. Cross-source waits for D2 |
-| U3 Quote-vs-candle agreement and restatement | The 1 Dec morning follow-up: 8 keys, 30 Nov bar; 7-year re-fetch | Due 1 Dec 07:40 IST |
+| U3 Quote-vs-candle agreement and restatement | The 1 Dec morning follow-up: 8 keys, 30 Nov bar; 7-year re-fetch | **Passed** 1 Dec 07:31: 8/8 equal, 0 restatements in about 13,750 sessions |
+| U3b Closing semantics (A3, 1 Dec 09:16) | Evening close vs the next session's `prev_close_price`, 2,983 dated names; 16 candle cross-checks | **Material, corrected.** The evening close is the last trade: 47% of names differ (median 34 bp). `prev_close_price` = Upstox's candle close on 16/16 checked names; the evening open, high, low and volume = the candle's. Outcomes now exit at the official close (receipt captured the next session, re-derived by `verify`). Reviewed independently (`docs/audits/2026-12-01-official-close-review.md`). Unmeasured and buffered, not assumed: CA listing timeliness (maturity waits 3 sessions; `ca-lag` measures it) and dividend adjustment on ex-dates (such rows stay UNRESOLVED). Results: `docs/research/upstox_pilot_2026-11-30.md` |
 | U4 Exact-SHA CI and Product Acceptance | Success at the deploy SHA itself | At deploy time |
 | U5 Rehearsal on a disposable root | init → seed (synthetic) → 5 ticks → `verify ok`; repeated on a real root with `--ephemeral-test` and **no seed** (no bulk) | **Passed.** 13 synthetic tests, plus one real tick at 21:04 IST 30 Nov on `/Users/apple/QuantTermResearch/rehearsal-upstox-20261130` (labelled test). Results below |
 
