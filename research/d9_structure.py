@@ -54,13 +54,16 @@ WINDOWS = {"W1 2015-01..2019-09": ("2015-01-01", "2019-09-30"), "W2 2020-01..202
 
 
 def sleeve_nav(ret: pd.Series, capital: float, n_slots: int, *, slot: float = al.SLOT, reset_every: int = 60,
-               rt_cost: float = 0.00456, fill: float = 1.0) -> tuple[pd.Series, pd.Series, float]:
+               rt_cost: float = 0.00456, fill: float = 1.0,
+               slot_share: float | None = None) -> tuple[pd.Series, pd.Series, float]:
     """No-skill sleeve on a proxy's daily returns. ``ret`` is indexed by session; its FIRST value is ignored
     (the first session is the entry at that day's close).
 
     Every ``reset_every`` sessions (and on the first) all slots are sold and re-bought at
     ``min(slot, equity / n) * fill`` each: fixed rupee caps, so gains accumulate as cash. Half the round-trip
-    cost is paid on each sale and each purchase. Returns (NAV, invested rupees, total costs)."""
+    cost is paid on each sale and each purchase. ``slot_share`` (descriptive variant, added after the results)
+    re-bases each slot to that share of the sleeve's equity instead of the fixed ₹10k.
+    Returns (NAV, invested rupees, total costs)."""
     if capital <= 0 or n_slots <= 0:
         raise ValueError("a sleeve needs capital and slots")
     if not 0 < fill <= 1:
@@ -78,7 +81,8 @@ def sleeve_nav(ret: pd.Series, capital: float, n_slots: int, *, slot: float = al
                 cash += pos - c
                 costs += c
                 pos = 0.0
-            per = min(slot, cash / n_slots) * fill        # fixed rupee cap (QT-C5-10)
+            cap = slot_share * cash if slot_share else slot
+            per = min(cap, cash / n_slots) * fill         # fixed rupee cap (QT-C5-10) unless re-based
             buy = per * n_slots
             if buy > 0:
                 c = buy * half
@@ -132,6 +136,38 @@ def structure(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: 
             "costs_pct_of_account_per_year": 100 * costs / al.ACCOUNT / years if years > 0 else None}
 
 
+# ---------------------------------------------- descriptive additions, made AFTER the primary results were seen
+def breakeven_alpha(legs: dict[str, pd.Series], name: str, *, dy: float, reset_every: int, rt_cost: float,
+                    fill: float) -> float | None:
+    """Annual alpha (added daily to the sleeve proxy) at which the structure matches the proxy's CAGR.
+
+    Arithmetic, not a test: how much selection skill the active sleeve would need just to keep up."""
+    if not STRUCTURES[name][3]:
+        return None
+    def gap(a: float) -> float:
+        shifted = {**legs, "sleeve": legs["sleeve"] + a / 252.0}
+        return structure(shifted, name, dy=dy, reset_every=reset_every, rt_cost=rt_cost, fill=fill)["cagr_diff_pp"]
+    lo, hi = -0.5, 2.0
+    if gap(hi) < 0:
+        return float("inf")
+    for _ in range(50):
+        mid = (lo + hi) / 2
+        lo, hi = (mid, hi) if gap(mid) < 0 else (lo, mid)
+    return 100 * (lo + hi) / 2
+
+
+def s0_rebased(legs: dict[str, pd.Series], *, dy: float, reset_every: int, rt_cost: float, fill: float) -> dict:
+    """S0 with each slot re-based to 10% of the account's equity at every reset (TRADING_CAPITAL kept
+    equal to equity), instead of the configured fixed ₹1 lakh. Separates the 50% deployment cap from the
+    drag of never redeploying profits."""
+    tot = {k: v + dy / 252.0 for k, v in legs.items()}
+    proxy = tot["n500"] - PROXY_TD / 252.0
+    proxy_nav = (1 + proxy.iloc[1:]).cumprod().reindex(proxy.index).fillna(1.0)
+    nav, inv, _ = sleeve_nav(tot["sleeve"], al.ACCOUNT, 5, reset_every=reset_every, rt_cost=rt_cost, fill=fill,
+                             slot_share=al.SLOT / al.ACCOUNT)
+    return {"cagr_diff_pp": 100 * (_cagr(nav) - _cagr(proxy_nav)), "mean_invested_share": float((inv / nav).mean())}
+
+
 def window_legs(closes: dict[str, pd.Series], start: str, end: str) -> tuple[dict[str, pd.Series], dict]:
     """Daily price returns on the sessions where every series has a bar, inside [start, end]."""
     j = pd.concat({k: v for k, v in closes.items()}, axis=1)
@@ -161,6 +197,10 @@ def run(closes: dict[str, pd.Series], windows: dict[str, tuple[str, str]] | None
             for v in vals:
                 params = {**PRIMARY, p: v}
                 rows["sensitivity"][f"{p}={v}"] = {s: structure(legs, s, **params)["cagr_diff_pp"] for s in STRUCTURES}
+        rows["post_hoc_descriptive"] = {
+            "note": "added after the primary results were seen; arithmetic on the same legs, not a test",
+            "breakeven_sleeve_alpha_pp_per_year": {s: breakeven_alpha(legs, s, **PRIMARY) for s in STRUCTURES},
+            "s0_slots_rebased_to_10pct_of_equity": s0_rebased(legs, **PRIMARY)}
         out["windows"][wname] = rows
     return out
 

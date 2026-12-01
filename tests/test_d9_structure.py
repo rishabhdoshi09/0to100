@@ -97,3 +97,20 @@ def test_run_reports_every_structure_and_every_sensitivity_row():
     assert set(w["primary"]) == set(D.STRUCTURES)
     assert len(w["sensitivity"]) == sum(len(v) for v in D.SENSITIVITY.values())
     assert all(set(row) == set(D.STRUCTURES) for row in w["sensitivity"].values())
+
+
+def test_rebased_slots_track_equity_and_keep_half_the_account_invested():
+    nav, inv, _ = D.sleeve_nav(_ret(0.01, 121), 100_000, 5, reset_every=60, rt_cost=0.0, slot_share=0.10)
+    assert (inv / nav).iloc[120] == pytest.approx(0.5)            # re-based at the reset: 5 x 10% of equity
+    assert inv.iloc[120] > 50_000
+
+
+def test_breakeven_alpha_closes_the_gap_and_is_none_without_a_sleeve():
+    legs = _legs(mkt=0.0004, ew=0.0004)
+    p = dict(dy=0.0, reset_every=60, rt_cost=0.00456, fill=1.0)
+    name = "S2 Nifty 500 core Rs50k + 5 active (limit change)"
+    a = D.breakeven_alpha(legs, name, **p)
+    assert a > 0
+    shifted = {**legs, "sleeve": legs["sleeve"] + a / 100 / 252}
+    assert D.structure(shifted, name, **p)["cagr_diff_pp"] == pytest.approx(0.0, abs=1e-3)
+    assert D.breakeven_alpha(legs, "S4 Nifty 50 core Rs100k, no active (limit change)", **p) is None

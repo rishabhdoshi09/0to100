@@ -11,29 +11,35 @@
 **The approved structure trails the market whatever the skill.**
 - **Firm:** the account can deploy at most 50%, and idle cash earns 0
   (`practical_executability`).
-- **Pre-fix simulation:** the approved book with no-skill selection trails the
-  Nifty 500 proxy by a **median −8.9 (2015–19) and −8.3 (2020–25) pp/yr**,
-  with ranges across 10 random seeds, not confidence intervals.
-- **Not to be relied on yet:** the source marks these "not to be relied on
-  until the re-run replaces them". The direction, a structural cash drag of
-  several pp a year, is expected to stand. **The re-run must precede this
-  decision.**
+- **Re-run, 1 Dec (Upstox-only, `d9_structure_rerun_results_2026-12-01.md`):**
+  in the MOST FAVOURABLE no-skill case (every slot filled, no stops, the sleeve
+  earning the Nifty 500 before costs, fixed ₹10k slots as the sizer applies
+  them), the approved book trails the Nifty 500 proxy by **4.4 (2015–19), 9.3
+  (2020–25) and 8.8 (2005–26) pp/yr**, and by 3.7–11.0 on every sensitivity
+  row.
+- **Withdrawn:** the pre-fix stock-level medians (−8.9 / −8.3) and their seed
+  ranges. Their inputs were held NSE files, so a stock-level re-run waits for
+  D2.
+- **Skill cannot close it:** over a five-year window S0 needs about 10–29
+  pp/yr of sleeve alpha just to keep up. Under S2 the hurdle is about 2–8.
 - **Costs:** at the product's 10-session turnover they add about 9–17 pp/yr
   per ₹10k slot, about 5–8 pp/yr at account level at ≤ 50% deployment.
 
-The figures are from `docs/research/core_active_assessment_2026-11-30.md` and
-`practical_executability_2026-11-29.md`, and the postmortem's G1 and G4. No
+The figures are from `docs/research/d9_structure_rerun_results_2026-12-01.md`
+(structure) and `practical_executability_2026-11-29.md` (costs), and the
+postmortem's G1 and G4. The re-run this decision waited for is done. No
 selection alpha QuantTerm could plausibly have (the best point estimates are
 +3–6 pp/yr gross, unproven) closes that gap.
 
-## Options (pre-fix figures from the recorded assessment; the re-run replaces them)
+## Options (Upstox-only re-run, 1 Dec: CAGR difference vs the Nifty 500 proxy, best no-skill case)
 
 | Option | What it is | Recorded result vs the Nifty 500 proxy | Limit change? | Comment |
 | --- | --- | --- | --- | --- |
-| S0 (status quo) | 5 active × ₹10k, the rest cash | Pre-fix median −8.9 (2015–19), −8.3 (2020–25) pp/yr | No | Structural cash drag |
-| S5 (allowed today) | Nifty 50 ETF in one ₹10k slot + 4 active | Pre-fix median −7.5 (2015–19), −7.6 (2020–25) pp/yr | No | Barely helps: the core is capped at 10% |
-| **S2** | **Nifty 500 ETF core ₹50k + 5 active × ₹10k** | Pre-fix median **−4.3 (2015–19), −0.5 (2020–25) pp/yr** (drawdowns −26%/−29%) | **Yes: an ETF exemption from the 10% per-name cap** | Removes most of the drag; market risk rises with exposure |
+| S0 (status quo) | 5 active × ₹10k, the rest cash | −4.4 (2015–19), −9.3 (2020–25), −8.8 (2005–26) pp/yr | No | Structural cash drag; 80–100% of calendar years behind |
+| S5 (allowed today) | Nifty 50 ETF in one ₹10k slot + 4 active | −4.1, −9.1, −7.1 pp/yr | No | Barely helps: the core is capped at 10% |
+| **S2** | **Nifty 500 ETF core ₹50k + 5 active × ₹10k** | **−0.8, −2.3, −2.3 pp/yr** (drawdowns −21% / −38% / −54%, about the market's) | **Yes: an ETF exemption from the 10% per-name cap** | Removes most of the drag; market risk rises with exposure |
 | S2-F (new, not yet measured as a book) | As S2, with part of the core in factor index ETFs, chosen by index methodology and cost | **LIVE (post-launch) index evidence, 1 Dec:** <br>• Momentum 30: alpha 0.00%/mo over 75 months (beta 1.05; pre-registered condition not met) <br>• Low Vol 30: +0.12%/mo (t 1.07) over 115 months, beta 0.76, max drawdown −22% vs −30% (LIVE condition met; the IIMA condition is not applicable) <br>• Long-run long-short premia (IIMA): momentum +10.7%, value +6.6%/yr | Yes (same exemption) | Only low volatility has non-negative live evidence; momentum has none yet. ETF selection by methodology and cost, **never by recent returns** |
+| S0-R (re-base) | Keep every percentage limit; set `TRADING_CAPITAL` to current equity periodically, so the ₹10k slot grows with the account | S0 with slots re-based at each reset: −4.3, −8.4, −6.6 pp/yr (vs −4.4, −9.3, −8.8) | No percentage limit; a config value | Worth about 1–2 pp/yr over long horizons; independent of the core decision |
 | S-LT (lower turnover) | Keep the structure, change the active sleeve to monthly rebalance and 20–60 session holds without 3% stops | Not measured | No | Addresses G3/G4 cost and stop losses; does not fix cash drag |
 
 ## What I recommend

@@ -1,5 +1,10 @@
 # Core allocation plus limited active positions: a non-predictive assessment (30 Nov 2026)
 
+> **Superseded 1 Dec by the Upstox-only re-run**
+> (`d9_structure_rerun_results_2026-12-01.md`): an index model, because this
+> study's inputs were held NSE files (D2). The pre-fix seed ranges below are
+> withdrawn; a stock-level re-run waits for D2.
+>
 > **Re-run pending (review QT-C5-10, 30 Nov).** The independent review found two
 > flaws in these numbers. The sleeve's ₹10k slots scaled with the sleeve's own
 > equity, and "years behind" compounded daily differences. Both are fixed in
