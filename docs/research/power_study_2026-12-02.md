@@ -28,8 +28,8 @@ Raw logs: `/Users/apple/QuantTermResearch/power-study/`.
 | Rank IC, adjacent block means | 8% / 11% | 19% / 27% | Slightly loose (adjacent blocks share shocks); the diagnostics use **alternate** blocks, tested at the nominal rate |
 | Always-valid sequential bound (normal mixture) | 4–5% / 2–4% | 7–11% / 13–15% | Valid however often it is looked at; conservative |
 | Rank IC with outcomes beta-neutralised | 4–7% / 6–7% | 9–17% / 19% | Beta alone removes almost none of the noise |
-| **Rank IC with outcomes neutralised against statistical sectors** (top 10 principal components of the trailing 252 sessions of past returns, ending at the formation) | **6% / 4%** | **31% / see log** | **Valid, and about 3–4× the power of every raw design** |
-| Oracle neutralisation (the true factor loadings; unobservable) | 6–7% / 5–7% | 39–45% / 77% | The upper bound |
+| **Rank IC with outcomes neutralised against statistical sectors** (top 10 principal components of the trailing 252 sessions of past returns, ending at the formation) | **6% / 4%** | **31% / 57%** (IC 0.02: 21% / 33%) | **Valid, and 2–4× the power of every raw design** |
+| Oracle neutralisation (the true factor loadings; unobservable) | 6–7% / 5–7% | 39–45% / 77–81% (IC 0.02: 25% / 51%) | The upper bound |
 
 ## What this establishes
 
