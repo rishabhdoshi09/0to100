@@ -70,6 +70,11 @@ simulated family (m = 6) is larger than the deployed one (protocol amendment 2:
 a fixed family of 4), so the deployed per-test threshold is slightly less
 strict than simulated; Bonferroni bounds the family error at 5% either way.
 
+**Superseded (2 Dec, amendment 3).** These panel processes did not produce strongly autocorrelated or skewed
+formation ICs, so this table understated the design's sensitivity. Stressed directly at the formation level
+(ChatGPT audit QT-GS-01), the same design gave 11.8% at AR 0.3 and 17.3% at skew −2. The replacement is in
+`sequential_validity_2026-12-02.md`.
+
 ## What this changed
 
 Protocol amendment 2 (`intermediate_diagnostics_protocol.md`, before any

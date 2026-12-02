@@ -29,7 +29,8 @@ non-event names on the same day in the same statistical sector (PCA, past
 prices) and the same beta/volatility/liquidity bucket. Net CAR = event return
 minus matched-control return minus the round trip on event days (with an extra
 10 bp per side for event-day spreads). Inference is clustered by date (events on
-the same day share shocks), with a betting e-process for anytime validity. A
+the same day share shocks), judged once at the pre-registered event count; a betting e-process is reported as
+exploratory only (valid for a stronger conditional null, and without power at realistic effect sizes) (corrected 2 Dec, protocol amendment 3). A
 pre-registered minimum number of events comes from the event-study power
 calculation (`research/prospective/event_study.py`).
 
@@ -43,7 +44,8 @@ calculation (`research/prospective/event_study.py`).
 | LR1 | Low risk: lottery demand and leverage constraints over-price volatile stocks | Prices | Spec v5 candidate |
 
 **Acceptance (swing):** the factor-neutral rank IC as the information test
-(anytime-valid e-process, e-BH across the family), the registered 5-name rule
+(the group-sequential test of protocol amendment 3 at a 20-session information horizon; e-processes and e-BH
+exploratory only (corrected 2 Dec, protocol amendment 3)), the registered 5-name rule
 for executable profit, and the implementation shadow (buffering, TopkDropout,
 tranches) net of the statutory costs.
 
@@ -54,11 +56,12 @@ pre-registration review). Information: Upstox annual statements (4 years per
 response), quarterly summary lines, key ratios with sector values. Holding
 120–250 sessions; turnover 0.4–0.6 of the book per rebalance; costs 0.02–0.03
 Sharpe units a year. **Acceptance:** registered 5-name rules with 120-session
-horizons, the factor-neutral IC at 60/120 sessions, and the e-process family.
+horizons; the factor-neutral IC at 20 sessions as the confirmatory information test (amendment 3), 60/120
+sessions exploratory (corrected 2 Dec, protocol amendment 3).
 
 ## What is shared across horizons
 
 - **One cost model:** the statutory delivery model by slot size (`research.auto_research.costs`) plus slippage; the tactical horizon adds event-day spread.
-- **One evidence standard:** anytime-valid e-processes, e-BH across every candidate × horizon stream, factor-neutral outcomes; the registered rules stay the only route to an advancement recommendation.
+- **One evidence standard** (corrected 2 Dec, protocol amendment 3): one confirmatory test per candidate in a fixed family of 4, the group-sequential AJ test calibrated over a pre-registered dependence/skew envelope (`intermediate_diagnostics_protocol.md`, amendment 3), factor-neutral outcomes; e-processes, e-BH and every other statistic are exploratory. The first version of this bullet named e-processes and e-BH as the standard; the e-process proved powerless at realistic IC sizes and tests a stronger null than a zero mean. The registered rules stay the only route to an advancement recommendation.
 - **One redundancy gate:** rank correlation ≤ 0.9 with every registered candidate across many feature formations before registration.
 - **No horizon creates a BUY.** Live trading stays hard-locked.

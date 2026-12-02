@@ -100,3 +100,9 @@ p-values, is exploratory.
 bars, so the formation day's official close (known only the next session)
 enters the window. The effect is negligible and the outcome window starts at
 the next open, so they never overlap; recorded, not changed.
+
+**Amendment 3 (2 Dec 2026).** The independent ChatGPT audit showed the group-sequential design that replaced
+these tests was itself valid only for independent Gaussian ICs. The confirmatory test now uses the AJ statistic,
+a 20-session information horizon and a boundary calibrated over a dependence/skew envelope; its power at IC 0.03
+over two years is 27% for one stream and 7% inside the family of 4, not the figures above
+(`sequential_validity_2026-12-02.md`).

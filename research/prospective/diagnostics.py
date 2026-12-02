@@ -21,13 +21,16 @@ code, published before the window's first open, verified chained formation, no o
 7. **Deterioration:** the most recent third of formations against the earlier two thirds.
 8. **Uncertainty everywhere:** every mean has a dependence-aware interval; nothing is reported as a point alone.
 
-**Statistical control (protocol amendment 2, 2 Dec 2026, before any outcome matured):**
+**Statistical control (protocol amendments 2 and 3, 2 Dec 2026, before any outcome matured):**
 - CONFIRMATORY evidence comes from ONE test per confirmatory candidate: the factor-neutral rank IC at its
-  pre-registered primary horizon, on NON-OVERLAPPING formations (the registered rules' selection: a formation is
-  used only if its session is after the previous used window's last session), judged by the group-sequential
-  design (``group_sequential.evaluate``: O'Brien–Fleming shape, boundary calibrated on t statistics at the planned
-  formation counts, Bonferroni over the fixed family ``FAMILY_SIZE``). Its error is controlled however many looks
-  are taken, because it is evaluated only at the planned formation counts and the counts, not the looks, spend it;
+  pre-registered INFORMATION horizon (20 sessions, amendment 3), on NON-OVERLAPPING formations (the registered
+  rules' selection: a formation is used only if its session is after the previous used window's last session),
+  judged by the group-sequential design in ``group_sequential.evaluate``: the AJ statistic (skewness- and
+  autocorrelation-corrected t), an O'Brien–Fleming-shape boundary calibrated to hold under every process of a
+  pre-registered dependence/skew envelope, evaluated only at the planned counts of valid formations, Bonferroni over
+  the fixed family ``FAMILY_SIZE``. Non-overlapping formations are NOT assumed independent (amendment 2's claim,
+  withdrawn after the ChatGPT audit QT-GS-01). A crossing is downgraded to exploratory when the observed series
+  shows evidence of breaching the envelope or when more than 25% of planned formations lack a statistic;
 - everything else (raw and risk-adjusted ICs, other horizons, block-means p-values, BH q-values, bootstrap
   intervals) is EXPLORATORY: valid at a single look, NOT controlled across repeated looks (the independent review
   measured 33% any-look family error for BH recomputed monthly), and labelled so in the output;
@@ -61,11 +64,11 @@ MIN_NAMES = 30
 ROUND_TRIP = 0.00456
 PLANNED_LOOKS = 24                      # monthly for two years (exploratory schedule; spends no confirmatory error)
 LOOK_ALPHA = 0.05
-# Protocol amendment 2: the confirmatory plan, fixed before any outcome matured. Candidate id -> primary horizon
-# and planned cumulative NON-OVERLAPPING formation counts (about two years at h = 60). The family size counts
-# every confirmatory slot reserved by the pre-registration review (R2c now; QF4, QF6 and SW1 when spec v5
-# registers them); it never shrinks after a look.
-CONFIRMATORY = {"R2c_information_diffusion": {"h": 60, "looks": (3, 4, 6, 8)}}
+# Protocol amendment 3 (2 Dec 2026, before any outcome matured; replaces amendment 2's h = 60, looks 3/4/6/8):
+# candidate id -> information horizon and planned cumulative counts of VALID non-overlapping formations (about
+# one, one and a half and two years at h = 20; the envelope check needs 12, so earlier readings are exploratory). The family size counts every confirmatory slot reserved by the
+# pre-registration review (R2c now; QF4, QF6 and SW1 when spec v5 registers them); it never shrinks after a look.
+CONFIRMATORY = {"R2c_information_diffusion": {"h": 20, "looks": (12, 18, 24)}}
 FAMILY_SIZE = 4
 CONFIRMATORY_ALPHA = 0.05               # one-sided, family-wise
 P_BINS = (0.40, 0.44, 0.48, 0.52, 0.56, 0.601)
@@ -289,13 +292,14 @@ def nonoverlapping(rows: list[dict]) -> list[dict]:
 
 
 def confirmatory(rows: list[dict], cid: str, *, factor_neutral_available: bool) -> dict:
-    """The one confirmatory test of a candidate (protocol amendment 2). Never falls back to the raw IC."""
+    """The one confirmatory test of a candidate (protocol amendment 3). Never falls back to the raw IC."""
     from research.prospective import group_sequential as G
     plan = CONFIRMATORY[cid]
     base_out = {"primary_horizon": plan["h"], "planned_formations": list(plan["looks"]), "family_size": FAMILY_SIZE,
                 "alpha_family_one_sided": CONFIRMATORY_ALPHA,
-                "statistic": "factor-neutral rank IC on non-overlapping formations, group-sequential (O'Brien-"
-                             "Fleming shape), Bonferroni over the confirmatory family",
+                "statistic": "factor-neutral rank IC on non-overlapping formations; AJ statistic; group-sequential "
+                             "(O'Brien-Fleming shape) calibrated over the dependence/skew envelope; Bonferroni over "
+                             "the confirmatory family",
                 "meaning": "CONFIRMED_INFORMATION is ranking information, never profit; the registered rules "
                            "alone advance or reject"}
     if not factor_neutral_available:
@@ -304,9 +308,11 @@ def confirmatory(rows: list[dict], cid: str, *, factor_neutral_available: bool) 
     used = nonoverlapping(rows)
     series = [r["ic_factor_neutral"] for r in used]
     lost = sum(v is None for v in series)
-    res = G.evaluate([v for v in series if v is not None], plan["looks"], alpha=CONFIRMATORY_ALPHA, m=FAMILY_SIZE)
+    # formations without a statistic stay in the series (as missing) so the coverage ledger counts them
+    res = G.evaluate(series, plan["looks"], alpha=CONFIRMATORY_ALPHA, m=FAMILY_SIZE)
     return {**base_out, "formations_used": [r["session"] for r in used], "formations_without_statistic": lost,
-            "status": res["status"], "looks_done": res["looks_done"], "boundary_constant": res["constant"]}
+            "status": res["status"], "looks_done": res["looks_done"], "boundary_constant": res["constant"],
+            "calibration": res["calibration"], "test_statistic": res["statistic"]}
 
 
 def persistence(ledger_root, cid: str) -> dict:

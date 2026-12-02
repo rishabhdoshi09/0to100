@@ -33,6 +33,13 @@ at prediction, not a rehearsal root.
 
 ## Statistical control
 
+> **Current rules (read first).** Items 3 and 4 below are the original
+> registration. Amendment 2 withdrew the always-valid bound and made Benjamini–
+> Hochberg and the O'Brien–Fleming display exploratory; amendment 3 (below)
+> replaced the confirmatory test. Where they differ, the latest amendment
+> governs, and `research/prospective/diagnostics.py` and
+> `group_sequential.py` implement it.
+
 1. **Schedule:** one look per calendar month (the first evening check of the
    month after the first h = 20 outcomes exist, so from about January 2027).
    `diagnostics.look` refuses a second look in a month unless it is given a
@@ -96,3 +103,64 @@ simulation calibrated to the 1 Dec cross-section, features only.
 
 Looks pass `--store-root /Users/apple/QuantTermResearch/prospective-upstox` so
 the statistical sectors can be computed.
+
+## Amendment 2 (2 Dec 2026, before any outcome matured and before the first look)
+
+Prompted by the independent review (`docs/audits/2026-12-02-independent-review.md`,
+H1 and M1) and the robustness study (`robustness_study_2026-12-02.md`).
+
+1. **Withdrawn:** amendment 1's always-valid sequential bound. It re-estimated
+   its variance at each look and crossed in 8–17% of null paths at a nominal
+   5% across six market processes.
+2. **Exploratory only:** Benjamini–Hochberg q-values and the O'Brien–Fleming
+   display recomputed at each monthly look (33% any-look family error in the
+   review's simulation), the alternate block-means p-values and the bootstrap
+   intervals. They are valid at a single look and are labelled exploratory.
+3. **Confirmatory:** one test per confirmatory candidate, a group-sequential
+   test at planned counts of non-overlapping formations, Bonferroni over a fixed
+   family of 4 (R2c now; QF4, QF6 and SW1 reserved for spec v5). Monthly
+   inspection adds no look. *Its calibration was replaced by amendment 3.*
+
+## Amendment 3 (2 Dec 2026, before any outcome matured and before the first look)
+
+Prompted by the independent ChatGPT audit
+(`docs/audits/2026-12-02-gpt-independent-sequential-audit.md`, QT-GS-01 and
+QT-GS-02). Study: `sequential_validity_2026-12-02.md`.
+
+1. **Withdrawn:** amendment 2's claim that non-overlapping formations are
+   independent once outcomes are factor-neutralised, and its boundary
+   calibrated on independent Gaussian ICs. Reproduced on fresh seeds: 11.8%
+   (AR 0.3), 23.3% (AR 0.6) and 17.3% (skew −2) false confirmations at a
+   nominal 5%.
+2. **Statistic:** the AJ statistic, the one-sided t of the mean factor-neutral
+   rank IC with Johnson's skewness correction and an AR(1) variance inflation
+   (Kendall bias-corrected, inflation only).
+3. **Calibration:** O'Brien–Fleming shape, constant set so that the crossing
+   probability stays at or below α/m under every process of a pre-registered
+   envelope (AR(1) 0.3, skew −1.5, t(3) tails, persistent volatility regimes,
+   AR 0.3 with skew −1.5), with a Monte Carlo margin. The envelope is about
+   twice the persistence bound and 1.4× the skew bound measured on the Indian
+   momentum factor's monthly returns relative to the Nifty 500, 2005–2026.
+   Calibration and validation seeds are disjoint.
+4. **Information horizon and schedule:** R2c's confirmatory statistic uses
+   20-session outcomes (replacing 60), on non-overlapping formations selected
+   by dates alone, with confirmatory looks at 12, 18 and 24 valid formations
+   (about one, one and a half and two years). Readings at 6 and 9 formations
+   are exploratory: the observed series is too short to check the envelope.
+   The registered 60-session holding rules are unchanged.
+5. **Downgrades, never silent:** a crossing is reported as exploratory when
+   the observed series gives evidence of breaching the envelope (one-sided 90%
+   bound of lag-1 autocorrelation above 0.3 or of skewness below −1.5), when
+   fewer than 12 valid formations exist, or when more than 25% of the planned
+   formations up to that look lack a statistic. Formations without a statistic
+   stay in the coverage ledger and do not count toward a look. Invalid
+   schedules, α and m, and constant series are refused.
+6. **What it costs, stated:** on fresh seeds the design holds at 4.8% (single
+   stream, α 5%) and 1.1% (family, α 1.25%) at the envelope's worst case, but
+   its power at IC 0.03 over two years is 27% for one stream and 7% inside the
+   family of 4 (amendment 2 advertised 58% and 31%, valid only for independent
+   Gaussian ICs). The confirmatory route is a slow safeguard against false
+   discovery, not the route to early conclusions.
+7. **Unchanged:** the frozen specs and ledgers, the registered advance/reject
+   rules, the monthly exploratory schedule, the look ledger, the
+   all-candidates rule, and the absence of any authority.

@@ -18,11 +18,11 @@ VERIFIED were checked against the structure (never the values) of the private
 | P8 | Original vs revised | Upstox serves the latest (restated) figures. A feature at a freeze uses only observations made by then, so there is no look-ahead. The first snapshot's 4 years are "as restated by first observation", not as first published | Stated in the spec; history before activation is never presented as as-first-published |
 | P9 | **Long-only transferability** | Anomaly premia from issuance, accruals and asset growth sit mostly in the **short** leg: overpriced stocks that short-sale constraints protect (Stambaugh, Yu & Yuan 2012). India's shorting constraints are tighter still. Profitability/quality, value and earnings drift have meaningful **long** legs | Issuance, accruals and asset growth are demoted to exploratory |
 | P10 | Realistic turnover | Annual statements change once a year (most March fiscal years, results by May); price-driven ratios (P/E, P/B) move monthly | Turnover measured from the first two months of snapshots before horizons are fixed |
-| P11 | **Multiplicity costs power** (measured) | At IC 0.03 the group-sequential test has 60% power alone, 24% inside an 8-candidate Bonferroni family | The confirmatory family is kept to about 4 |
+| P11 | **Multiplicity costs power** (measured) | At IC 0.03 the group-sequential test has 60% power alone, 24% inside an 8-candidate Bonferroni family. **Corrected 2 Dec (amendment 3):** those figures assumed independent Gaussian ICs; the design valid under the dependence/skew envelope has 27% alone and 7% inside the family of 4 over two years | The confirmatory family is kept to 4 |
 
 ## Prioritised set
 
-**Confirmatory** (group-sequential, factor-neutral IC on the primary horizon, Bonferroni over the family):
+**Confirmatory** (group-sequential, factor-neutral IC on the primary horizon, Bonferroni over the family). **Amendment 3 (2 Dec):** the confirmatory information horizon is 20 sessions for every family member, on non-overlapping formations, looks at 12, 18 and 24 valid formations; the horizons in the table below remain each candidate's registered holding period and are reported as exploratory information horizons:
 
 | Candidate | Why it earns a slot | Primary horizon |
 | --- | --- | --- |

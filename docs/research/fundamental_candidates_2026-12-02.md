@@ -135,8 +135,12 @@ on the short side). What the screen does establish:
    root), with **120-session** horizons for QF1–QF6, 60 for QF7 and LR1, and
    priors stated as the screen's gross per formation. The supervisor runs it
    beside v3 and v4.
-3. **Family control:** v3 (5) + v4 (1) + v5 (≤ 8) are reported together, with
-   Holm over the whole family for any confirmatory claim.
+3. **Family control** (corrected 2 Dec, protocol amendment 3): confirmatory claims come only from the fixed
+   confirmatory family of 4 (R2c, QF4, QF6, SW1), each with one group-sequential
+   AJ test at a 20-session information horizon, Bonferroni over the 4
+   (`intermediate_diagnostics_protocol.md`, amendment 3). Every other candidate
+   of v3, v4 and v5 is reported, and is exploratory. (The first version said Holm
+   over the whole family.)
 4. Evidence: the cross-sectional diagnostics give early information; the
    registered 5-name rules remain the only route to an advancement
    recommendation.

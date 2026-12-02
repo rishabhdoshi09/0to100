@@ -128,18 +128,38 @@ def _rows(sessions, ends, ics):
 
 
 def test_confirmatory_uses_non_overlapping_formations_and_never_falls_back():
-    d = [str(x.date()) for x in pd.bdate_range("2027-01-01", periods=400)]
-    rows = _rows(d[:300], [d[i + 60] for i in range(300)], [0.05] * 300)
-    used = D.nonoverlapping(rows)
-    assert [r["session"] for r in used] == [d[0], d[61], d[122], d[183], d[244]]
+    """Amendment 3: R2c's information horizon is 20 sessions; non-overlapping selection is by dates alone."""
+    d = [str(x.date()) for x in pd.bdate_range("2027-01-01", periods=420)]
     cid = "R2c_information_diffusion"
+    h = D.CONFIRMATORY[cid]["h"]
+    assert h == 20 and D.CONFIRMATORY[cid]["looks"] == (12, 18, 24)
+    rows = _rows(d[:300], [d[i + h] for i in range(300)], [0.05] * 300)
+    used = D.nonoverlapping(rows)
+    assert [r["session"] for r in used][:4] == [d[0], d[21], d[42], d[63]] and len(used) == 15
     none = D.confirmatory(rows, cid, factor_neutral_available=False)
     assert none["status"].startswith("UNAVAILABLE") and none["family_size"] == D.FAMILY_SIZE
     rng = np.random.default_rng(1)
-    ics = list(rng.normal(0.0, 0.05, 300))
-    out = D.confirmatory(_rows(d[:300], [d[i + 60] for i in range(300)], ics), cid, factor_neutral_available=True)
-    assert out["formations_used"] == [d[0], d[61], d[122], d[183], d[244]] and out["status"] == "CONTINUE"
-    assert out["looks_done"] and out["looks_done"][0]["formations"] == 3
+    out = D.confirmatory(_rows(d[:300], [d[i + h] for i in range(300)], list(rng.normal(0.0, 0.05, 300))), cid,
+                         factor_neutral_available=True)
+    assert out["status"] == "CONTINUE" and [x["formations"] for x in out["looks_done"]] == [12]
+    assert out["calibration"] == "envelope" and out["test_statistic"] == "AJ"
+
+
+def test_confirmatory_counts_formations_without_a_statistic_instead_of_dropping_them():
+    """ChatGPT QT-GS-02: missing observations need an explicit policy and a coverage ledger. A formation whose
+    factor-neutral IC could not be computed stays in the series as missing; looks count VALID formations only."""
+    d = [str(x.date()) for x in pd.bdate_range("2027-01-01", periods=420)]
+    cid = "R2c_information_diffusion"
+    ics = list(np.random.default_rng(2).normal(0.0, 0.05, 300))
+    used_sessions = {r["session"] for r in D.nonoverlapping(_rows(d[:300], [d[i + 20] for i in range(300)], ics))}
+    for i, s in enumerate(d[:300]):
+        if s in (d[21], d[63]):
+            ics[i] = None                                   # two used formations without a statistic
+    out = D.confirmatory(_rows(d[:300], [d[i + 20] for i in range(300)], ics), cid, factor_neutral_available=True)
+    assert d[21] in used_sessions and out["formations_without_statistic"] == 2
+    first = out["looks_done"][0]
+    assert first["formations"] == 12 and first["planned_formations"] == 14
+    assert first["missing_share"] == pytest.approx(2 / 14)
 
 
 def test_statistical_sectors_use_only_past_returns():
