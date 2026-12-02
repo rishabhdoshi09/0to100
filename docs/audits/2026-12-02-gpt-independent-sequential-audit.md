@@ -1,0 +1,28 @@
+# Independent sequential-inference audit (2026-12-02)
+Base: 75e5fa5dc417a081a9b45b265c2d99de685636bb. No market outcomes or held NSE data read. No production or registered ledger changes. This is an independent review, not a strategy result or deployment approval.
+
+## QT-GS-01 HIGH: calibration is conditional, not universal
+Reproduced the published group_sequential.py calibration (30,000 independent Gaussian paths, seed 20261202, looks 3/4/6/8/10/12), then generated 50,000 fresh paths per scenario, seed 821603, using stable t survival function / normal inverse survival function. Wilson 95% Monte Carlo intervals (percent).
+| Null | Single stream alpha .05 | 95% interval | Per-stream alpha .0125 (family 4) | 95% interval |
+|---|---:|---|---:|---|
+| iid Gaussian | 4.92 | 4.74–5.12 | 1.31 | 1.21–1.41 |
+| iid Student t3 | 4.07 | 3.90–4.25 | 0.79 | 0.71–0.87 |
+| stationary AR(1) rho .3 | 11.74 | 11.46–12.02 | 4.49 | 4.31–4.67 |
+| stationary AR(1) rho .6 | 23.01 | 22.65–23.38 | 13.42 | 13.12–13.72 |
+| centered negative exponential | 17.61 | 17.28–17.95 | 8.80 | 8.56–9.06 |
+| centered positive exponential | 0.99 | 0.91–1.08 | 0.07 | 0.05–0.10 |
+
+These are stylized formation-level IC proxies, not a market simulator or a claim that these distributions describe NSE data. Scaling each stream to bounded realistic IC magnitude does not change the t statistic; extreme values are a limitation of these proxy distributions. Gaussian planted mean .6 standard deviations: power 57.64% (57.20–58.07), and 31.24% (30.83–31.64) at alpha .0125. Constants 1.8120296585 and 2.3626840745. Monte Carlo uncertainty is conditional on the fixed calibrated boundary, not uncertainty in calibration itself.
+Non-overlap does not imply independence, even after PCA neutralisation. Bonferroni cannot fix individually invalid tests. The claim of universal validity must be withdrawn. Fresh simulation should vary dependence, skew, drift, missing-not-at-random, and changing cross-sectional coverage; separately measure family-wise error. Do not recalibrate on validation seeds.
+
+## QT-GS-02: protocol/code mismatch
+At base the diagnostics still emits the invalid plug-in sequential bound and repeated BH, while multi-horizon docs prescribe e-process/e-BH and new group-sequential module uses fixed sample-count looks. Local Claude corrections are not yet published at this base. Reconcile before first actual look. Preserve all frozen specs. Use one predeclared primary horizon per fixed family member, count actual disjoint outcome windows, fix family membership and calendar/information-time mapping before outcomes. Missing and invalid observations require explicit policy and coverage ledger. Monthly inspection does not add new confirmatory looks. Report all other metrics as descriptive; no authority. Validate empty schedule, noninteger looks, invalid alpha/m, constant series and missingness. For Gaussian-independent t boundaries, use independent validation and conservative calibration uncertainty; if dependence/skew assumptions not established, keep output exploratory. A bounded betting process can test a stronger conditional-mean null with predictable stakes but is not equivalent to a marginal-mean test; low power is not grounds to lower standards.
+
+## QT-DATA-01: data sourcing
+NSE policy explicitly excludes trading/profit from research use: https://www.nseindia.in/static/market-data/nse-data-policy . Do not treat academic eligibility as permission for private trading. EOD corporate announcements Rs 500,000/year (https://www.nseindia.com/static/market-data/corporate-data-subscription). EODHD official methodology says data is not versioned, corrections overwrite, delisted coverage can be incomplete; raw OHLC but split-adjusted volume: https://eodhd.com/help/methodology . Fundamentals $59.99/month does not include EOD prices; demo symbols are not Indian: https://eodhd.com/help/plans . Do not buy for historical PIT without a verified sample. CMIE Prowessdx since 1990; ACE Datafeed advertises 5 years/8 quarters; Capitaline 10+ year financials; original vintages and personal automated local usage need confirmation. BharatStock advertises as_of and delisted history but its own changelog describes restated/replaced data; confirm original vintages and source rights, and explicit written model-training permission before any model use: https://bharatstockapi.com/reference . Global Datafeeds offers fundamental API, coverage/rights unverified: https://docs.globaldatafeeds.in/ . No correspondence sent or purchase made.
+
+## QT-EVENT-01: tender buyback
+Public FDC offer letter (Nov 2026) gives small-holder entitlement ~7.02%, general ~1.29%, not final acceptance. Public notice 29 Oct, record date 13 Nov, tender 19–26 Nov, settlement scheduled by 3 Dec. https://www.sebi.gov.in/sebi_data/commondocs/nov-2026/FDC%20Limited%20LOA_p.pdf . Small-holder cap Rs 2 lakh at record-date value, aggregate applicable PAN holdings; reservation higher of 15% and proportionate entitlement. Post-April 2026 capital gains treatment, not deemed dividend: offer letter section 22. Separate rule eras in any historical study. Freeze offer terms known at entry, entitlement known after record date, final acceptance only after tender. Model actual whole shares, unaccepted share exit, costs on both legs, rejected tender, delayed/cancelled settlement and capital-days. No trade recommendation.
+
+## Disposition
+Block confirmatory claims under unverified assumptions. Keep collector and registered ledgers untouched. This independent review does not supersede Claude's unpublished corrections. No new predictive look. The included script reproduces the synthetic stress test.
