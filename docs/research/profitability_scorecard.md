@@ -52,3 +52,19 @@ supervisor (prepared, not loaded), sanitized transport diagnostics, the
 registered intermediate diagnostics, the shadow decision sheet, the prospective
 structure shadow with exposure-matched twins, and the v1 shadow byte guard.
 
+### 2 Dec 2026 (cycle 16: activation and the economic programme)
+
+| Question | Answer | Evidence |
+| --- | --- | --- |
+| Did stock-selection intelligence improve? | **No measurable change.** Still no matured outcome. Knowledge improved: one genuinely different price family (low risk, ρ −0.35 with momentum) and seven fundamental families were defined with published evidence and point-in-time code, and two directions were rejected before spending evaluation capacity | `fundamental_candidates_2026-12-02.md`; 182-formation redundancy study |
+| Did predictive accuracy improve? | **No.** Nothing to measure until about 8 Dec (first h = 1 outcome) | — |
+| Did expected net economic payoff improve? | **Prior economics only, no market evidence.** The screen shows slow fundamental families (120-session holds, 0.02–0.03 SR of costs a year) are viable at ₹10k slots where fast price signals are not: 20-session reversal and the registered R4 fail the cost speed limit at every slot size | `candidate_screen.py` |
+| Did the system learn something materially useful? | **Yes.** (1) The diagnostics' own inference was miscalibrated: a block bootstrap over overlapping daily ICs gave **21%** false positives at a nominal 5% (Newey–West 15–18%); it is now descriptive only, and inference uses calibrated alternate-block means plus an always-valid sequential bound. (2) With an IC standard deviation near 0.10 per 60-session formation, no design detects an IC of 0.03 within 3 years with more than about a quarter probability; overlap and shorter horizons do not change that; removing common factor shocks from outcomes is the remaining lever. (3) R2 ≡ momentum on all 11 dates, R2c distinct on all 11 | Power study (`power_designs.py`); redundancy study |
+| What evidence supports these conclusions? | Simulation calibrated to the 1 Dec cross-section (features only); the collector's stored past returns (features only); OSAP `SignalDoc.csv` 9f053398; no outcome read | Commits 6a9aa04f → current |
+
+**Built this cycle (engineering, not counted above):** supervisor activated
+(07:53 IST) and confirmed running on launchd's own schedule; v4 ledger ready to
+register on the 2 Dec freeze; fundamental feature code; redundancy study;
+economic screen; implementation and structure shadows; attribution learner
+with a promotion gate; power simulator; calibrated diagnostics.
+

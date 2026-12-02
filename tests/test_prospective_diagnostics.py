@@ -95,3 +95,18 @@ def test_persistence_needs_no_outcomes(tmp_path):
     c, ledger = _world(tmp_path, signal=0.0, horizons=(1,))
     p = D.persistence(ledger, "R2_residual_momentum")
     assert p["pairs"] == 20 and p["rank_autocorrelation_mean"] is not None and 0 <= p["book_daily_turnover_mean"] <= 1
+
+
+def test_block_means_and_sequential_bound_are_calibrated_on_overlapping_noise():
+    """An overlapping (moving-average) null series must not be called significant more often than alpha, and a
+    real mean must be found."""
+    rng = np.random.default_rng(7)
+    h, fp_bm, fp_seq, n_rep = 20, 0, 0, 300
+    for _ in range(n_rep):
+        e = rng.normal(0, 0.1, 400 + h)
+        x = np.convolve(e, np.ones(h) / h, mode="valid")[:400]        # overlapping, like daily h-session ICs
+        fp_bm += (D.block_means_test(x, h)["p_one_sided"] or 1) < 0.05
+        fp_seq += D.sequential_bound(x, h)["crossed"]
+    assert fp_bm / n_rep < 0.09 and fp_seq / n_rep < 0.06
+    x = np.convolve(rng.normal(0.05, 0.1, 2000 + h), np.ones(h) / h, mode="valid")[:2000]
+    assert D.block_means_test(x, h)["p_one_sided"] < 0.01 and D.sequential_bound(x, h)["crossed"]

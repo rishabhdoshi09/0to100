@@ -77,11 +77,13 @@ def simulate(betas: np.ndarray, vols: np.ndarray, *, ic: float, years: float, h:
     """Detection rates of every design at ``years`` of daily sessions, for a planted rank IC ``ic`` at h."""
     rng = np.random.default_rng(seed)
     n = len(betas)
-    T = int(252 * years) + h
+    burn = 252                                   # a year of past returns for estimated (PCA) loadings
+    T = int(252 * years) + h + burn
     idio = np.sqrt(np.maximum(vols ** 2 - (betas * market_vol) ** 2 - cluster_vol ** 2 * 0.5, (0.3 * vols) ** 2))
     phi = score_persistence_20 ** (1 / 20)
     hits = {k: 0 for k in ("BOOK5_REGISTERED", "BOOK5_MATCHED", "QUINTILE_LS", "QUINTILE_LONG", "IC_NONOVERLAP",
-                           "IC_DAILY_HAC", "IC_DAILY_BLOCKBOOT", "IC_BLOCKMEANS", "IC_SEQUENTIAL")}
+                           "IC_DAILY_HAC", "IC_DAILY_BLOCKBOOT", "IC_BLOCKMEANS", "IC_SEQUENTIAL",
+                           "IC_NEUTRAL_BETA", "IC_NEUTRAL_ORACLE", "IC_NEUTRAL_PCA")}
     ic_daily_sd = []
     for rep in range(reps):
         load = rng.normal(0, 1, (n, clusters))
@@ -103,6 +105,8 @@ def simulate(betas: np.ndarray, vols: np.ndarray, *, ic: float, years: float, h:
         C = np.vstack([np.zeros(n), np.cumsum(R, axis=0)])
         fwd = C[h + 1:] - C[1:-h]                       # forward h-session return from each formation day
         Zf = Z[: len(fwd)]
+        past_R = R
+        fwd, Zf = fwd[burn:], Zf[burn:]                  # formations only after a year of history
         basket = fwd.mean(axis=1)
         ics = _spearman_rows(Zf, fwd)
         ic_daily_sd.append(float(ics.std()))
@@ -145,6 +149,31 @@ def simulate(betas: np.ndarray, vols: np.ndarray, *, ic: float, years: float, h:
             hits["IC_BLOCKMEANS"] += tt > stats.t.ppf(0.95, len(bm) - 1)
         # sequential: per non-overlapping block of h days the mean IC is ~independent; monitor those block means
         blocks = ics[: (len(ics) // h) * h].reshape(-1, h).mean(axis=1)
+        # outcome neutralisation: residualise forward returns on exposures before ranking (non-overlapping t-test)
+        designs = [("IC_NEUTRAL_BETA", betas[:, None]), ("IC_NEUTRAL_ORACLE", np.column_stack([betas, load]))]
+        for key, X in designs:
+            A = np.column_stack([np.ones(n), X])
+            P_ = A @ np.linalg.pinv(A)
+            res = fwd[nonover] - fwd[nonover] @ P_.T
+            icn = _spearman_rows(Zf[nonover], res)
+            if len(icn) > 2:
+                tt = icn.mean() / (icn.std(ddof=1) / math.sqrt(len(icn)))
+                hits[key] += tt > stats.t.ppf(0.95, len(icn) - 1)
+        # observable alternative: statistical sectors = top principal components of the trailing 252 sessions'
+        # daily returns BEFORE each formation (past prices only), refreshed at every non-overlapping formation
+        icp = []
+        for t in nonover:
+            W = past_R[t: t + burn]                         # the 252 sessions before formation t (index shift)
+            W = W - W.mean(axis=0)
+            U, S_, Vt = np.linalg.svd(W, full_matrices=False)
+            Lp = Vt[:clusters].T
+            A = np.column_stack([np.ones(n), betas, Lp])
+            res = fwd[t] - A @ np.linalg.lstsq(A, fwd[t], rcond=None)[0]
+            icp.append(_spearman_rows(Zf[t][None, :], res[None, :])[0])
+        icp = np.array(icp)
+        if len(icp) > 2:
+            tt = icp.mean() / (icp.std(ddof=1) / math.sqrt(len(icp)))
+            hits["IC_NEUTRAL_PCA"] += tt > stats.t.ppf(0.95, len(icp) - 1)
         hits["IC_SEQUENTIAL"] += _mixture_cs_reject(blocks, sigma=max(float(np.std(blocks, ddof=1)), 1e-6), rho=0.05)
     return {"ic": ic, "years": years, "h": h, "reps": reps, "n_names": n,
             "power": {k: v / reps for k, v in hits.items()},

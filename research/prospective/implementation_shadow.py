@@ -143,3 +143,42 @@ VARIANTS = ("FIXED_H", "FIXED_2H", "BUFFERED", "TOPK_DROPOUT", "TRANCHES")
 
 def compare(R: Rankings, *, slots=(10_000.0, 50_000.0), **kw) -> list[dict]:
     return [run(R, v, slot=s, **kw) for v in VARIANTS for s in slots]
+
+
+def rankings_from_roots(collector_root, ledger_root, candidate: str = "R2_residual_momentum") -> Rankings:
+    """Read-only: the ledger's DAILY full rankings for ``candidate`` and the collector's returns."""
+    import json
+    from pathlib import Path
+    from research.prospective import structure_shadow as SS
+    inp = SS.inputs_from_roots(collector_root, ledger_root, candidate)
+    ranked = {}
+    for pf in sorted((Path(ledger_root) / "predictions").glob("*.json")):
+        m = json.loads(pf.read_text())["models"].get(candidate) or {}
+        if m.get("status") == "PREDICTED":
+            ranked[pd.Timestamp(pf.stem)] = [r["isin"] for r in sorted(m["rows"], key=lambda r: -r["rank"])]
+    return Rankings(inp.sessions, ranked, inp.ret, inp.entry_ret)
+
+
+def main(argv=None) -> int:
+    """Descriptive and PRIVATE; reported only at the registered monthly diagnostics look, never used to tune."""
+    import argparse
+    import json
+    from pathlib import Path
+    ap = argparse.ArgumentParser(prog="python -m research.prospective.implementation_shadow")
+    ap.add_argument("--collector-root", required=True)
+    ap.add_argument("--ledger-root", required=True)
+    ap.add_argument("--out-root", required=True)
+    ap.add_argument("--candidate", default="R2_residual_momentum")
+    a = ap.parse_args(argv)
+    R = rankings_from_roots(a.collector_root, a.ledger_root, a.candidate)
+    res = {"candidate": a.candidate, "sessions": len(R.sessions), "rankings": len(R.ranked),
+           "variants": compare(R) if len(R.sessions) > 1 and R.ranked else "no session after a ranking yet"}
+    out = Path(a.out_root)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / f"{a.candidate}.json").write_text(json.dumps(res, indent=1, default=str))
+    print(json.dumps({k: v for k, v in res.items() if k != "variants"}))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

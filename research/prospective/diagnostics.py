@@ -78,6 +78,8 @@ def _ci(x, block: int) -> dict:
         return {"n": int(len(x)), "mean": float(x.mean()) if len(x) else None, "ci_lower": None, "ci_upper": None}
     r = harness.block_bootstrap_mean_ci(x, n_boot=1000, block=float(max(block, 1)), seed=0)
     out = {"n": int(len(x)), "mean": float(x.mean()), "ci_lower": r.get("ci_lower"), "ci_upper": r.get("ci_upper"),
+           "interval": "DESCRIPTIVE ONLY: a stationary block bootstrap over overlapping daily formations gave 21% "
+                       "false positives at a nominal 5% (power study, 2 Dec); inference uses block_means",
            "n_eff_formations": round(len(x) / max(block, 1), 1)}
     if out["ci_lower"] is not None and out["ci_upper"] is not None and out["ci_upper"] > out["ci_lower"]:
         se = (out["ci_upper"] - out["ci_lower"]) / (2 * 1.959964)
@@ -85,6 +87,38 @@ def _ci(x, block: int) -> dict:
         from scipy.stats import norm
         out["z"], out["p_two_sided"] = round(float(z), 3), float(2 * (1 - norm.cdf(abs(z))))
     return out
+
+
+def block_means_test(x, block: int) -> dict:
+    """Calibrated inference for an OVERLAPPING daily series (power study, 2 Dec: Newey-West and the stationary
+    block bootstrap over overlapping daily ICs gave 15-21% false positives at a nominal 5%). Means of ALTERNATE
+    blocks of ``block`` formations: each used block is separated from the next by a full block, so with an
+    overlap of at most ``block`` - 1 sessions the block means are independent; one-sided t-test across them."""
+    from scipy import stats
+    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], dtype=float)
+    starts = range(0, len(x) - block + 1, 2 * max(block, 1))
+    bm = np.array([x[s:s + block].mean() for s in starts])
+    nb = len(bm)
+    if nb < 3:
+        return {"blocks": int(nb), "t": None, "p_one_sided": None}
+    t = float(bm.mean() / (bm.std(ddof=1) / np.sqrt(nb)))
+    return {"blocks": int(nb), "mean": float(bm.mean()), "t": round(t, 3),
+            "p_one_sided": float(1 - stats.t.cdf(t, nb - 1))}
+
+
+def sequential_bound(x, block: int, alpha: float = 0.05, rho: float = 0.05) -> dict:
+    """Always-valid one-sided test on the block means (Robbins normal mixture; Howard et al. 2021): its error stays
+    below ``alpha`` however often it is looked at, so a monthly look schedule cannot inflate it."""
+    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], dtype=float)
+    nb = len(x) // max(block, 1)
+    if nb < 2:
+        return {"blocks": int(nb), "crossed": False}
+    bm = x[: nb * block].reshape(nb, block).mean(axis=1)
+    sigma = float(bm.std(ddof=1)) or 1e-9
+    S = np.cumsum(bm)
+    V = np.arange(1, nb + 1) * sigma ** 2
+    bound = np.sqrt((V + rho ** 2) * (2 * np.log(1 / alpha) + np.log((V + rho ** 2) / rho ** 2)))
+    return {"blocks": int(nb), "crossed": bool(np.any(S > bound)), "margin_last": float(S[-1] - bound[-1])}
 
 
 def admissible_formations(collector_root, ledger_root) -> list[dict]:
@@ -175,10 +209,15 @@ def compute(collector_root, ledger_root) -> dict:
                                 "realised": round(float(y[sel].mean()), 4)})
             per_h[str(h)] = {
                 "formations": len(rows), "first": rows[0]["session"], "last": rows[-1]["session"],
-                "rank_ic": _ci(ic, h),
+                "rank_ic": {**_ci(ic, h), "block_means": block_means_test(ic, h),
+                            "sequential": sequential_bound(ic, h)},
                 "rank_ic_risk_adjusted": _ci([r["ic_risk_adj"] for r in rows], h),
-                "top_quintile_minus_basket": _ci([r["top_q_minus_basket"] for r in rows], h),
-                "book_net_minus_basket": _ci([r["book_net_minus_basket"] for r in rows], h),
+                "top_quintile_minus_basket": {**_ci([r["top_q_minus_basket"] for r in rows], h),
+                                              "block_means": block_means_test([r["top_q_minus_basket"] for r in rows],
+                                                                              h)},
+                "book_net_minus_basket": {**_ci([r["book_net_minus_basket"] for r in rows], h),
+                                          "block_means": block_means_test([r["book_net_minus_basket"] for r in rows],
+                                                                          h)},
                 "calibration": {"bins": cal, "brier": float(np.mean((p - y) ** 2)) if len(y) else None,
                                 "brier_climatology": float(np.mean((base_rate - y) ** 2)) if len(y) else None,
                                 "base_rate": base_rate},
@@ -186,8 +225,9 @@ def compute(collector_root, ledger_root) -> dict:
             }
         out["candidates"][cid] = {"horizons": per_h, "persistence": persistence(ledger_root, cid)}
     # one family per look: BH over every candidate x horizon rank-IC test that has a p-value
-    tests = [(c, h, v["rank_ic"].get("p_two_sided")) for c, d in out["candidates"].items()
-             for h, v in d["horizons"].items() if v["rank_ic"].get("p_two_sided") is not None]
+    # the family uses the CALIBRATED block-means p-values (one-sided: does the ranking carry information?)
+    tests = [(c, h, v["rank_ic"]["block_means"].get("p_one_sided")) for c, d in out["candidates"].items()
+             for h, v in d["horizons"].items() if v["rank_ic"]["block_means"].get("p_one_sided") is not None]
     if tests:
         bh = harness.benjamini_hochberg([t[2] for t in tests], alpha=LOOK_ALPHA)
         for (c, h, _), q in zip(tests, bh["qvalues"]):
