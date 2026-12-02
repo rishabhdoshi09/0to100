@@ -70,3 +70,29 @@ registration must say so.
 /Users/apple/QuantTermResearch/diagnostics-looks`, from the evening check
 on the scheduled day. The supervisor does not run it; it only counts matured
 outcomes.
+
+## Amendment 1 (2 Dec 2026, before any outcome matured and before the first look)
+
+Prompted by the power study (`power_study_2026-12-02.md`), which used a
+simulation calibrated to the 1 Dec cross-section, features only.
+
+1. **Inference.** The stationary block bootstrap over overlapping daily
+   formations gave 21% false positives at a nominal 5% (Newey–West 15–18%).
+   Bootstrap intervals are therefore reported as **descriptive only**. Every
+   p-value, and the Benjamini–Hochberg family, now comes from the **alternate
+   block-means t-test**: means of blocks of h formations separated by a full
+   block, so they are independent. An **always-valid sequential bound** is
+   reported beside it.
+2. **Primary early information measure:** the rank IC computed after
+   neutralising outcomes against **statistical sectors**, the top 10 principal
+   components of the trailing 252 sessions of returns ending at the formation
+   date (past prices only). In simulation it kept the nominal error rate and
+   had about 3–4× the power of the raw IC. The raw IC and the beta/volatility/
+   liquidity-adjusted IC stay reported as secondary.
+3. Unchanged: the schedule (one scheduled look a month, ledgered), the
+   O'Brien–Fleming boundary over 24 planned looks, the all-candidates rule and
+   the permitted responses. Diagnostics still create no authority, and nothing
+   here touches the registered advance/reject rules.
+
+Looks pass `--store-root /Users/apple/QuantTermResearch/prospective-upstox` so
+the statistical sectors can be computed.
