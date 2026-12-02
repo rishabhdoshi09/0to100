@@ -34,7 +34,8 @@ code, published before the window's first open, verified chained formation, no o
 - every metric of every candidate is reported at every look (no selection); looks are scheduled (the first look
   of each calendar month) and ledgered with the hash of their output; an unscheduled look needs a written reason.
 - The plug-in "always-valid" sequential bound of amendment 1 was withdrawn: re-estimating its variance at every
-  look gave 10–17% false crossings at a nominal 5% (independent review H1; robustness study).
+  look gave 8–17% false crossings at a nominal 5% across six market processes (independent review H1: 10–15%;
+  robustness study, docs/research/robustness_study_2026-12-02.md).
 
 **Use:** these numbers can only (a) reveal data or construction faults, (b) show that a ranking carries no
 information or the wrong sign, and (c) inform the owner. They never change a registered candidate, never

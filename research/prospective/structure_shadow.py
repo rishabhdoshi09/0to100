@@ -24,7 +24,9 @@ its costs, with market exposure held equal; ``NAV(XM_s) − NAV(CASH)`` is what 
 of its horizon's last session, and the next formation used is the first one frozen on or after that exit
 session (non-overlapping, as the ledger scores). Active round trip 45.6 bp per slot (half at each side); the core
 pays ``allocation.ONE_WAY_COST_CORE`` each way and its tracking difference daily. A name with no return on a day
-is held flat and counted.
+is held flat and counted. A session without an index reference bar holds the core flat and is counted in
+``missing_index_bars`` (the next bar's return spans the gap, so nothing is lost); before this (independent review
+M7, 2 Dec) a missing bar turned every later core NAV into NaN and silently truncated those structures.
 """
 from __future__ import annotations
 
@@ -40,6 +42,15 @@ CORE_TD = 0.0021                       # Nifty 50 ETF tracking difference (as th
 STRUCTURES = {"S0": (0.0, 5, False), "S2": (0.5, 5, False), "S3": (0.7, 3, False), "P": (1.0, 0, False),
               "S0R": (0.0, 5, True), "CASH": (0.0, 0, False)}
 LABEL = "SHADOW: prospective structure comparison; not the approved account; nothing traded"
+
+
+def _ret(x) -> float | None:
+    """A finite return, else None. (NaN is truthy, so ``float(x or 0.0)`` lets a missing bar through.)"""
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if np.isfinite(v) else None
 
 
 @dataclass
@@ -79,7 +90,7 @@ def simulate(inp: Inputs, key: str, *, matched: bool = False, capital: float = a
     held: dict[str, float] = {}
     nav = pd.Series(np.nan, index=inp.sessions)
     traded = costs = 0.0
-    flat_days = 0
+    flat_days = missing_index = 0
     by_entry = {p["entry"]: p for p in periods}
     by_exit: dict[int, list] = {}
     for p in periods:
@@ -92,9 +103,15 @@ def simulate(inp: Inputs, key: str, *, matched: bool = False, capital: float = a
             cash -= amt + c
             costs += c
             traded += amt
-            core = amt * (1 + float(inp.index_entry_ret.get(s, 0.0) or 0.0))
+            r0 = _ret(inp.index_entry_ret.get(s))
+            if r0 is None:
+                r0, missing_index = 0.0, missing_index + 1
+            core = amt * (1 + r0)
         elif core > 0:
-            core *= 1 + float(inp.index_ret.get(s, 0.0) or 0.0) - CORE_TD / 252
+            r0 = _ret(inp.index_ret.get(s))
+            if r0 is None:
+                r0, missing_index = 0.0, missing_index + 1
+            core *= 1 + r0 - CORE_TD / 252
         p = by_entry.get(t)
         if p is not None and n_active:
             names = p["book"][:n_active]
@@ -131,7 +148,7 @@ def simulate(inp: Inputs, key: str, *, matched: bool = False, capital: float = a
         nav.iloc[t] = cash + core + sum(held.values())
     nav = nav.dropna()
     return {"key": ("XM_" if matched else "") + key, "nav": nav, "costs": costs, "traded": traded,
-            "flat_name_days": flat_days, "periods": len(periods)}
+            "flat_name_days": flat_days, "missing_index_bars": missing_index, "periods": len(periods)}
 
 
 def metrics(nav: pd.Series, capital: float = al.ACCOUNT) -> dict:
@@ -159,7 +176,16 @@ def compare(inp: Inputs) -> dict:
         years = max(len(v["nav"]) / 252, 1e-9)
         out["structures"][k] = {**metrics(v["nav"]), "costs": round(v["costs"], 2),
                                 "turnover_annual": round(v["traded"] / al.ACCOUNT / years, 3) if len(v["nav"]) else None,
-                                "flat_name_days": v["flat_name_days"]}
+                                "flat_name_days": v["flat_name_days"], "missing_index_bars": v["missing_index_bars"]}
+    windows = {k: (v["nav"].index[0], v["nav"].index[-1], len(v["nav"])) if len(v["nav"]) else None
+               for k, v in runs.items()}
+    if len(set(windows.values())) > 1:
+        # structures over different windows are not comparable: report it, never difference them silently
+        out["status"] = "WINDOW_MISMATCH"
+        out["windows"] = {k: (None if w is None else [str(w[0].date()), str(w[1].date()), w[2]])
+                          for k, w in windows.items()}
+        return out
+    out["status"] = "OK"
     for k in ("S0", "S2", "S3", "S0R"):
         a, b = runs[k]["nav"], runs[f"XM_{k}"]["nav"]
         common = a.index.intersection(b.index)

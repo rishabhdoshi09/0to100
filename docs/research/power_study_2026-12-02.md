@@ -62,3 +62,41 @@ Raw logs: `/Users/apple/QuantTermResearch/power-study/`.
 - Information discovery and executable profitability stay separate: the
   factor-neutral IC can say "this ranking carries information"; only the
   registered book rules and the implementation shadows speak to profit.
+
+## Corrections (2 Dec 2026, independent review H1, M1, M4; before any look)
+
+The text above is kept as written. Three statements in it no longer hold:
+
+1. **The "always-valid sequential bound" was not always valid (H1).** It
+   re-estimated its variance at every look; under monthly looks it crossed in
+   8–17% of null paths at a nominal 5% across six market processes (review:
+   10–15%; `robustness_study_2026-12-02.md`). It is
+   withdrawn from the diagnostics and kept in `robustness.py` only as a
+   studied defect.
+2. **BH q-values and the O'Brien–Fleming display recomputed at every monthly
+   look do not control error across looks (M1):** 33% any-look family error in
+   the review's simulation. They are now labelled EXPLORATORY (single-look
+   validity only).
+3. **The adopted power figures did not describe the deployed test (M4).** The
+   table's "non-overlapping formations" rows were simulated as a t-test over
+   non-overlapping formations, while the diagnostics deployed alternate block
+   means over daily formations, which have less power (review: 0.36–0.43
+   against 0.51–0.54 at matched settings) and, at h = 60, produce no p-value
+   until about 300 admitted formations exist.
+
+**What replaces them (protocol amendment 2, `intermediate_diagnostics_protocol.md`):**
+the one confirmatory test per candidate is the factor-neutral rank IC at its
+pre-registered horizon over **non-overlapping** formations, judged by the
+group-sequential design in `group_sequential.py` (O'Brien–Fleming shape, the
+boundary calibrated on t statistics at the planned formation counts,
+Bonferroni over a fixed family of 4). That is the design this study's
+non-overlapping rows describe; its error and power under planned interim looks
+were simulated separately (commits `4cdd9722`, `75e5fa5d`: error 3.7–7.0% for
+one stream and 3.0–6.3% family-wise across six market processes, power close to
+a single final look). Everything else, including the alternate-block
+p-values, is exploratory.
+
+**Minor (L10):** at look time `statistical_sectors` uses the store's current
+bars, so the formation day's official close (known only the next session)
+enters the window. The effect is negligible and the outcome window starts at
+the next open, so they never overlap; recorded, not changed.

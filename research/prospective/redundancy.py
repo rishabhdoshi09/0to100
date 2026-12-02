@@ -121,21 +121,33 @@ def study(ret: pd.DataFrame, turn: pd.DataFrame, *, every: int = 5, k: int = 5) 
                                "top5_overlap_mean": float(np.mean([x[2] for x in v]))}
                for (a, b), v in pairs.items()}
     dates = sorted(per_date)
+    # persistence pairs each sampled date with the session EXACTLY ``lag`` sessions earlier (independent review L4:
+    # stepping back lag // every samples compared a date with itself when every > lag, and mislabelled the lag
+    # when every does not divide it). Lagged scores are computed once and cached; when every divides the lag
+    # they are sampled dates already, so the default (every = 5) is unchanged.
+    cache = {int(ret.index.get_loc(d)): s for d, s in per_date.items()}
+
+    def scores(i: int) -> pd.DataFrame:
+        if i not in cache:
+            cache[i] = scores_at(ret, turn, i)
+        return cache[i]
+
     persistence, risk = {}, {}
     for sname in SIGNALS:
         for lag in (5, 20):
             ac, turnover = [], []
-            for j in range(len(dates)):
-                lag_steps = lag // every
-                if j - lag_steps < 0:
+            for d in dates:
+                i = int(ret.index.get_loc(d))
+                if i - lag < MIN_HISTORY + 20:
                     continue
-                a, b = per_date[dates[j - lag_steps]][sname], per_date[dates[j]][sname]
+                a, b = scores(i - lag)[sname], per_date[d][sname]
                 common = a.dropna().index.intersection(b.dropna().index)
                 if len(common) >= 100:
                     ac.append(a[common].corr(b[common], method="spearman"))
                     turnover.append(1 - len(set(a[common].nlargest(k).index) & set(b[common].nlargest(k).index)) / k)
             if ac:
-                persistence.setdefault(sname, {})[f"lag_{lag}"] = {"rank_autocorr": float(np.mean(ac)),
+                persistence.setdefault(sname, {})[f"lag_{lag}"] = {"lag_sessions": lag,
+                                                                   "rank_autocorr": float(np.mean(ac)),
                                                                    "top5_replaced": float(np.mean(turnover)),
                                                                    "pairs": len(ac)}
         vols, betas, lots = [], [], []

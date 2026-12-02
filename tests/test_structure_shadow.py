@@ -65,3 +65,17 @@ def test_missing_returns_are_held_flat_and_counted():
     inp.ret.loc[inp.sessions[3], "N0"] = np.nan
     r = SS.simulate(inp, "S0")
     assert r["flat_name_days"] == 1
+
+
+def test_a_missing_index_bar_holds_the_core_flat_instead_of_truncating_it():
+    """Review M7: NaN is truthy, so ``float(x or 0.0)`` let a missing reference bar through; every later core NAV
+    became NaN and was dropped, so P, S2, S3 and their twins were reported over a 9-session window."""
+    inp = _inp(n=40, stock=0.001, index=0.001)
+    inp.index_ret.iloc[10] = np.nan
+    runs = {k: SS.simulate(inp, k) for k in ("P", "S2", "S0")}
+    assert len({len(r["nav"]) for r in runs.values()}) == 1 and len(runs["P"]["nav"]) == 39
+    assert runs["P"]["missing_index_bars"] == 1 and runs["S0"]["missing_index_bars"] == 0
+    assert np.isfinite(runs["P"]["nav"].iloc[-1])
+    c = SS.compare(inp)
+    assert c["status"] == "OK" and c["structures"]["P"]["missing_index_bars"] == 1
+    assert "signal_value_vs_exposure_matched" in c["structures"]["S2"]

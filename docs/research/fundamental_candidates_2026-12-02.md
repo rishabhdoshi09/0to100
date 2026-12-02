@@ -81,24 +81,32 @@ ruled out.
 ## 3. Economics before evaluation (`candidate_screen.py`)
 
 Assumptions: the anchor spread × long-only share × (1 − 0.5 haircut) ×
-holding months × top-5 concentration (E[z] 2.75 / 1.40); costs from the
+holding months × top-5 concentration (E[z | top 5 of 739] 2.75 / E[z | the
+anchor's long leg]: 1.755 for a decile, 1.400 for a quintile, 1.159 for a 30%
+sort); costs from the
 repository's statutory model plus 4 bp slippage per side; tracking volatility
 20% a year; speed limit 0.13 Sharpe units a year (pysystemtrade).
 
+**Erratum 1 (2 Dec 2026, independent review L6).** The first version divided by the quintile value
+1.40 for every anchor. Per OSAP `SignalDoc.csv` at `9f053398` ("LS Quantile"), the STR, QF1, QF2, QF3,
+QF4, QF5 and QF7 anchors are decile sorts (their gross edges fall about 20%), LR1 and R4 are quintile
+sorts (unchanged), and the IIMA anchors of R2, R2c and QF6 are 30% sorts (their gross edges rise about
+21%). Costs, speed-limit units and every verdict are unchanged. The table below is restated.
+
 | Candidate | Hold | Turnover / rebalance | Gross / formation | Cost / formation (₹10k / ₹50k) | Net / yr (₹10k) | Cost, SR units | Verdict |
 | --- | ---: | ---: | ---: | --- | ---: | ---: | --- |
-| R2 momentum (registered) | 60 | 0.9 | 1.25% | 0.41% / 0.30% | 3.5% | 0.086 | PASS |
-| R2c (v4) | 60 | 0.9 | 1.25% | 0.41% / 0.30% | 3.5% | 0.086 | PASS |
-| R4 q/q revenue (registered) | 20 | 1.0 | 0.47% | 0.46% / 0.33% | 0.2% | **0.287** | **REJECT (speed limit)** |
-| STR reversal | 20 | 0.99 | 0.93% | 0.45% / 0.33% | 6.0% | **0.284** | **REJECT (speed limit)** |
+| R2 momentum (registered) | 60 | 0.9 | 1.51% | 0.41% / 0.30% | 4.6% | 0.086 | PASS |
+| R2c (v4) | 60 | 0.9 | 1.51% | 0.41% / 0.30% | 4.6% | 0.086 | PASS |
+| R4 q/q revenue (registered) | 20 | 1.0 | 0.47% | 0.46% / 0.33% | 0.1% | **0.287** | **REJECT (speed limit)** |
+| STR reversal | 20 | 0.99 | 0.74% | 0.45% / 0.33% | 3.7% | **0.284** | **REJECT (speed limit)** |
 | LR1 low risk | 60 | 0.8 | 0.82% | 0.36% / 0.27% | 1.9% | 0.077 | PASS, thin |
-| QF1 earnings quality | 120 | 0.5 | 1.71% | 0.23% / 0.17% | 3.1% | 0.024 | PASS |
-| QF2 conservative investment | 120 | 0.5 | 3.40% | 0.23% / 0.17% | 6.7% | 0.024 | PASS |
-| QF3 issuance avoidance | 120 | 0.5 | 2.17% | 0.23% / 0.17% | 4.1% | 0.024 | PASS |
-| QF4 profitability | 120 | 0.4 | 2.36% | 0.18% / 0.13% | 4.6% | 0.019 | PASS |
-| QF5 F-score | 120 | 0.6 | 4.40% | 0.27% / 0.20% | 8.7% | 0.029 | PASS (optimistic anchor: PS is strongest among value stocks) |
-| QF6 sector-relative value | 120 | 0.4 | 1.54% | 0.18% / 0.13% | 2.9% | 0.019 | PASS |
-| QF7 fundamental acceleration | 60 | 0.8 | 1.82% | 0.36% / 0.27% | 6.1% | 0.077 | PASS |
+| QF1 earnings quality | 120 | 0.5 | 1.36% | 0.23% / 0.17% | 2.4% | 0.024 | PASS |
+| QF2 conservative investment | 120 | 0.5 | 2.71% | 0.23% / 0.17% | 5.2% | 0.024 | PASS |
+| QF3 issuance avoidance | 120 | 0.5 | 1.73% | 0.23% / 0.17% | 3.2% | 0.024 | PASS |
+| QF4 profitability | 120 | 0.4 | 1.88% | 0.18% / 0.13% | 3.6% | 0.019 | PASS |
+| QF5 F-score | 120 | 0.6 | 3.51% | 0.27% / 0.20% | 6.8% | 0.029 | PASS (optimistic anchor: PS is strongest among value stocks) |
+| QF6 sector-relative value | 120 | 0.4 | 1.86% | 0.18% / 0.13% | 3.5% | 0.019 | PASS |
+| QF7 fundamental acceleration | 60 | 0.8 | 1.46% | 0.36% / 0.27% | 4.6% | 0.077 | PASS |
 
 **Read these as prior economics, not forecasts.** The anchors are US
 in-sample long-short spreads; the haircut and long-only shares are

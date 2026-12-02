@@ -54,3 +54,34 @@ def test_identical_signals_are_flagged_redundant():
     res = RD.study(ret, turn, every=5)
     pair = res["pairs"]["B1_momentum | R2_registered"]
     assert pair["dates"] >= 1 and pair["rho_mean"] > 0.95                # R2 = momentum when median momentum ~ 0
+
+
+def test_persistence_lags_are_exact_sessions_whatever_the_sampling():
+    """Review L4: with every = 30 the old lag_5 stepped back 30 // 5 = 0 samples and compared a date with itself
+    (rank_autocorr 1.0, nothing replaced). The lag is now exact sessions: the reported value equals the direct
+    computation over every sampled date and the session 5 before it."""
+    ret, turn = _world()
+    rev = RD.study(ret, turn, every=30)["persistence"]["STR_reversal_20"]["lag_5"]
+    ac, rep = [], []
+    for i in range(RD.MIN_HISTORY + 20, len(ret), 30):
+        if i - 5 < RD.MIN_HISTORY + 20:
+            continue
+        a, b = RD.scores_at(ret, turn, i - 5)["STR_reversal_20"], RD.scores_at(ret, turn, i)["STR_reversal_20"]
+        c = a.dropna().index.intersection(b.dropna().index)
+        ac.append(a[c].corr(b[c], method="spearman"))
+        rep.append(1 - len(set(a[c].nlargest(5).index) & set(b[c].nlargest(5).index)) / 5)
+    assert rev["lag_sessions"] == 5 and rev["pairs"] == len(ac) == 7
+    assert rev["rank_autocorr"] == pytest.approx(np.mean(ac), abs=1e-12) and rev["rank_autocorr"] < 0.95
+    assert rev["top5_replaced"] == pytest.approx(np.mean(rep), abs=1e-12) and rev["top5_replaced"] > 0
+
+
+def test_concentration_multiplier_uses_the_anchors_own_sort():
+    """Review L6: E[z | top q] = phi(Phi^-1(1 - q)) / q, and every anchor states its long-leg fraction (OSAP
+    SignalDoc "LS Quantile" at 9f053398; IIMA 30/40/30). A decile anchor's multiplier is 2.75 / 1.755, not / 1.40."""
+    assert S.e_z_top(0.2) == pytest.approx(1.400, abs=1e-3) and S.e_z_top(0.1) == pytest.approx(1.755, abs=1e-3)
+    assert S.e_z_top(0.3) == pytest.approx(1.159, abs=1e-3)
+    assert all(c.anchor_sort in (0.1, 0.2, 0.3) for c in S.CANDIDATES)
+    by = {c.name: c for c in S.CANDIDATES}
+    st = S.screen(by["STR 20-session reversal"])
+    assert st["anchor_sort"] == 0.1 and st["concentration_multiplier"] == pytest.approx(2.75 / 1.755, abs=1e-3)
+    assert S.screen(by["R2 momentum (registered)"])["concentration_multiplier"] == pytest.approx(2.75 / 1.159, abs=1e-3)

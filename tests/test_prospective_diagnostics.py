@@ -158,3 +158,22 @@ def test_statistical_sectors_use_only_past_returns():
     # the components span the true factor space
     r2 = [np.linalg.lstsq(np.column_stack([np.ones(50), a.to_numpy()]), load[:, j], rcond=None)[1] for j in range(3)]
     assert all(float(x[0]) < 0.5 * float(((load[:, j] - load[:, j].mean()) ** 2).sum()) for j, x in enumerate(r2))
+
+
+def test_persistence_never_pairs_predictions_from_another_spec_or_code_version(tmp_path):
+    """Review L9: a prediction file written by a different code (or spec) version is not paired with its
+    neighbours; the files around it are paired with each other instead."""
+    c, ledger = _world(tmp_path, signal=0.0, horizons=(1,))
+    pf = ledger / "predictions" / f"{SESSIONS[10]}.json"
+    body = json.loads(pf.read_text())
+    body["code_sha256"] = "d" * 64
+    pf.chmod(0o644)                                   # the ledger writes predictions read-only
+    pf.write_text(json.dumps(body))
+    assert D.persistence(ledger, "R2_residual_momentum")["pairs"] == 19      # 21 files, one excluded: 20 -> 19 pairs
+
+
+def test_one_session_blocks_use_every_formation():
+    """Review L5: 1-session outcome windows of consecutive formations do not overlap, so h = 1 uses every
+    formation (it used every other one: half the data for no validity gain)."""
+    x = list(np.random.default_rng(0).normal(0, 1, 40))
+    assert D.block_means_test(x, 1)["blocks"] == 40 and D.block_means_test(x, 5)["blocks"] == 4
