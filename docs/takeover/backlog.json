@@ -433,9 +433,10 @@
   {
    "id": "SUP-RESEARCH-SUPERVISOR",
    "workstream": "C",
-   "status": "PREPARED_AWAITING_APPROVAL",
+   "status": "ACTIVE",
+   "activated": "2026-12-02 07:53 IST (owner approval; b5195eaf; runbook activation record)",
    "notes": "research/prospective/ops_supervisor.py + deploy/launchd/com.quantterm.research.supervisor.plist; runbook docs/runbooks/2026-12-02-research-supervisor.md. Runs the frozen research ledger on time through an on-time view (never a late prediction), collector watch + escalation + live transport probe, verify, ledger audit, maturation counts, one sanitized report per session, Telegram/local alerts. CI 10/10 at 1b81497d; live dry run and a live rehearsal of the frozen-ledger path (identical registration and prediction) on 1 Dec.",
-   "next_task": "Owner words 'approve research supervisor'; then runbook S1-S5 at a CI-green SHA."
+   "next_task": "Verify at each evening check; v4 registers on the 2 Dec freeze. ticks.jsonl grows ~100 MB/yr: add monthly rotation at the next supervisor redeploy."
   },
   {
    "id": "R-CANDIDATE-REVIEW-20261202",

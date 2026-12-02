@@ -102,3 +102,21 @@ ledger run is idempotent: whichever runs first writes, the other reports
 | LEDGER_REFUSED | The frozen research checkout moved or its registration differs | Do not run the ledger by hand; ask Claude to investigate |
 | VERIFY_FAILED / LEDGER_AUDIT_FAILED | Integrity problem | Stop and investigate; nothing was repaired |
 | SESSION_REPORT | One per session; INFO when everything passed | None |
+
+## Activation record (2 Dec 2026, owner approval: "I approve the research supervisor. I approve research v4 and the separate R2c prospective shadow ledger", at b5195eaf, CI 10/10)
+
+| Gate | Done | Evidence |
+| --- | --- | --- |
+| S1 frozen checkouts | 07:51 IST | `/Users/apple/QuantTermResearch/code-supervisor-b5195eaf` and `/Users/apple/QuantTermResearch/code-research-v4-b5195eaf`, both HEAD b5195eaf966ac, clean |
+| v4 expected identity | from its own frozen checkout | code `57d91bfdc4c5…`, spec `d8417aa77b5b…`, first session 2026-12-02 (the 1 Dec freeze can never be predicted by v4) |
+| S2 configuration | 07:52 | state `/Users/apple/QuantTermResearch/supervisor`, start 2026-12-02; ledgers v3 (code-research-67413c82) and v4 (store_arg); notify telegram + local; `activation/extra_ledgers.json` kept |
+| S3 dry tick | 07:52 | no errors; verify ok; both ledgers with nothing due; a real POWER warning (on battery 88% inside 07:00–09:15) |
+| Telegram delivery | 07:53:02 | `notify-test` through the frozen code: Telegram API accepted (HTTP 200); token never logged (checked) |
+| S4 launchd | 07:53:17 | `com.quantterm.research.supervisor` bootstrapped; **install-time deviation:** stdout → `/dev/null` (every tick is already in `ticks.jsonl`; the full stdout copy would add ~250 MB a year); stderr → `log/launchd.err.log` (empty) |
+| S5 first tick | 07:53:18 | launchd run 1, exit 0, verify ok, POWER warning delivered via Telegram |
+| Autonomy | 08:04:31 | launchd run 2 on its own 10-minute schedule, exit 0, no errors, the POWER warning not repeated (deduplicated): no Claude session involved |
+
+**v4 registration** happens on its first eligible formation, the 2 Dec freeze,
+between this evening's acquisition and 09:15 on 3 Dec, through the
+supervisor's on-time view. The distinctness rule (Spearman with R2 ≤ 0.9) is
+enforced at that moment; if it fails, v4 refuses and nothing is written.
