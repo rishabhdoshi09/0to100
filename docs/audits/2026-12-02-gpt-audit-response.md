@@ -1,0 +1,15 @@
+# Response to the independent ChatGPT sequential-inference audit (2 Dec 2026)
+
+Audit: `docs/audits/2026-12-02-gpt-independent-sequential-audit.md` (branch
+`review/gpt-sequential-audit-20261202`, commit `3a3b4838`, brought into this line as `cbe90c85` with its author
+and content unchanged).
+
+| Finding | Status | Where |
+| --- | --- | --- |
+| **QT-GS-01** (HIGH) calibration conditional on independence and symmetry | **RESOLVED.** Reproduced on fresh seeds (11.8% AR 0.3, 23.3% AR 0.6, 17.3% skew −2 at nominal 5%). Universal-validity claim withdrawn. New design: AJ statistic (skewness- and autocorrelation-corrected t), boundary calibrated over a pre-registered dependence/skew envelope anchored on Indian factor data, Monte Carlo margin, disjoint calibration and validation seeds, downgrade on evidence of an envelope breach. Worst envelope case 4.8% (single) / 1.1% (family); power 27% / 7% at IC 0.03 in two years, stated in the protocol | `research/prospective/group_sequential.py`, `sequential_validity.py`, `docs/research/sequential_validity_2026-12-02.md`, `tests/test_group_sequential.py` (25 tests), commit `66cd6556` |
+| **QT-GS-02** protocol/code mismatch | **RESOLVED.** Amendments 2 and 3 written into `intermediate_diagnostics_protocol.md` (amendment 2 had existed only in code); e-process/e-BH no longer named as the evidence standard; Holm replaced by the fixed family of 4. One pre-declared information horizon per family member (20 sessions), disjoint windows counted by date, looks at fixed counts of valid formations, monthly inspection adds no look, missing formations kept in a coverage ledger with a 25% limit; empty or non-integer schedules, invalid α or m, constant series refused; everything else exploratory with no authority. Frozen specs and ledgers untouched | Same commit; `tests/test_prospective_diagnostics.py` |
+| **QT-DATA-01** data sourcing | **ANSWERED at schema and licence level.** NSE research route excluded (trading use). EODHD: unversioned, India coverage unconfirmed, not testable free. BharatStock: original `filed_date`, as-filed per-period values but current best-known (not vintages), delisted kept; Developer licence grants personal backtesting and model evaluation by default; upstream rights not claimed. Free verification protocol and owner decision D-PIT-1; nothing bought or sent | `docs/takeover/data_sources_pit_2026-12-02.md` |
+| **QT-EVENT-01** tender buyback | **BUILT.** Rules verified on the FDC Letter of Offer (schedule, small-shareholder test, reservation, entitlement, the three tax eras, STT). Simulator with information-time discipline, whole shares, unaccepted-share exit, costs on every leg, rejection, delay, lock-up; pre-registered historical study B1 awaiting collection decision D-BB-1. No trade recommendation | `research/events/buyback_sim.py` (9 tests), `docs/research/buyback_programme_2026-12-02.md` |
+
+**Disposition followed:** no confirmatory claim under unverified assumptions; collector and registered ledgers
+untouched; no new predictive look.
