@@ -13,10 +13,10 @@ read. A verdict is reported exactly as the rule gives it.
 | ID | Item | Decision rule (fixed before data) | Status |
 | --- | --- | --- | --- |
 | Q5 | Five-session qualification of the Upstox collector (1, 2, 3, 4, 7 Dec) | PASS if every session is SESSION with an on-time FREEZE and shadow, v3 and v4 predictions before 09:15, official-close receipts OK for 1–4 Dec, `verify` ok throughout and every error explained; otherwise FAIL | Sessions 1–2 PASS; 3, 4, 7 Dec scheduled |
-| B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | Collection approved |
+| B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | Needs the owner's free key |
-| D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec |
-| E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | Registered here |
+| D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
+| E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
 ## E2: corporate-action announcements (registered 2 Dec 2026, before any outcome is read)
 
@@ -74,3 +74,64 @@ Offer on SEBI's site. Entry: the close of the last session before the record dat
 ₹2 lakh at that close with a 10% buffer; exit of unaccepted shares: the close of the first session after the
 payment/return date; costs and era-C tax as in `research/events/buyback_sim.trade`, risk-free 6.5% a year. An
 event whose Letter of Offer cannot be parsed for these fields is listed as unparsed, not dropped silently.
+
+## Results (2 Dec 2026)
+
+### E2: corporate-action announcements
+
+| Test | Events (dates) | Matched net mean, 20 sessions | t | Verdict |
+| --- | --- | --- | --- | --- |
+| E2-B bonus/split, long | 20 (19) | −4.5% | −1.79 | **BLOCKED** (19 < 20 dates) |
+| E2-R rights issue, avoid | 6 (6) | −0.6% | −0.34 | **BLOCKED** (too few) |
+| E2-D dividend ≥ 2% of price, long | 42 (24) | −3.6% | −2.44 | **FAIL** (wrong sign; Holm p 0.99) |
+
+**A data defect, found and corrected while running.** `UpstoxStore.actions()` returned no corporate actions, so
+the held panel was not the registered total-return panel. Measured on the held data: ex-dividend-day returns
+fall by 1.07× the dividend yield over 1,760 ex-days (the candles are **not** dividend-adjusted), while 77 of 80
+bonus/split ex-days show no price break (the candles **are** split/bonus-adjusted). The reported run adds every
+held dividend on its ex-date and applies no bonus/split factor (none of the 80 showed an unadjusted break).
+As first computed (price-only), E2-D was −4.9% (t −3.26) and E2-B −4.9% (t −2.02); a first correction that also
+applied bonus/split factors created 77 phantom jumps and was discarded. **E2-D's verdict is FAIL under every
+version.** Private outputs: `/Users/apple/QuantTermResearch/studies/E2-corporate-actions-20261202`.
+
+**What it means.** No long rule here. High-yield dividend announcers underperformed matched peers by about 3%
+gross over the next month in this one-year sample; that is a candidate **avoid** rule for prospective
+registration, not a finding (it was not the registered direction).
+
+**Wider consequence (recorded, not changed under the freeze).** Every consumer of the collector's panel sees
+price-only returns around ex-dividend days: the D9 structure shadow (its stock books and its price-index core
+both omit dividends), and price features of the research ledgers. The ledgers' realised outcomes are not
+affected: they hold rows with an ex-date in the window UNRESOLVED.
+
+### B1: tender-offer buybacks, bounds evaluation (era C)
+
+**Collection.** SEBI's public listing shows the 25 most recent tender offers (filed 21 May – 16 Nov 2026);
+older pages sit behind a form token, which I did not try to get around. 70 documents fetched two seconds apart,
+hashed, kept privately (`/Users/apple/QuantTermResearch/studies/B1-buyback-20261202/raw`). **Correction:** the
+amendment said SEBI does not host post-buyback announcements; it hosts them for 9 of the 25 (4 machine-readable).
+
+**Events.** 15 priced (all small-shareholder eligible); 10 unparsed or unpriceable, listed with reasons (5
+without a machine-readable Letter of Offer or with unparsed fields, 3 paying after the held price window, 2
+ISINs not in the held panel).
+
+| Bound | Mean excess over the risk-free rate | Lower 95% (7 months) |
+| --- | --- | --- |
+| Entitlement-only acceptance | −1.9% | −3.5% |
+| Full acceptance | +9.7% | +4.4% |
+
+**Verdict: BLOCKED** (the result depends on final acceptance). Medians: buyback price 16.0% above the entry
+close; unaccepted shares −5.2% by the sale; small-shareholder entitlement 12.5%; break-even final acceptance
+18.9% (quartiles 0.6% – 31.4%; one event never breaks even).
+
+**Descriptive only (3 events with machine-readable final acceptance):** Kajaria 40.8% accepted (excess +5.5%
+in 26 days), Transport Corporation of India 65.3% (+4.3% in 21 days), Shardul Securities 100% (+1.7% in 22
+days; it needed 84%). All three cleared break-even, but three events cannot settle the rule.
+
+**What unblocks it.** Final small-category acceptance for at least 30 era-C events: the remaining post-buyback
+announcements are filed with the exchanges (BSE corporate filings) and on company websites. Using them needs
+the owner's approval of the source; NSE stays excluded (D2).
+
+### V1: BharatStock verification
+
+**BLOCKED**: the free key needs an account in the owner's name. With a key in the host `.env`
+(`BHARATSTOCK_API_KEY`), the protocol runs within the free quota in one or two days.
