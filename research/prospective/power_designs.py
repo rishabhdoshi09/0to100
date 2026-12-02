@@ -81,7 +81,7 @@ def simulate(betas: np.ndarray, vols: np.ndarray, *, ic: float, years: float, h:
     idio = np.sqrt(np.maximum(vols ** 2 - (betas * market_vol) ** 2 - cluster_vol ** 2 * 0.5, (0.3 * vols) ** 2))
     phi = score_persistence_20 ** (1 / 20)
     hits = {k: 0 for k in ("BOOK5_REGISTERED", "BOOK5_MATCHED", "QUINTILE_LS", "QUINTILE_LONG", "IC_NONOVERLAP",
-                           "IC_DAILY_HAC", "IC_SEQUENTIAL")}
+                           "IC_DAILY_HAC", "IC_DAILY_BLOCKBOOT", "IC_BLOCKMEANS", "IC_SEQUENTIAL")}
     ic_daily_sd = []
     for rep in range(reps):
         load = rng.normal(0, 1, (n, clusters))
@@ -133,6 +133,16 @@ def simulate(betas: np.ndarray, vols: np.ndarray, *, ic: float, years: float, h:
             tt = series.mean() / (series.std(ddof=1) / math.sqrt(len(series))) if len(series) > 2 else 0
             hits[key] += tt > stats.t.ppf(0.95, max(len(series) - 1, 1))
         hits["IC_DAILY_HAC"] += _newey_west_t(ics, lags=h) > Z95
+        # the diagnostics' current method: stationary block bootstrap of the daily IC series, block = h
+        from research import harness
+        bb = harness.block_bootstrap_mean_ci(ics, n_boot=500, block=float(h), seed=int(rng.integers(1 << 30)),
+                                             alpha=0.10)
+        hits["IC_DAILY_BLOCKBOOT"] += (bb.get("ci_lower") or -1) > 0
+        # calibrated alternative: mean daily IC within each non-overlapping h-block, t-test across blocks
+        bm = ics[: (len(ics) // h) * h].reshape(-1, h).mean(axis=1)
+        if len(bm) > 2:
+            tt = bm.mean() / (bm.std(ddof=1) / math.sqrt(len(bm)))
+            hits["IC_BLOCKMEANS"] += tt > stats.t.ppf(0.95, len(bm) - 1)
         # sequential: per non-overlapping block of h days the mean IC is ~independent; monitor those block means
         blocks = ics[: (len(ics) // h) * h].reshape(-1, h).mean(axis=1)
         hits["IC_SEQUENTIAL"] += _mixture_cs_reject(blocks, sigma=max(float(np.std(blocks, ddof=1)), 1e-6), rho=0.05)

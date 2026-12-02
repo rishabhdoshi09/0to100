@@ -71,3 +71,12 @@ Alphalens, FinRL and others) is not repeated.
 - **Daily-rebalanced reversal and seasonality signals** (OSAP `STreversal`
   t 12.44, `MomSeasonShort`): they are real, but at ₹10k slots their turnover
   costs exceed any plausible edge (M8).
+
+## Addendum, 2 Dec (second cycle): Qlib and RD-Agent, transferred in code
+
+| # | Method (source, pinned) | Gap | Implemented |
+| --- | --- | --- | --- |
+| M16 | **TopkDropout turnover control** (Qlib `54355232`, `qlib/contrib/strategy/signal_strategy.py::TopkDropoutStrategy(topk, n_drop, method_sell="bottom", method_buy="top", hold_thresh)`): sell a holding only if it ranks among the `n_drop` worst of (holdings + the best non-held candidates), buy the best candidates | 4 (costs) | `research/prospective/implementation_shadow.py` variant `TOPK_DROPOUT`, beside a rank buffer, longer holds and staggered tranches, all on the same daily rankings and the statutory cost model by slot size |
+| M17 | **Factor deduplication before admission** (RD-Agent `484776c2`, `rdagent/scenarios/qlib/developer/factor_runner.py::deduplicate_new_factors`: drop a new factor whose max correlation with any existing one is ≥ 0.99) | 1 | Already enforced at 0.9 (stricter, because our evaluation power is lower) in v4's registration and the multi-formation study (`redundancy.py`) |
+| M18 | **Theme composites** (JKP `themes.csv`, signed rank averages within a theme) | 1, 2 | `research/learning/fundamental_quality.py::COMPOSITES` (QF1–QF7) |
+| M19 | **Anomaly evidence as priors, with placebos** (OSAP `SignalDoc.csv`: Altman Z and downside beta are placebos) | 2 | `research/prospective/candidate_screen.py` anchors; placebos excluded in `fundamental_candidates_2026-12-02.md` |
