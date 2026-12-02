@@ -94,6 +94,22 @@ def _paths(process: str, n: int, T: int, rng, clusters: int = 10, k_cand: int = 
     return R, Z, betas
 
 
+def _plugin_sequential_bound(x, block: int, alpha: float = 0.05, rho: float = 0.05) -> dict:
+    """The WITHDRAWN method of protocol amendment 1, kept only so this study can measure it: a Robbins normal-
+    mixture bound with sigma re-estimated from the same block means at every look (anti-conservative: 8-17% false
+    crossings at a nominal 5%; independent review H1)."""
+    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], dtype=float)
+    nb = len(x) // max(block, 1)
+    if nb < 2:
+        return {"blocks": int(nb), "crossed": False}
+    bm = x[: nb * block].reshape(nb, block).mean(axis=1)
+    sigma = float(bm.std(ddof=1)) or 1e-9
+    S = np.cumsum(bm)
+    V = np.arange(1, nb + 1) * sigma ** 2
+    bound = np.sqrt((V + rho ** 2) * (2 * np.log(1 / alpha) + np.log((V + rho ** 2) / rho ** 2)))
+    return {"blocks": int(nb), "crossed": bool(np.any(S > bound)), "margin_last": float(S[-1] - bound[-1])}
+
+
 def run(process: str, *, reps: int = 60, n: int = 300, years: float = 2.0, seed: int = 0, alpha: float = 0.05) -> dict:
     rng = np.random.default_rng(seed)
     burn, hmax = 252, max(HORIZONS)
@@ -139,7 +155,7 @@ def run(process: str, *, reps: int = 60, n: int = 300, years: float = 2.0, seed:
             upto = ic[: L * LOOK_EVERY]
             bm = D.block_means_test(upto, 20)
             rej_any |= (bm["p_one_sided"] or 1) < alpha
-            rej_seq |= D.sequential_bound(upto, 20)["crossed"]
+            rej_seq |= _plugin_sequential_bound(upto, 20)["crossed"]
             K = E.betting_eprocess(E.alternate_block_means(upto, 20))
             rej_e |= bool(len(K) and K[-1] >= 1 / alpha)
         any_rej["BLOCKMEANS_T_REPEATED"] += rej_any

@@ -78,7 +78,7 @@ def test_looks_are_scheduled_monthly_and_ledgered(tmp_path):
     c, ledger = _world(tmp_path, signal=0.02, horizons=(1,))
     looks = tmp_path / "looks"
     first = D.look(c, ledger, looks, now=datetime(2027, 1, 4, 18, tzinfo=IST))
-    assert first["look"]["k"] == 1 and first["look"]["scheduled"] and first["look"]["boundary_z"] > 9
+    assert first["look"]["k"] == 1 and first["look"]["scheduled"] and "boundary_z" not in first["look"]
     with pytest.raises(ValueError):
         D.look(c, ledger, looks, now=datetime(2027, 1, 20, 18, tzinfo=IST))
     extra = D.look(c, ledger, looks, now=datetime(2027, 1, 20, 18, tzinfo=IST), reason="data-quality: missing basket")
@@ -88,7 +88,6 @@ def test_looks_are_scheduled_monthly_and_ledgered(tmp_path):
     import hashlib
     led = [json.loads(x) for x in (looks / "looks.jsonl").read_text().splitlines()]
     assert led[0]["output_sha256"] == hashlib.sha256((looks / "look-001.json").read_bytes()).hexdigest()
-    assert D.boundary_z(24) == pytest.approx(1.96, abs=0.01)
 
 
 def test_persistence_needs_no_outcomes(tmp_path):
@@ -97,19 +96,50 @@ def test_persistence_needs_no_outcomes(tmp_path):
     assert p["pairs"] == 20 and p["rank_autocorrelation_mean"] is not None and 0 <= p["book_daily_turnover_mean"] <= 1
 
 
-def test_block_means_and_sequential_bound_are_calibrated_on_overlapping_noise():
-    """An overlapping (moving-average) null series must not be called significant more often than alpha, and a
-    real mean must be found."""
+def test_block_means_are_calibrated_on_overlapping_noise_at_one_look():
+    """An overlapping (moving-average) null series must not be called significant more often than alpha at a
+    single look, and a real mean must be found. (Across repeated looks only the confirmatory path is controlled.)"""
     rng = np.random.default_rng(7)
-    h, fp_bm, fp_seq, n_rep = 20, 0, 0, 300
+    h, fp_bm, n_rep = 20, 0, 300
     for _ in range(n_rep):
         e = rng.normal(0, 0.1, 400 + h)
         x = np.convolve(e, np.ones(h) / h, mode="valid")[:400]        # overlapping, like daily h-session ICs
         fp_bm += (D.block_means_test(x, h)["p_one_sided"] or 1) < 0.05
-        fp_seq += D.sequential_bound(x, h)["crossed"]
-    assert fp_bm / n_rep < 0.09 and fp_seq / n_rep < 0.06
+    assert fp_bm / n_rep < 0.09
     x = np.convolve(rng.normal(0.05, 0.1, 2000 + h), np.ones(h) / h, mode="valid")[:2000]
-    assert D.block_means_test(x, h)["p_one_sided"] < 0.01 and D.sequential_bound(x, h)["crossed"]
+    assert D.block_means_test(x, h)["p_one_sided"] < 0.01
+    assert D.block_means_test(np.arange(10.0), 1)["blocks"] == 10           # h = 1: no overlap, nothing dropped
+
+
+def test_the_withdrawn_plugin_bound_is_gone_and_was_anti_conservative_under_repeated_looks():
+    """Independent review H1: re-estimating sigma at every look crosses far more often than alpha."""
+    from research.prospective import robustness as RB
+    assert not hasattr(D, "sequential_bound") and not hasattr(D, "boundary_z")
+    rng = np.random.default_rng(11)
+    crossed = 0
+    for _ in range(200):
+        bm = rng.normal(0, 0.1, 24)                                       # independent null block means
+        crossed += any(RB._plugin_sequential_bound(bm[:k], 1)["crossed"] for k in range(2, 25))
+    assert crossed / 200 > 0.07
+
+
+def _rows(sessions, ends, ics):
+    return [{"session": s, "window_end": e, "ic_factor_neutral": v} for s, e, v in zip(sessions, ends, ics)]
+
+
+def test_confirmatory_uses_non_overlapping_formations_and_never_falls_back():
+    d = [str(x.date()) for x in pd.bdate_range("2027-01-01", periods=400)]
+    rows = _rows(d[:300], [d[i + 60] for i in range(300)], [0.05] * 300)
+    used = D.nonoverlapping(rows)
+    assert [r["session"] for r in used] == [d[0], d[61], d[122], d[183], d[244]]
+    cid = "R2c_information_diffusion"
+    none = D.confirmatory(rows, cid, factor_neutral_available=False)
+    assert none["status"].startswith("UNAVAILABLE") and none["family_size"] == D.FAMILY_SIZE
+    rng = np.random.default_rng(1)
+    ics = list(rng.normal(0.0, 0.05, 300))
+    out = D.confirmatory(_rows(d[:300], [d[i + 60] for i in range(300)], ics), cid, factor_neutral_available=True)
+    assert out["formations_used"] == [d[0], d[61], d[122], d[183], d[244]] and out["status"] == "CONTINUE"
+    assert out["looks_done"] and out["looks_done"][0]["formations"] == 3
 
 
 def test_statistical_sectors_use_only_past_returns():

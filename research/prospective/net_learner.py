@@ -9,7 +9,9 @@ outcomes; it is what makes duplicates share rather than double their weight).
 2. Conservative net edge = posterior mean − ``kappa`` × posterior sd − break-even IC, where break-even IC =
    round trip × turnover / (cross-sectional dispersion × expected top-k z). A signal whose information does not
    pay its own costs gets no weight, however accurate it is.
-3. Deterioration: a CUSUM alarm against the prior removes the signal until it recovers.
+3. Deterioration: a two-state CUSUM against the prior (``attribution.cusum_deterioration``: slack 0.5 sd,
+   threshold 5 sd, on the signal's pre-registered per-block sd when stated) removes the signal while it is in
+   the DETERIORATED state; a sustained return to the prior restores it.
 4. Weights w ∝ M⁻¹ · max(edge, 0) (the IC-maximising linear combination, as in alphagen's pool and Grinold),
    negatives clipped, normalised; the combined IC = w'μ / sqrt(w'Mw) and pysystemtrade's diversification
    multiplier 1/sqrt(w'Mw) are reported.
@@ -38,6 +40,7 @@ class Signal:
     turnover: float                  # fraction of the book replaced per rebalance
     horizon: int
     notes: list = field(default_factory=list)
+    ic_sd: float | None = None       # pre-registered per-block IC sd (the CUSUM scale); realised sd if None
 
 
 def learn(signals: list[Signal], score_corr: np.ndarray, *, round_trip: float = 0.00456, dispersion: float = 0.18,
@@ -58,11 +61,8 @@ def learn(signals: list[Signal], score_corr: np.ndarray, *, round_trip: float = 
         mu[j] = post["posterior_mean"]
         e = post["posterior_mean"] - kappa * post["posterior_sd"] - breakeven
         status = "INCLUDED"
-        # standard CUSUM design: slack 0.5 sd, threshold 5 sd (in-control run ~465 blocks); a slack of half the
-        # prior alone raised false alarms on long stable series (found by this module's tests, 2 Dec)
-        sd = float(x.std(ddof=1)) if len(x) > 1 else 1.0
-        cus = (A.cusum_deterioration(list(x), prior=s.prior_mean, k=max(s.prior_mean / 2, 0.5 * sd), h=5 * sd)
-               if len(x) >= 4 else {"alarm": False})
+        # standard two-state CUSUM (slack 0.5 sd, threshold 5 sd; independent review H3)
+        cus = A.cusum_deterioration(list(x), prior=s.prior_mean, sd=s.ic_sd)
         if cus["alarm"]:
             e, status = min(e, 0.0), "EXCLUDED_DETERIORATION"
         elif e <= 0:

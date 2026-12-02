@@ -21,13 +21,20 @@ code, published before the window's first open, verified chained formation, no o
 7. **Deterioration:** the most recent third of formations against the earlier two thirds.
 8. **Uncertainty everywhere:** every mean has a dependence-aware interval; nothing is reported as a point alone.
 
-**Statistical control:**
-- every metric of every candidate is reported at every look (no selection);
-- the rank-IC tests of a look are adjusted together (Benjamini–Hochberg across candidates × horizons);
-- looks are **scheduled** (the first look of each calendar month) and each one is appended to a look ledger
-  with the hash of its output; an unscheduled look needs a written reason and is counted;
-- a monitoring boundary (O'Brien–Fleming style over the planned number of looks) is shown next to each
-  interval, so an early wide excursion is not read as evidence.
+**Statistical control (protocol amendment 2, 2 Dec 2026, before any outcome matured):**
+- CONFIRMATORY evidence comes from ONE test per confirmatory candidate: the factor-neutral rank IC at its
+  pre-registered primary horizon, on NON-OVERLAPPING formations (the registered rules' selection: a formation is
+  used only if its session is after the previous used window's last session), judged by the group-sequential
+  design (``group_sequential.evaluate``: O'Brien–Fleming shape, boundary calibrated on t statistics at the planned
+  formation counts, Bonferroni over the fixed family ``FAMILY_SIZE``). Its error is controlled however many looks
+  are taken, because it is evaluated only at the planned formation counts and the counts, not the looks, spend it;
+- everything else (raw and risk-adjusted ICs, other horizons, block-means p-values, BH q-values, bootstrap
+  intervals) is EXPLORATORY: valid at a single look, NOT controlled across repeated looks (the independent review
+  measured 33% any-look family error for BH recomputed monthly), and labelled so in the output;
+- every metric of every candidate is reported at every look (no selection); looks are scheduled (the first look
+  of each calendar month) and ledgered with the hash of their output; an unscheduled look needs a written reason.
+- The plug-in "always-valid" sequential bound of amendment 1 was withdrawn: re-estimating its variance at every
+  look gave 10–17% false crossings at a nominal 5% (independent review H1; robustness study).
 
 **Use:** these numbers can only (a) reveal data or construction faults, (b) show that a ranking carries no
 information or the wrong sign, and (c) inform the owner. They never change a registered candidate, never
@@ -51,8 +58,15 @@ SCHEMA = "prospective-diagnostics/1"
 HORIZONS = (1, 5, 20, 60)
 MIN_NAMES = 30
 ROUND_TRIP = 0.00456
-PLANNED_LOOKS = 24                      # monthly for two years
+PLANNED_LOOKS = 24                      # monthly for two years (exploratory schedule; spends no confirmatory error)
 LOOK_ALPHA = 0.05
+# Protocol amendment 2: the confirmatory plan, fixed before any outcome matured. Candidate id -> primary horizon
+# and planned cumulative NON-OVERLAPPING formation counts (about two years at h = 60). The family size counts
+# every confirmatory slot reserved by the pre-registration review (R2c now; QF4, QF6 and SW1 when spec v5
+# registers them); it never shrinks after a look.
+CONFIRMATORY = {"R2c_information_diffusion": {"h": 60, "looks": (3, 4, 6, 8)}}
+FAMILY_SIZE = 4
+CONFIRMATORY_ALPHA = 0.05               # one-sided, family-wise
 P_BINS = (0.40, 0.44, 0.48, 0.52, 0.56, 0.601)
 AUTHORITY = "none: diagnostics inform; registered rules alone advance or reject; nothing here creates a BUY"
 
@@ -93,10 +107,13 @@ def block_means_test(x, block: int) -> dict:
     """Calibrated inference for an OVERLAPPING daily series (power study, 2 Dec: Newey-West and the stationary
     block bootstrap over overlapping daily ICs gave 15-21% false positives at a nominal 5%). Means of ALTERNATE
     blocks of ``block`` formations: each used block is separated from the next by a full block, so with an
-    overlap of at most ``block`` - 1 sessions the block means are independent; one-sided t-test across them."""
+    overlap of at most ``block`` - 1 sessions the block means are independent; one-sided t-test across them.
+    For ``block`` = 1 consecutive windows do not overlap and every formation is used. EXPLORATORY: valid at one
+    look, not across repeated looks."""
     from scipy import stats
     x = np.asarray([v for v in x if v is not None and np.isfinite(v)], dtype=float)
-    starts = range(0, len(x) - block + 1, 2 * max(block, 1))
+    block = max(int(block), 1)
+    starts = range(0, len(x) - block + 1, 2 * block if block > 1 else 1)
     bm = np.array([x[s:s + block].mean() for s in starts])
     nb = len(bm)
     if nb < 3:
@@ -104,21 +121,6 @@ def block_means_test(x, block: int) -> dict:
     t = float(bm.mean() / (bm.std(ddof=1) / np.sqrt(nb)))
     return {"blocks": int(nb), "mean": float(bm.mean()), "t": round(t, 3),
             "p_one_sided": float(1 - stats.t.cdf(t, nb - 1))}
-
-
-def sequential_bound(x, block: int, alpha: float = 0.05, rho: float = 0.05) -> dict:
-    """Always-valid one-sided test on the block means (Robbins normal mixture; Howard et al. 2021): its error stays
-    below ``alpha`` however often it is looked at, so a monthly look schedule cannot inflate it."""
-    x = np.asarray([v for v in x if v is not None and np.isfinite(v)], dtype=float)
-    nb = len(x) // max(block, 1)
-    if nb < 2:
-        return {"blocks": int(nb), "crossed": False}
-    bm = x[: nb * block].reshape(nb, block).mean(axis=1)
-    sigma = float(bm.std(ddof=1)) or 1e-9
-    S = np.cumsum(bm)
-    V = np.arange(1, nb + 1) * sigma ** 2
-    bound = np.sqrt((V + rho ** 2) * (2 * np.log(1 / alpha) + np.log((V + rho ** 2) / rho ** 2)))
-    return {"blocks": int(nb), "crossed": bool(np.any(S > bound)), "margin_last": float(S[-1] - bound[-1])}
 
 
 def statistical_sectors(ret: pd.DataFrame, session: str, k: int = 10, window: int = 252) -> pd.DataFrame:
@@ -177,6 +179,7 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
     cands = sorted({c for f in forms for c, m in f["pred"]["models"].items() if m.get("status") == "PREDICTED"})
     out: dict = {"schema": SCHEMA, "authority": AUTHORITY, "formations_admitted": len(forms), "candidates": {}}
     feats_cache: dict[str, pd.DataFrame] = {}
+    confirm_rows: dict[str, list] = {}
     for cid in cands:
         per_h = {}
         for h in HORIZONS:
@@ -213,7 +216,8 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
                 q = rk.rank(pct=True)
                 book = [i for i in (m.get("book") or [])]
                 book_g = float(np.mean([gross.get(i, g.min()) for i in book])) if book else None
-                rows.append({"session": f["session"], "ic": _spearman(rk, g),
+                rows.append({"session": f["session"], "window_end": (f["res"].get("window") or [None])[-1],
+                             "ic": _spearman(rk, g),
                              "ic_risk_adj": _spearman(rk.reindex(resid.index), resid) if len(resid) >= MIN_NAMES
                              else None, "ic_factor_neutral": ic_fn,
                              "top_q_minus_basket": float(g[q >= 0.8].mean() - basket),
@@ -222,6 +226,8 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
             if not rows:
                 continue
             rows.sort(key=lambda r: r["session"])
+            if cid in CONFIRMATORY and h == CONFIRMATORY[cid]["h"]:
+                confirm_rows[cid] = rows
             ic = [r["ic"] for r in rows]
             third = max(1, len(rows) // 3)
             pairs = [p for r in rows for p in r["beat"]]
@@ -235,8 +241,8 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
                                 "realised": round(float(y[sel].mean()), 4)})
             per_h[str(h)] = {
                 "formations": len(rows), "first": rows[0]["session"], "last": rows[-1]["session"],
-                "rank_ic": {**_ci(ic, h), "block_means": block_means_test(ic, h),
-                            "sequential": sequential_bound(ic, h)},
+                "role": "EXPLORATORY: single-look validity only; not controlled across repeated looks",
+                "rank_ic": {**_ci(ic, h), "block_means": block_means_test(ic, h)},
                 "rank_ic_risk_adjusted": _ci([r["ic_risk_adj"] for r in rows], h),
                 "rank_ic_factor_neutral": ({**_ci([r["ic_factor_neutral"] for r in rows], h),
                                             "block_means": block_means_test([r["ic_factor_neutral"] for r in rows], h)}
@@ -253,6 +259,9 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
                 "deterioration": {"early": _ci(ic[:-third], h), "recent": _ci(ic[-third:], h)},
             }
         out["candidates"][cid] = {"horizons": per_h, "persistence": persistence(ledger_root, cid)}
+        if cid in CONFIRMATORY:
+            out["candidates"][cid]["confirmatory"] = confirmatory(confirm_rows.get(cid, []), cid,
+                                                                  factor_neutral_available=returns is not None)
     # one family per look: BH over every candidate x horizon rank-IC test that has a p-value
     # the family uses the CALIBRATED block-means p-values (one-sided: does the ranking carry information?)
     tests = [(c, h, v["rank_ic"]["block_means"].get("p_one_sided")) for c, d in out["candidates"].items()
@@ -261,14 +270,55 @@ def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None)
         bh = harness.benjamini_hochberg([t[2] for t in tests], alpha=LOOK_ALPHA)
         for (c, h, _), q in zip(tests, bh["qvalues"]):
             out["candidates"][c]["horizons"][h]["rank_ic"]["bh_q"] = float(q)
+    out["exploratory_family"] = ("BH q-values within THIS look only; recomputed monthly they are not controlled "
+                                 "across looks (independent review: 33% any-look family error)")
     return out
+
+
+def nonoverlapping(rows: list[dict]) -> list[dict]:
+    """The registered rules' selection: walk formations in session order; use one only if its session is after
+    the last session of the previously used outcome window. Depends on dates alone, never on outcomes."""
+    used, last_end = [], ""
+    for r in sorted(rows, key=lambda x: x["session"]):
+        if r.get("window_end") is None or r["session"] <= last_end:
+            continue
+        used.append(r)
+        last_end = r["window_end"]
+    return used
+
+
+def confirmatory(rows: list[dict], cid: str, *, factor_neutral_available: bool) -> dict:
+    """The one confirmatory test of a candidate (protocol amendment 2). Never falls back to the raw IC."""
+    from research.prospective import group_sequential as G
+    plan = CONFIRMATORY[cid]
+    base_out = {"primary_horizon": plan["h"], "planned_formations": list(plan["looks"]), "family_size": FAMILY_SIZE,
+                "alpha_family_one_sided": CONFIRMATORY_ALPHA,
+                "statistic": "factor-neutral rank IC on non-overlapping formations, group-sequential (O'Brien-"
+                             "Fleming shape), Bonferroni over the confirmatory family",
+                "meaning": "CONFIRMED_INFORMATION is ranking information, never profit; the registered rules "
+                           "alone advance or reject"}
+    if not factor_neutral_available:
+        return {**base_out, "status": "UNAVAILABLE: run the look with --store-root (factor-neutral IC needs "
+                                      "past prices)"}
+    used = nonoverlapping(rows)
+    series = [r["ic_factor_neutral"] for r in used]
+    lost = sum(v is None for v in series)
+    res = G.evaluate([v for v in series if v is not None], plan["looks"], alpha=CONFIRMATORY_ALPHA, m=FAMILY_SIZE)
+    return {**base_out, "formations_used": [r["session"] for r in used], "formations_without_statistic": lost,
+            "status": res["status"], "looks_done": res["looks_done"], "boundary_constant": res["constant"]}
 
 
 def persistence(ledger_root, cid: str) -> dict:
     """Day-to-day stability of a candidate's ranking and book (no outcomes involved)."""
     preds = []
+    reg_path = Path(ledger_root) / "SPEC.json"
+    reg = json.loads(reg_path.read_text()) if reg_path.exists() else {}
     for pf in sorted((Path(ledger_root) / "predictions").glob("*.json")):
-        m = json.loads(pf.read_text())["models"].get(cid) or {}
+        body = json.loads(pf.read_text())
+        if reg and (body.get("spec_sha256") != reg.get("spec_sha256")
+                    or body.get("code_sha256") != reg.get("code_sha256")):
+            continue                                            # never pooled across spec or code versions
+        m = body["models"].get(cid) or {}
         if m.get("status") == "PREDICTED":
             preds.append((pf.stem, pd.Series({r["isin"]: r["rank"] for r in m["rows"]}, dtype=float),
                           set(m.get("book") or [])))
@@ -281,12 +331,6 @@ def persistence(ledger_root, cid: str) -> dict:
             turn.append(1 - len(ba & bb) / max(len(ba), len(bb)))
     return {"pairs": len(rc), "rank_autocorrelation_mean": float(np.mean(rc)) if rc else None,
             "book_daily_turnover_mean": float(np.mean(turn)) if turn else None}
-
-
-def boundary_z(k: int, planned: int = PLANNED_LOOKS, alpha: float = LOOK_ALPHA) -> float:
-    """O'Brien–Fleming-type monitoring boundary at look k of ``planned``: wide early, ~1.96 at the end."""
-    from scipy.stats import norm
-    return float(norm.ppf(1 - alpha / 2) * np.sqrt(planned / max(k, 1)))
 
 
 def look(collector_root, ledger_root, looks_root, *, now: datetime | None = None, reason: str | None = None,
@@ -308,8 +352,10 @@ def look(collector_root, ledger_root, looks_root, *, now: datetime | None = None
         from research.prospective import redundancy
         returns, _ = redundancy.load(store_root)
     result = compute(collector_root, ledger_root, returns=returns)
-    result["look"] = {"k": k, "planned": PLANNED_LOOKS, "boundary_z": round(boundary_z(k), 3),
-                      "scheduled": scheduled, "reason": reason, "at": now.isoformat()}
+    result["look"] = {"k": k, "planned_exploratory_looks": PLANNED_LOOKS, "scheduled": scheduled,
+                      "reason": reason, "at": now.isoformat(),
+                      "note": "the look count spends no confirmatory error: the confirmatory test is evaluated "
+                              "only at its planned formation counts"}
     text = json.dumps(result, sort_keys=True, default=str)
     sha = hashlib.sha256(text.encode()).hexdigest()
     (lr / f"look-{k:03d}.json").write_text(text)
