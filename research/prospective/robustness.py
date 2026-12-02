@@ -174,3 +174,38 @@ def run(process: str, *, reps: int = 60, n: int = 300, years: float = 2.0, seed:
         any_rej["JOINT_EBONF_ANY"] += j_ebon
     return {"process": process, "reps": reps, "n": n, "years": years, "looks": n_looks,
             "false_positive_rate": {k: v / reps for k, v in any_rej.items()}}
+
+
+def run_group_sequential(process: str, *, reps: int = 80, n: int = 300, years: float = 2.0, seed: int = 0,
+                         alpha: float = 0.05, h: int = 60, k_cand: int = 6) -> dict:
+    """The adopted design under the same processes: factor-neutral IC (PCA of the trailing 252 sessions, past
+    only) on non-overlapping h-session formations, O'Brien-Fleming looks, one stream (m=1) and a family of
+    ``k_cand`` candidates (Bonferroni, m=k_cand). Null: no candidate carries information."""
+    from research.prospective import group_sequential as G
+    rng = np.random.default_rng(seed)
+    burn = 252
+    T = burn + int(252 * years) + h + 1
+    n_form = (T - burn - h - 1) // h
+    looks = tuple(sorted({max(3, round(n_form * f)) for f in (0.375, 0.5, 0.75, 1.0)}))
+    one = fam = 0
+    for rep in range(reps):
+        R, Z, betas = _paths(process, n, T, rng, k_cand=k_cand)
+        C = np.vstack([np.zeros(n), np.cumsum(R, axis=0)])
+        series = {c: [] for c in range(k_cand)}
+        for t in range(burn, T - h - 1, h):
+            W = R[t - burn + 1: t + 1]
+            W = W - W.mean(0)
+            Vt = np.linalg.svd(W, full_matrices=False)[2][:10].T
+            A = np.column_stack([np.ones(n), betas, Vt])
+            y = C[t + 1 + h] - C[t + 1]
+            if process == "MISSING":
+                keep = rng.random(n) > 0.15
+            else:
+                keep = np.ones(n, bool)
+            res = y[keep] - A[keep] @ np.linalg.lstsq(A[keep], y[keep], rcond=None)[0]
+            for c in range(k_cand):
+                series[c].append(_spearman_rows(Z[t, keep, c][None], res[None])[0])
+        one += G.evaluate(series[0], looks, alpha=alpha, m=1)["confirmed"]
+        fam += any(G.evaluate(series[c], looks, alpha=alpha, m=k_cand)["confirmed"] for c in range(k_cand))
+    return {"process": process, "reps": reps, "looks": looks, "single_stream_fp": one / reps,
+            "family_fwer": fam / reps}
