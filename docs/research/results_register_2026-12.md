@@ -49,3 +49,28 @@ prospective registration, never trade by itself.
 survivorship issue within the panel's year, but corporate actions are only as complete as Upstox's 12-month
 lists; dividend announcements cluster in the results season and are confounded with earnings news (E2-D is
 read with that caveat).
+
+## B1 amendment (2 Dec 2026 22:14 IST, before any offer letter or price is read)
+
+**Found while collecting:** SEBI hosts each tender offer's Letter of Offer and pre-offer public announcement,
+but not the post-buyback announcement that states the final acceptance by category (checked on three
+entries). Final acceptance is therefore not available from the approved source.
+
+**Bounds evaluation (logically valid without acceptance data).** A small shareholder who tenders every share is
+accepted for at least the entitlement and at most every share, and the net result rises with acceptance
+(`tests/test_buyback_sim.py`). So, per event, the result under actual acceptance lies between the
+**entitlement-only** result and the **full-acceptance** result. Applied to the registered rule:
+
+- **PASS** if the entitlement-only results already have an era-C mean excess return over the risk-free rate
+  whose lower 95% bound (clustered by record-date month) is above zero;
+- **FAIL** if the full-acceptance results have a mean excess return at or below zero;
+- **BLOCKED** (acceptance data needed) otherwise, reported with the distribution of each event's break-even
+  acceptance.
+
+**Scope and inputs.** Era C: tender buybacks settled on or after 1 Apr 2026, with record and settlement dates
+inside the collector's held price history (11 Nov 2025 – 2 Dec 2026), so no new price request. Offer terms
+(buyback price, ISIN, record date, payment/return date, small-shareholder entitlement) from each Letter of
+Offer on SEBI's site. Entry: the close of the last session before the record date, the largest holding under
+₹2 lakh at that close with a 10% buffer; exit of unaccepted shares: the close of the first session after the
+payment/return date; costs and era-C tax as in `research/events/buyback_sim.trade`, risk-free 6.5% a year. An
+event whose Letter of Offer cannot be parsed for these fields is listed as unparsed, not dropped silently.
