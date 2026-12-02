@@ -110,3 +110,21 @@ def test_block_means_and_sequential_bound_are_calibrated_on_overlapping_noise():
     assert fp_bm / n_rep < 0.09 and fp_seq / n_rep < 0.06
     x = np.convolve(rng.normal(0.05, 0.1, 2000 + h), np.ones(h) / h, mode="valid")[:2000]
     assert D.block_means_test(x, h)["p_one_sided"] < 0.01 and D.sequential_bound(x, h)["crossed"]
+
+
+def test_statistical_sectors_use_only_past_returns():
+    rng = np.random.default_rng(4)
+    idx = pd.bdate_range("2026-01-01", periods=300)
+    load = rng.normal(0, 1, (50, 3))
+    f = rng.normal(0, 0.01, (300, 3))
+    ret = pd.DataFrame(f @ load.T + rng.normal(0, 0.005, (300, 50)), index=idx,
+                       columns=[f"INE{i:03d}" for i in range(50)])
+    cut = str(idx[260].date())
+    a = D.statistical_sectors(ret, cut, k=3)
+    later = ret.copy()
+    later.iloc[261:] = 99.0                                   # the future changes: loadings must not
+    b = D.statistical_sectors(later, cut, k=3)
+    assert a.shape == (50, 3) and np.allclose(np.abs(a.to_numpy()), np.abs(b.to_numpy()))
+    # the components span the true factor space
+    r2 = [np.linalg.lstsq(np.column_stack([np.ones(50), a.to_numpy()]), load[:, j], rcond=None)[1] for j in range(3)]
+    assert all(float(x[0]) < 0.5 * float(((load[:, j] - load[:, j].mean()) ** 2).sum()) for j, x in enumerate(r2))

@@ -121,6 +121,21 @@ def sequential_bound(x, block: int, alpha: float = 0.05, rho: float = 0.05) -> d
     return {"blocks": int(nb), "crossed": bool(np.any(S > bound)), "margin_last": float(S[-1] - bound[-1])}
 
 
+def statistical_sectors(ret: pd.DataFrame, session: str, k: int = 10, window: int = 252) -> pd.DataFrame:
+    """Top-k principal components of the trailing ``window`` sessions of daily returns ENDING at ``session``
+    (past prices only, known when the freeze is made). They stand in for sector and style factors, which the
+    Upstox-only data do not label; neutralising outcomes against them removes common factor shocks, the dominant
+    noise in a rank IC (power study, 2 Dec)."""
+    W = ret.loc[:pd.Timestamp(session)].iloc[-window:]
+    cols = W.columns[W.notna().sum() >= int(0.9 * window)]
+    X = W[cols].fillna(0.0)
+    X = X - X.mean()
+    if X.shape[0] < k + 5 or X.shape[1] < 2 * k:
+        return pd.DataFrame()
+    _, _, Vt = np.linalg.svd(X.to_numpy(), full_matrices=False)
+    return pd.DataFrame(Vt[:k].T, index=cols, columns=[f"pc{i}" for i in range(k)])
+
+
 def admissible_formations(collector_root, ledger_root) -> list[dict]:
     """Every (prediction, horizon, outcome) triple the registered evidence discipline admits."""
     croot, oroot = Path(collector_root), Path(ledger_root)
@@ -154,8 +169,10 @@ def _freeze_features(croot: Path, session: str) -> pd.DataFrame:
         .apply(pd.to_numeric, errors="coerce")
 
 
-def compute(collector_root, ledger_root) -> dict:
+def compute(collector_root, ledger_root, *, returns: pd.DataFrame | None = None) -> dict:
+    """``returns``: the collector's daily returns (``redundancy.load``) to add factor-neutral ICs; optional."""
     croot = Path(collector_root)
+    pcs_cache: dict[str, pd.DataFrame] = {}
     forms = admissible_formations(collector_root, ledger_root)
     cands = sorted({c for f in forms for c, m in f["pred"]["models"].items() if m.get("status") == "PREDICTED"})
     out: dict = {"schema": SCHEMA, "authority": AUTHORITY, "formations_admitted": len(forms), "candidates": {}}
@@ -184,12 +201,21 @@ def compute(collector_root, ledger_root) -> dict:
                                   "liq": np.log(F.get("turnover_med_20_lacs").clip(lower=1e-6))
                                   if "turnover_med_20_lacs" in F else None}).dropna(axis=1, how="all")
                 resid = _neutralise(g, X) if len(X.columns) else pd.Series(dtype=float)
+                ic_fn = None
+                if returns is not None:
+                    if f["session"] not in pcs_cache:
+                        pcs_cache[f["session"]] = statistical_sectors(returns, f["session"])
+                    L = pcs_cache[f["session"]].reindex(common)
+                    if len(L.columns):
+                        XN = pd.concat([X, L], axis=1).dropna(axis=1, how="all")
+                        rn = _neutralise(g, XN)
+                        ic_fn = _spearman(rk.reindex(rn.index), rn) if len(rn) >= MIN_NAMES else None
                 q = rk.rank(pct=True)
                 book = [i for i in (m.get("book") or [])]
                 book_g = float(np.mean([gross.get(i, g.min()) for i in book])) if book else None
                 rows.append({"session": f["session"], "ic": _spearman(rk, g),
                              "ic_risk_adj": _spearman(rk.reindex(resid.index), resid) if len(resid) >= MIN_NAMES
-                             else None,
+                             else None, "ic_factor_neutral": ic_fn,
                              "top_q_minus_basket": float(g[q >= 0.8].mean() - basket),
                              "book_net_minus_basket": (book_g - ROUND_TRIP - basket) if book_g is not None else None,
                              "beat": [(float(pbeat[i]), float(g[i] > basket)) for i in common if i in pbeat.index]})
@@ -212,6 +238,9 @@ def compute(collector_root, ledger_root) -> dict:
                 "rank_ic": {**_ci(ic, h), "block_means": block_means_test(ic, h),
                             "sequential": sequential_bound(ic, h)},
                 "rank_ic_risk_adjusted": _ci([r["ic_risk_adj"] for r in rows], h),
+                "rank_ic_factor_neutral": ({**_ci([r["ic_factor_neutral"] for r in rows], h),
+                                            "block_means": block_means_test([r["ic_factor_neutral"] for r in rows], h)}
+                                           if any(r["ic_factor_neutral"] is not None for r in rows) else None),
                 "top_quintile_minus_basket": {**_ci([r["top_q_minus_basket"] for r in rows], h),
                                               "block_means": block_means_test([r["top_q_minus_basket"] for r in rows],
                                                                               h)},
@@ -260,7 +289,8 @@ def boundary_z(k: int, planned: int = PLANNED_LOOKS, alpha: float = LOOK_ALPHA) 
     return float(norm.ppf(1 - alpha / 2) * np.sqrt(planned / max(k, 1)))
 
 
-def look(collector_root, ledger_root, looks_root, *, now: datetime | None = None, reason: str | None = None) -> dict:
+def look(collector_root, ledger_root, looks_root, *, now: datetime | None = None, reason: str | None = None,
+         store_root=None) -> dict:
     """A scheduled look: at most one per calendar month (IST); an unscheduled one needs a written reason and is
     counted. The output and its hash are appended to the look ledger before they are returned."""
     now = now or datetime.now(base.IST)
@@ -273,7 +303,11 @@ def look(collector_root, ledger_root, looks_root, *, now: datetime | None = None
     if not scheduled and not reason:
         raise ValueError(f"a scheduled look already happened in {month}; an unscheduled look needs a reason")
     k = len(past) + 1
-    result = compute(collector_root, ledger_root)
+    returns = None
+    if store_root is not None:
+        from research.prospective import redundancy
+        returns, _ = redundancy.load(store_root)
+    result = compute(collector_root, ledger_root, returns=returns)
     result["look"] = {"k": k, "planned": PLANNED_LOOKS, "boundary_z": round(boundary_z(k), 3),
                       "scheduled": scheduled, "reason": reason, "at": now.isoformat()}
     text = json.dumps(result, sort_keys=True, default=str)
@@ -292,8 +326,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ledger-root", required=True)
     ap.add_argument("--looks-root", required=True)
     ap.add_argument("--reason", default=None, help="required for an unscheduled look")
+    ap.add_argument("--store-root", default=None, help="the collector root, for factor-neutral ICs (past prices only)")
     a = ap.parse_args(argv)
-    print(json.dumps(look(a.collector_root, a.ledger_root, a.looks_root, reason=a.reason), indent=1, default=str))
+    print(json.dumps(look(a.collector_root, a.ledger_root, a.looks_root, reason=a.reason, store_root=a.store_root),
+                     indent=1, default=str))
     return 0
 
 
