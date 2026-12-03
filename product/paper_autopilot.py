@@ -77,6 +77,40 @@ ENTRY_FILL_TOLERANCE = 0.001
 
 EXPLORATION_RISK_PCT = 0.5
 EXPLORATION_MAX_PER_DAY = 1
+#: Hard ceiling on the configurable daily quota. Account slots (5) and the 5%
+#: open-risk ceiling bind long before this; it only stops a typo (e.g. 500).
+EXPLORATION_MAX_PER_DAY_CEILING = 20
+
+
+def exploration_risk_pct() -> float:
+    """Learning-lane risk per trade, % of capital (QT_PAPER_EXPLORATION_RISK_PCT).
+
+    Owner 2026-12-03: "take equity trades in order to learn". Valid values are
+    (0, DEFAULT_RISK_PCT]; anything else (unset, junk, above the 1% rule) falls
+    back to EXPLORATION_RISK_PCT. _risk_pct_for() still clamps at the 1% rule.
+    """
+    import os
+    raw = os.environ.get("QT_PAPER_EXPLORATION_RISK_PCT", "")
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return EXPLORATION_RISK_PCT
+    return value if 0.0 < value <= DEFAULT_RISK_PCT else EXPLORATION_RISK_PCT
+
+
+def exploration_max_per_day() -> int:
+    """Learning-lane entries per IST day (QT_PAPER_EXPLORATION_MAX_PER_DAY).
+
+    Integers 0..EXPLORATION_MAX_PER_DAY_CEILING; anything else falls back to
+    EXPLORATION_MAX_PER_DAY. Every other gate (slots, 1%/10%/5%) still applies.
+    """
+    import os
+    raw = os.environ.get("QT_PAPER_EXPLORATION_MAX_PER_DAY", "").strip()
+    try:
+        value = int(raw)
+    except (TypeError, ValueError):
+        return EXPLORATION_MAX_PER_DAY
+    return value if 0 <= value <= EXPLORATION_MAX_PER_DAY_CEILING else EXPLORATION_MAX_PER_DAY
 
 
 def _exploration_path():
@@ -150,8 +184,9 @@ def _exploration_pick(decisions, *, day: str, evaluate, path=None):
     import os
     if os.environ.get("QT_PAPER_EXPLORATION", "1") == "0":
         return None
-    if len(_exploration_taken(day, path=path)) >= EXPLORATION_MAX_PER_DAY:
+    if len(_exploration_taken(day, path=path)) >= exploration_max_per_day():
         return None
+    risk_pct = exploration_risk_pct()
     pool = []
     for decision in decisions:
         card = dict(decision.card or {})
@@ -181,12 +216,12 @@ def _exploration_pick(decisions, *, day: str, evaluate, path=None):
     from product.reco_ensemble import TIER_GOOD
     for _priority, _score, _symbol, card in pool:
         probe = {**card, "reco_tier": TIER_GOOD, "lane": EXPLORATION,
-                 "exploration_risk_pct": EXPLORATION_RISK_PCT}
+                 "exploration_risk_pct": risk_pct}
         candidate = evaluate(probe)
         if candidate.decision == ENTER_NOW:
             candidate.policy_effect = EXPLORATION
             candidate.detail = (f"learning lane: production thesis took nothing; "
-                                f"{EXPLORATION_RISK_PCT:g}% risk; {candidate.detail}").strip()
+                                f"{risk_pct:g}% risk; {candidate.detail}").strip()
             return candidate
     return None
 
@@ -1470,7 +1505,7 @@ def run_reco_paper_cycle(
             if str((decision.card or {}).get("lane") or "") == EXPLORATION:
                 # Re-check and reserve the day's exploration slot under the lock,
                 # before the fill: the quota can neither be raced nor lost.
-                if (len(_exploration_taken(day)) >= EXPLORATION_MAX_PER_DAY
+                if (len(_exploration_taken(day)) >= exploration_max_per_day()
                         or not _record_exploration(day, decision.symbol)):
                     fail = decision.as_dict()
                     fail["decision"] = BLOCK
