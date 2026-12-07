@@ -16,7 +16,7 @@ read. A verdict is reported exactly as the rule gives it.
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
 | V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec; rule (2) fails on profit before tax; 3 of 14 companies, stopped by owner redirect; see V1b) |
-| V2 | DalalOS as an affordable research source from FY2018-19 (registered 7 Dec 2026 ~19:55 IST; no DalalOS data endpoint has been called; only its public docs and OpenAPI schema were read) | See "V2 protocol": historical FY2019+ / historical with a survivorship bound / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec ~20:35 IST): R1 96.3% < 98% (one L&T FY2025 filing mis-parsed); S2 4/20 delisted covered; R2, R3 pass; R4 unverified |
+| V2 | DalalOS as an affordable research source from FY2018-19 (registered 7 Dec 2026 ~19:55 IST; no DalalOS data endpoint has been called; only its public docs and OpenAPI schema were read) | See "V2 protocol": historical FY2019+ / historical with a survivorship bound / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec ~20:15 IST): R1 96.3% < 98% (one L&T FY2025 filing mis-parsed); S2 4/20 delisted covered; R2, R3 pass; R4 unverified |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -335,7 +335,7 @@ the UTC day.
 companies last traded within DalalOS's free 3-year window, so the 20-company sample is feasible on the free
 plan. R1–R4 also wait on the key.
 
-### V2: result (7 Dec 2026, about 20:35 IST): **UNSUITABLE** by the registered rule
+### V2: result (7 Dec 2026, about 20:15 IST): **UNSUITABLE** by the registered rule
 
 **Run.** The owner's free key was verified (HTTP 200). The key was read inside the process and never printed.
 - 10 of 50 monthly REST credits used, under a local cap of 40. One burst hit the free plan's 10-requests-a-minute
