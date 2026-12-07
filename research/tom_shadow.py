@@ -8,7 +8,8 @@ from __future__ import annotations
 
 import json
 import os
-from datetime import date, datetime, timezone
+import fcntl
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Callable
 
@@ -64,10 +65,21 @@ def run(today: date, *, holidays: set | None = None,
     from research.intelligence.data import nse_calendar as CAL
 
     holidays = CAL.load_holidays() if holidays is None else holidays
+    lock_path = _ledger_path().with_suffix(".lock")
+    lock_path.parent.mkdir(parents=True, exist_ok=True)
+    with open(lock_path, "w") as lock:              # one writer across workers/processes
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        try:
+            return _run_locked(today, holidays, closes)
+        finally:
+            fcntl.flock(lock, fcntl.LOCK_UN)
+
+
+def _run_locked(today: date, holidays: set, closes) -> dict:
     rows = _read()
     registered = {r["window_id"] for r in rows if r["kind"] == "REGISTERED"}
     settled = {r["window_id"] for r in rows if r["kind"] == "SETTLED"}
-    nxt = (today.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1)
+    nxt = (today.replace(day=28) + timedelta(days=4)).replace(day=1)
     out = {"registered": [], "settled": [], "pending": []}
     for month in (today.replace(day=1), nxt):
         w = window_for(month, holidays)

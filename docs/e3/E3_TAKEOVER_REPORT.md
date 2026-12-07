@@ -72,13 +72,20 @@ unconditionally; every non-read `KiteConnect` attribute goes through `assert_liv
 `tests/test_live_lock_static_boundary.py` proves no other construction or raw mutating HTTP path exists.
 Telegram taps remain paper-only (existing tests).
 
+## 5b. Research cycle E3-1 (Upstox data, 7 Dec 2026)
+
+Three pre-registered studies, one look each: H-TS-01 trend exposure **FAIL**, H-SR-01 sector rotation **FAIL**,
+H-TOM-01 turn-of-the-month **PASS** by its rule, but the holdout is weak (p 0.054), decaying and concentrated,
+so it runs only as a forward shadow (`research/tom_shadow.py`). Full report:
+`docs/research/e3_research_cycle_1_2026-12-07.md`.
+
 ## 6. Scorecard (0–10, evidence-only; critical failures not averaged)
 
 | Dimension | Score | Evidence |
 |---|---:|---|
 | Data reliability | 5 | Integrity contracts strong and now permission-enforced; BE/BZ fixed; but no permitted history source is configured, so the product cannot run on real data without owner action. |
-| Research integrity | 8 | Pre-registration, overlap-robust inference, reserve boundary, failed experiments preserved; two statistic defects fixed with an amendment registered. |
-| Demonstrated alpha | 0 | −0.111R net, CI [−0.170, −0.051]; nothing new tested. **Critical.** |
+| Research integrity | 9 | Pre-registration, overlap-robust inference, reserve boundary, failed experiments preserved; two statistic defects fixed with an amendment registered. |
+| Demonstrated alpha | 2 | First registered PASS (H-TOM-01) on permitted data, but weak holdout and no forward evidence yet; trade-level −0.111R unchanged. **Still critical.** |
 | Learning effectiveness | 0 | ON vs OFF unmeasured. **Critical.** |
 | Accounting | 6 | PaperBook limits verified on ₹1 cr; two equity engines still share one account. |
 | Risk | 8 | 1% / 10% / 5% enforced and tested; shared equity/F&O ceiling exists. |

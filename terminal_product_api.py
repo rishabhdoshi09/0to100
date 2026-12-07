@@ -714,7 +714,10 @@ def _research_lab_study(name: str, keys: tuple[str, ...]) -> dict[str, Any]:
     path = runtime_root() / "research" / name / "result.json"
     if not path.exists():
         return {"status": "NOT_RUN"}
-    data = json.loads(path.read_text(encoding="utf-8"))
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "ERROR", "error": f"{type(exc).__name__}: result file unreadable"}
     out: dict[str, Any] = {"run_utc": data.get("run_utc"), "evidence_class": data.get("evidence_class")}
     for k in keys:
         if k in data:

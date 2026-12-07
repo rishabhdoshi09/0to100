@@ -33,3 +33,10 @@ P1: retire legacy equity engine (execution/autopilot + trade_executor) → singl
     backoff for regime/index fetch when sources are paused; Today copy "sources paused" instead of "preparing"
 P2: remove legacy_app.py, ui/, fintel/, ems/, simulator/ with their tests; Education contrast;
     capability_table honour owner overrides; aggregate blocked counts across processes
+
+## Cycle E3-1 (7 Dec 2026, owner directive "profitable trading intelligence")
+- Upstox Analytics Token added (secret UPSTOX_ANALYTICS_TOKEN); exploration lane 8/day (QT_PAPER_EXPLORATION_MAX_PER_DAY)
+- Pre-registered + ran once: H-TS-01 FAIL, H-SR-01 FAIL, H-TOM-01 PASS (weak holdout) → forward shadow ledger
+  (research/tom_shadow.py, QT_TOM_SHADOW=1, idempotent, file-locked), /api/research-lab, Research Lab panel
+- Next: H-EXP-01 expiry week, H-RB-01 index rebalances, H-TOM-02 overlay on passive core (forward data only);
+  Kite keys for paper entries; owner decision on paper allocation to H-TOM-01
