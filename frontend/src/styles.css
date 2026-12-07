@@ -563,3 +563,5 @@ body::before{
 [data-testid="research-lab-panel"] .insight strong { font-size: 13px; }
 [data-testid="research-lab-panel"] .insight span { font-size: 12px; color: #3f4f47; line-height: 1.55; }
 [data-testid="research-lab-panel"] { margin-bottom: 16px; }
+
+.kite-connect-link { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 600; color: #0b6e4f; text-decoration: underline; }

@@ -40,3 +40,8 @@ P2: remove legacy_app.py, ui/, fintel/, ems/, simulator/ with their tests; Educa
   (research/tom_shadow.py, QT_TOM_SHADOW=1, idempotent, file-locked), /api/research-lab, Research Lab panel
 - Next: H-EXP-01 expiry week, H-RB-01 index rebalances, H-TOM-02 overlay on passive core (forward data only);
   Kite keys for paper entries; owner decision on paper allocation to H-TOM-01
+
+## Kite web login (7 Dec 2026)
+- Secrets KITE_API_KEY / KITE_API_SECRET set; /api/kite/login → Kite; /api/kite/callback persists KITE_ACCESS_TOKEN atomically (0600) to /app/.env and requests REFRESH_DATA_NOW
+- Owner must set the Kite app redirect URL to <preview>/api/kite/callback; login is daily (token expires ~6 AM IST)
+- Today page Zerodha tile: "Connect Zerodha" link (data-testid=kite-connect-button)

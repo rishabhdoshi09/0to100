@@ -222,6 +222,29 @@ def _fresh_env(name: str, default: str = "") -> str:
     return file_value or default
 
 
+def persist_access_token(access_token: str) -> Path:
+    """Atomically write KITE_ACCESS_TOKEN into the checkout's .env (0600); other keys untouched."""
+    lines = _ENV_PATH.read_text(encoding="utf-8").splitlines() if _ENV_PATH.exists() else []
+    output, replaced = [], False
+    for line in lines:
+        if line.strip().startswith("KITE_ACCESS_TOKEN="):
+            output.append(f"KITE_ACCESS_TOKEN={access_token}")
+            replaced = True
+        else:
+            output.append(line)
+    if not replaced:
+        output.append(f"KITE_ACCESS_TOKEN={access_token}")
+    tmp = _ENV_PATH.with_name(".env.tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="utf-8") as fh:
+        fh.write("\n".join(output).rstrip() + "\n")
+        fh.flush()
+        os.fsync(fh.fileno())
+    tmp.replace(_ENV_PATH)
+    os.environ.pop("KITE_ACCESS_TOKEN", None)     # the fresh file value must win over a stale process value
+    return _ENV_PATH
+
+
 def kite_credentials_available() -> bool:
     """Fresh credential presence check used by source-routing code."""
     return bool(

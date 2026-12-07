@@ -1272,6 +1272,11 @@ export function RadarHomeView(props: ExperienceViewProps & {
                 ? 'Log in only for broker-live/F&O/reconciliation capability. Official-data paper operation keeps running.'
                 : 'Broker state comes from backend readiness; official-data paper operation does not depend on it.'}
           </small>
+          {!kiteOk ? (
+            <a className="kite-connect-link" href="/api/kite/login" data-testid="kite-connect-button">
+              Connect Zerodha (daily login · read-only data · live orders locked)
+            </a>
+          ) : null}
         </div>
         <div>
           <span>TELEGRAM</span>

@@ -747,6 +747,42 @@ def research_lab() -> dict[str, Any]:
     }
 
 
+@app.get("/api/kite/login")
+def kite_login_redirect():
+    """Start the daily Zerodha login. Read-only market data; live orders stay hard-locked."""
+    from fastapi.responses import RedirectResponse
+
+    from data.kite_client import KiteClient, _fresh_env
+
+    if not _fresh_env("KITE_API_KEY") or not _fresh_env("KITE_API_SECRET"):
+        raise HTTPException(status_code=409, detail="KITE_API_KEY / KITE_API_SECRET are not configured")
+    return RedirectResponse(KiteClient().login_url(), status_code=307)
+
+
+@app.get("/api/kite/callback")
+def kite_login_callback(request_token: str = "", status: str = ""):
+    """Kite redirects here after login; exchange the one-time token and persist the session."""
+    from fastapi.responses import RedirectResponse
+
+    from data.kite_client import KiteClient, parse_request_token, persist_access_token
+
+    token = parse_request_token(request_token)
+    if status.lower() != "success" or not token:
+        return RedirectResponse("/?kite=login_failed", status_code=303)
+    try:
+        persist_access_token(KiteClient().generate_session(token))
+    except Exception as exc:
+        print(f"[KITE LOGIN] {type(exc).__name__}", flush=True)       # never log the token
+        return RedirectResponse("/?kite=exchange_failed", status_code=303)
+    try:
+        from research.autonomy.controls import REFRESH_DATA_NOW, request_control
+
+        request_control(REFRESH_DATA_NOW, reason="new Zerodha session persisted by web login")
+    except Exception:
+        pass
+    return RedirectResponse("/?kite=connected", status_code=303)
+
+
 @app.get("/api/source-permissions")
 def source_permissions_status() -> dict[str, Any]:
     """Which data sources may be collected automatically, and what the egress guard refused."""
