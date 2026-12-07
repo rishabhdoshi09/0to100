@@ -4,7 +4,7 @@ from __future__ import annotations
 import json
 import os
 import time
-from datetime import timedelta
+from datetime import date as _date, timedelta
 from pathlib import Path
 
 from research.autonomy import job_store as JS
@@ -233,6 +233,32 @@ class Supervisor:
                     ),
                 )
 
+    _SLOT_PREFIXES = ("snapshot_slot_scan:", "snapshot_slot_paper:", "snapshot_manage:")
+
+    @classmethod
+    def _slot_session_date(cls, idempotency_key: str) -> str:
+        """The session of an intraday slot key (``<prefix><snap>:<YYYY-MM-DD>:<slot>``), else ""."""
+        key = str(idempotency_key or "")
+        if not key.startswith(cls._SLOT_PREFIXES):
+            return ""
+        parts = key.rsplit(":", 2)
+        if len(parts) != 3:
+            return ""
+        try:
+            return _date.fromisoformat(parts[1]).isoformat()
+        except ValueError:
+            return ""
+
+    @staticmethod
+    def _past_session_slot(session_date: str, now_ist) -> bool:
+        """True only for a parseable slot session strictly before today's IST date."""
+        if not session_date or now_ist is None:
+            return False
+        try:
+            return _date.fromisoformat(str(session_date)[:10]) < now_ist.date()
+        except (TypeError, ValueError, AttributeError):
+            return False
+
     def _retire_legacy_recurring_work(self) -> None:
         """Retire only rows owned by the superseded recurring scheduler.
 
@@ -257,6 +283,7 @@ class Supervisor:
         """
         active_snapshot = ""
         upkeep_days: set[str] = set()
+        now_ist = None
         try:
             active_snapshot = str(self.deps.active_snapshot_id() or "")
         except Exception:
@@ -278,6 +305,17 @@ class Supervisor:
                     continue
 
                 retire = False
+                slot_session = self._slot_session_date(key)
+                if slot_session and self._past_session_slot(slot_session, now_ist):
+                    # An intraday slot belongs to its own session. After a host
+                    # outage its scan snapshot cannot certify entries, and the
+                    # current session's slots manage the open book.
+                    self.jobs.complete(
+                        job.job_id,
+                        JS.CANCELLED,
+                        result_summary=f"retired intraday slot of past session {slot_session}",
+                    )
+                    continue
                 if job.job_type == SCH.NEWS_REFRESH:
                     retire = True
                 elif job.job_type == SCH.MARKET_SCAN:
@@ -1719,6 +1757,11 @@ class Supervisor:
         now_ist = self.deps.now_ist()
         holidays = self.deps.holidays()
         if not SCH.entries_allowed_by_clock(now_ist, holidays):
+            return
+        if self._past_session_slot(session_date, now_ist):
+            # Owner's Mac, 2026-12-07: after a four-day sleep the restart ran
+            # a 3 Dec slot's management cycle (18 min, every card blocked)
+            # before the login refresh. Today's slots manage the book.
             return
         approved = self._ensure_decision_simulation_authority()
         if not approved:

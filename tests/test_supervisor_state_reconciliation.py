@@ -492,3 +492,69 @@ def test_failed_historical_phase_surfaces_incident_and_queues_replan(tmp_path, m
     ]
     assert len(replans) == 1
     sup.shutdown()
+
+
+class _DepsAt(_Deps):
+    """A session-day clock (_NOW is 23:05; slot work is judged against the IST date)."""
+
+    def __init__(self, now):
+        self._now = now
+
+    def now_ist(self):
+        return self._now
+
+
+def test_restart_retires_pending_slot_work_of_a_past_session(tmp_path):
+    """Owner's Mac, 7 Dec 2026: after a four-day sleep the restart ran a 3 Dec slot's paper cycle (18 min, every
+    card blocked) and a 3 Dec slot scan stayed queued. Slot work of a past session is retired; today's survives."""
+    today = datetime(2026, 12, 7, 14, 20)
+    sup = Supervisor(tmp_path / "auto", deps=_DepsAt(today))
+    old_scan = sup.jobs.enqueue(SCH.MARKET_SCAN,
+                                idempotency_key="snapshot_slot_scan:6fee:2026-12-03:intraday-1245")
+    old_manage = sup.jobs.enqueue(SCH.PAPER_CYCLE, critical=True,
+                                  idempotency_key="snapshot_manage:6fee:2026-12-03:intraday-1215")
+    old_paper = sup.jobs.enqueue(SCH.PAPER_CYCLE, critical=True,
+                                 idempotency_key="snapshot_slot_paper:6fee:2026-12-04:intraday-0930")
+    new_scan = sup.jobs.enqueue(SCH.MARKET_SCAN,
+                                idempotency_key="snapshot_slot_scan:a1b2:2026-12-07:intraday-1430")
+    unslotted = sup.jobs.enqueue(SCH.PAPER_CYCLE, critical=True, idempotency_key="snapshot_manage:6fee")
+
+    sup._retire_legacy_recurring_work()
+
+    for job in (old_scan, old_manage, old_paper):
+        row = sup.jobs.get(job.job_id)
+        assert row.status == JS.CANCELLED and "past session" in row.result_summary
+    assert sup.jobs.get(new_scan.job_id).status == JS.PENDING
+    assert sup.jobs.get(unslotted.job_id).status == JS.PENDING
+    sup.jobs.close()
+    sup.controls.close()
+
+
+def test_no_paper_pass_is_queued_for_a_past_session_slot(tmp_path, monkeypatch):
+    today = datetime(2026, 12, 7, 14, 20)
+    sup = Supervisor(tmp_path / "auto", deps=_DepsAt(today))
+    monkeypatch.setattr(sup, "_pipeline_complete", lambda *a, **k: False)
+    monkeypatch.setattr(SCH, "entries_allowed_by_clock", lambda *a, **k: True)
+
+    def gate_not_reached():
+        raise AssertionError("a past session's slot never reaches the simulation gate")
+
+    monkeypatch.setattr(sup, "_ensure_decision_simulation_authority", gate_not_reached)
+    sup._paper_for_snapshot("6fee", slot="intraday-1215", session_date="2026-12-03")
+    assert not any(j.job_type == SCH.PAPER_CYCLE for j in sup.jobs.list(limit=20))
+
+    monkeypatch.setattr(sup, "_ensure_decision_simulation_authority", lambda: True)
+    sup._paper_for_snapshot("a1b2", slot="intraday-1430", session_date="2026-12-07")
+    assert [j.idempotency_key for j in sup.jobs.list(limit=20) if j.job_type == SCH.PAPER_CYCLE] == [
+        SCH.snapshot_slot_paper_key("a1b2", "2026-12-07", "intraday-1430")]
+    sup.jobs.close()
+    sup.controls.close()
+
+
+def test_slot_session_parsing_is_strict():
+    assert Supervisor._slot_session_date("snapshot_slot_scan:a:b:2026-12-03:intraday-1245") == "2026-12-03"
+    assert Supervisor._slot_session_date("snapshot_manage:6fee") == ""
+    assert Supervisor._slot_session_date("snapshot_slot_paper:6fee:not-a-date:x") == ""
+    assert Supervisor._slot_session_date("forward_outcome:2026-12-03:x") == ""
+    assert Supervisor._past_session_slot("2026-12-07", datetime(2026, 12, 7, 9, 30)) is False
+    assert Supervisor._past_session_slot("", datetime(2026, 12, 7, 9, 30)) is False
