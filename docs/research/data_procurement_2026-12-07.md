@@ -47,7 +47,7 @@ its sample passes the registered V1b test. Buy the cheapest one that passes.
 | Vendor / product | Point-in-time, as published | India 2013+ coverage | Delisted | Corporate actions | Bulk / API | Licence for private research, ML, own trading | Published price |
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | **LSEG Worldscope Point-in-Time** | **Documented.** Point dates monthly 1992–99, weekly 1999–2006, daily since Aug 2006; the point date is when a value entered or changed in the feed (vendor capture, not the exchange timestamp) | India is a covered market; count not published | 45,300 inactive companies globally | Separate LSEG content | Quantitative Analytics FTP, QA Direct, WRDS | Enterprise licence; terms not published | Not published: quote |
-| **CMIE Prowess** (commercial) / **Prowess dx** (academic) | **Partial.** Database delivered as dated "vintages" (snapshots); Prowess dx released vintages in Mar 2025, Sep 2025, Dec 2025, Mar 2026 and Sep 2026; "trace-back to original values" (secondary source). Vintage history and announcement dates undocumented | Over 40,000 companies (listed and unlisted), time series since 1990; quarterly results for listed companies | "No deliberate survival bias" | Yes, with daily total returns | Prowess dx: bulk text download; Prowess: Extract Data API and Excel add-in | **Prowess dx is "specially designed for academia"**, so a commercial Prowess licence is needed for trading use | Not published: quote |
+| **CMIE Prowess** (commercial) / **Prowess dx** (academic) | **Partial.** Database delivered as dated "vintages" (snapshots); Prowess dx released vintages in Mar 2025, Sep 2025, Dec 2025, Mar 2026 and Sep 2026; "trace-back to original values" (secondary source). Vintage history and announcement dates undocumented | Over 40,000 companies (listed and unlisted), time series since 1990; quarterly results for listed companies | "No deliberate survival bias" | Yes, with daily total returns | Prowess dx: bulk text download; Prowess: Extract Data API and Excel add-in | **Prowess dx is "specially designed for academia"**, so a commercial Prowess licence is needed for trading use | Not on CMIE's site. Reported in our 30 Nov and 2 Dec notes from CMIE price notices (not re-verified 7 Dec): Prowess ₹2,35,000–2,50,000 a year (₹2.7 lakh from 1 Jan 2027); Prowess dx USD 4,350 a year |
 | **S&P Compustat Global + Snapshot** | Snapshot (point-in-time) is documented for North America since 1987; the Xpressfeed guide names Snapshot North America and Global packages, but no global or India start date is published | Coverage starts at different dates by country; India not published | Includes inactive companies | Yes | Xpressfeed, Snowflake, Databricks | Enterprise licence | Not published: quote. S&P refused our automated download (403); not retried |
 | **NSE Data & Analytics, Corporate Data** | **First-release source.** Exchange filings: results, announcements, corporate actions, results calendar. Whether revisions are kept as versions: ask | All NSE-listed; depth by year: ask | Exchange record | Yes | Data feed | Licensed internal use; SEBI's research data policy is for non-commercial academic use, so our use likely needs the commercial licence | **₹5,00,000 a year (EOD Corporate Data)**; ₹10,60,000 (real-time Corporate Data); + GST; +50% per extra delivery channel (domestic tariff, effective 1 Apr 2026). International real-time Corporate Data: USD 17,500 a year |
 | **BSE corporate data** | First-release source. Historical results, shareholding and corporate actions from 2006 | All BSE-listed | Exchange record | Yes | Data feed | Licensed internal use | Not in the public 2024 tariff sheet: quote |
@@ -69,7 +69,7 @@ before exceptional items, and on ITC also before the associates' share. Details 
    returns, quarterly results since 1990, and bulk extraction.
    - It qualifies as point-in-time only if CMIE confirms historical vintages back to 2013 (or retained
      first-published figures) and announcement dates.
-   - Probably far cheaper than the global vendors. **Prowess dx's academic licence does not fit trading use**; the
+   - Reportedly about ₹2.35–2.7 lakh a year, far cheaper than the global vendors. **Prowess dx's academic licence does not fit trading use**; the
      enquiry asks for the commercial terms.
 3. **S&P Compustat Global + Snapshot.** Point-in-time is documented only for North America; the India Snapshot
    start year is unknown. Consider it only if its quote and sample beat LSEG.
@@ -80,6 +80,9 @@ before exceptional items, and on ITC also before the associates' share. Details 
    for 2019 onwards. It cannot serve 2013–2018 or delisted companies.
 6. **Capitaline.** Not recommended: no point-in-time evidence, and the licence forbids lifting data.
 
+Not on the owner's list, from our 2 Dec notes: **Tapetide** Pro+ (₹10,788 a year) has an `available_from` date per
+period, but offers no programmatic access on its free plan, so it cannot be tested before purchase.
+
 ## Cost
 
 | Item | Type | Cost | Status |
@@ -89,7 +92,7 @@ before exceptional items, and on ITC also before the associates' share. Details 
 | DalalOS Pro | Recurring, a month | **₹699** (annual billing 16% cheaper), taxes included | Published |
 | Capitaline (single user) | Recurring, a year | ₹1,50,000 + GST | List price; not recommended |
 | LSEG Worldscope Point-in-Time | One-time and recurring | — | **Quote requested** (form text drafted) |
-| CMIE Prowess (commercial) | One-time and recurring | — | **Quote requested** (drafted) |
+| CMIE Prowess (commercial) | Recurring, a year | ₹2.35–2.7 lakh, reported, plus GST | **Quote requested** (drafted), including a one-time historical price and vintage depth |
 | S&P Compustat Global Snapshot | One-time and recurring | — | **Quote requested** (form text drafted) |
 | BSE historical corporate data | One-time and recurring | — | **Quote requested** (drafted) |
 
