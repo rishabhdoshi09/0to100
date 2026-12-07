@@ -186,3 +186,31 @@ def test_review_pbo_refuses_unaligned_performance():
     performance = np.column_stack([np.ones(8), [2, 2, 2, 2, *(np.nan,) * 4]])
     with pytest.raises(ValueError):
         harness.probability_of_backtest_overfitting(performance, n_blocks=4)
+
+
+def test_forward_cache_rejects_different_source_with_identical_calendar():
+    returns = _panel(T=12, N=6)
+    factor = returns.assign(value=returns["symbol"].str[1:].astype(float))
+    cached = fe.forward_returns(returns, 2)
+    # Matching source remains reusable.
+    report = fe.evaluate_factor(factor, returns.copy(), 2, forward=cached, min_names=5, n_boot=20)
+    assert report["counts"]["evaluated_rows"] > 0
+
+    for column, value in [("ret", 0.8), ("intraday", -0.2), ("status", "INVALID_PRICE")]:
+        changed = returns.copy()
+        changed.loc[1, column] = value
+        with pytest.raises(ValueError, match="not built"):
+            fe.evaluate_factor(factor, changed, 2, forward=cached, min_names=5, n_boot=20)
+
+    changed = returns.assign(symbol=lambda x: x["symbol"].replace({"S005": "OTHER"}))
+    with pytest.raises(ValueError, match="not built"):
+        fe.evaluate_factor(factor, changed, 2, forward=cached, min_names=5, n_boot=20)
+
+
+def test_forward_cache_fingerprint_rejects_old_unbound_metadata():
+    returns = _panel(T=12, N=6)
+    factor = returns.assign(value=returns["symbol"].str[1:].astype(float))
+    cached = fe.forward_returns(returns, 2)
+    cached.attrs.pop("panel_sha256", None)
+    with pytest.raises(ValueError, match="not built"):
+        fe.evaluate_factor(factor, returns, 2, forward=cached, min_names=5, n_boot=20)

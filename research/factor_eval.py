@@ -107,13 +107,33 @@ def forward_returns(returns: pd.DataFrame, horizon: int) -> pd.DataFrame:
                         "fwd_status": reason.ravel()})
     present = r[["date", "symbol"]]
     out = out.merge(present, on=["date", "symbol"], how="inner")
-    out.attrs.update(horizon=int(horizon), calendar_sha256=_calendar_sha(dates))
+    out.attrs.update(horizon=int(horizon), calendar_sha256=_calendar_sha(dates),
+                     panel_sha256=_panel_sha(returns))
     return out
 
 
 def _calendar_sha(dates) -> str:
     import hashlib
     return hashlib.sha256("|".join(str(pd.Timestamp(d).date()) for d in dates).encode()).hexdigest()
+
+
+def _panel_sha(returns: pd.DataFrame) -> str:
+    """Bind cached labels to their ordered source rows, not just the calendar.
+
+    Hash bounded chunks to avoid allocating a second full-size panel. Row order
+    is intentionally part of the identity: an ambiguous cache is recomputed.
+    This is an accidental-mismatch guard, not an authentication mechanism.
+    """
+    import hashlib
+
+    columns = ["date", "symbol", "ret", "intraday", "status"]
+    digest = hashlib.sha256(b"factor-forward-source-v1\0")
+    for start in range(0, len(returns), 50_000):
+        chunk = returns.iloc[start:start + 50_000][columns]
+        chunk = chunk.assign(date=pd.to_datetime(chunk["date"]).astype("datetime64[ns]"))
+        row_hashes = pd.util.hash_pandas_object(chunk, index=False)
+        digest.update(row_hashes.to_numpy(dtype="<u8").tobytes())
+    return digest.hexdigest()
 
 
 def overlap_robust(series: pd.Series, ordinal: dict, horizon: int) -> dict:
@@ -177,8 +197,10 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
     sessions = np.array(sorted(pd.to_datetime(returns["date"]).astype("datetime64[ns]").unique()), dtype="datetime64[ns]")
     if forward is None:
         fw = forward_returns(returns, horizon)
-    else:                                   # QT-05: a cache must be for THIS panel calendar and horizon
-        if forward.attrs.get("horizon") != int(horizon) or forward.attrs.get("calendar_sha256") != _calendar_sha(sessions):
+    else:                                   # QT-05: a cache must be for THIS panel and horizon
+        if (forward.attrs.get("horizon") != int(horizon)
+                or forward.attrs.get("calendar_sha256") != _calendar_sha(sessions)
+                or forward.attrs.get("panel_sha256") != _panel_sha(returns)):
             raise ValueError("forward= was not built by forward_returns for this panel and horizon")
         fw = forward
     m = f.merge(fw, on=["date", "symbol"], how="left")
