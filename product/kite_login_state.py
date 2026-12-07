@@ -8,9 +8,11 @@ import os
 import secrets
 import time
 
+from core.atomic_io import atomic_write_text
 from core.runtime_paths import logs_path
 
 TTL_SECONDS = 600
+MAX_LIVE = 50
 _FILE = "security/kite_login_states.json"
 
 
@@ -33,13 +35,9 @@ def _locked(fn):
             now = time.time()
             data = {k: v for k, v in data.items() if v > now}          # expired states are dropped
             result = fn(data, now)
-            tmp = p.with_suffix(".tmp")
-            fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-            with os.fdopen(fd, "w") as fh:
-                json.dump(data, fh)
-                fh.flush()
-                os.fsync(fh.fileno())
-            os.replace(tmp, p)
+            if not p.exists():
+                os.close(os.open(p, os.O_WRONLY | os.O_CREAT, 0o600))   # atomic writer keeps these perms
+            atomic_write_text(p, json.dumps(data))
             return result
         finally:
             fcntl.flock(lock, fcntl.LOCK_UN)
@@ -50,6 +48,8 @@ def issue() -> str:
     state = secrets.token_urlsafe(24)
 
     def add(data, now):
+        for old in sorted(data, key=data.get)[: max(0, len(data) - MAX_LIVE + 1)]:
+            data.pop(old)                      # bounded: the oldest pending logins are dropped first
         data[_digest(state)] = now + TTL_SECONDS
     _locked(add)
     return state

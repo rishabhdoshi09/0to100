@@ -88,3 +88,16 @@ def test_login_redirect_carries_state_and_sets_cookie(tmp_path, monkeypatch):
     r = TestClient(T.app, base_url="https://testserver").get("/api/kite/login", follow_redirects=False)
     assert r.status_code == 307 and "redirect_params=state%3D" in r.headers["location"]
     assert "qt_kite_state=" in r.headers.get("set-cookie", "") and "HttpOnly" in r.headers["set-cookie"]
+
+
+def test_live_states_are_bounded(tmp_path, monkeypatch):
+    import json
+
+    from product import kite_login_state as KS
+
+    monkeypatch.setattr(KS, "_path", lambda: tmp_path / "states.json")
+    first = KS.issue()
+    for _ in range(KS.MAX_LIVE + 5):
+        KS.issue()
+    assert len(json.loads((tmp_path / "states.json").read_text())) == KS.MAX_LIVE
+    assert KS.consume(first) is False

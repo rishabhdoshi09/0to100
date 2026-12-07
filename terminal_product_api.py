@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import json
 import os
+from pathlib import Path
 import threading
 from typing import Any
 
@@ -742,9 +743,34 @@ def research_lab() -> dict[str, Any]:
             {"id": "H-TOM-01", "title": "Turn-of-the-month flow effect (Nifty 50)",
              "prereg": "docs/research/h_tom_01_preregistration.md",
              **_research_lab_study("h_tom_01", ("primary_nifty50", "replication_nifty500"))},
+            {"id": "H-XS-E3-01", "title": "Stock ranking: momentum, composite, ridge, LightGBM · top 30 vs equal-weight (2018–2021)",
+             "prereg": "docs/research/h_xs_e3_01_preregistration.md", **_xs_study("h_xs_e3_01", "models", "dev")},
+            {"id": "H-XS-E3-02", "title": "Confirmation on untouched 2022–2025: 12-1 and residual momentum top 30",
+             "prereg": "docs/research/h_xs_e3_02_preregistration.md", **_xs_study("h_xs_e3_02", "candidates", "")},
         ],
         "shadow": tom_shadow.summary(),
     }
+
+
+def _xs_study(name: str, block: str, window: str) -> dict[str, Any]:
+    root = os.environ.get("QT_UPSTOX_BULK_ROOT", "").strip()
+    path = Path(root) / name / "result.json" if root else None
+    if path is None or not path.exists():
+        return {"status": "NOT_RUN"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "ERROR", "error": f"{type(exc).__name__}: result file unreadable"}
+    variants = {}
+    for k, v in (data.get(block) or {}).items():
+        d = v.get(window) or v
+        variants[k] = {"status": v.get("status"), "dev": {
+            "excess_annualised": d.get("excess_annual"), "information_ratio": d.get("ic_mean"),
+            "holm_p": d.get("holm_p"), "top_cagr": d.get("top_cagr"), "ew_cagr": d.get("ew_cagr"),
+            "top_sharpe": d.get("top_sharpe"), "ew_sharpe": d.get("ew_sharpe"), "p": d.get("p"),
+            "first": d.get("first"), "last": d.get("last")}}
+    return {"run_utc": data.get("run_utc"), "evidence_class": data.get("evidence_class"),
+            "coverage": data.get("coverage"), "variants": variants}
 
 
 @app.get("/api/kite/login")
@@ -783,22 +809,29 @@ def kite_login_callback(request: Request, request_token: str = "", status: str =
 
     token = parse_request_token(request_token)
     cookie = request.cookies.get("qt_kite_state", "")
-    if not state or state != cookie or not kite_login_state.consume(state):
-        return RedirectResponse("/?kite=state_invalid", status_code=303)
+    import hmac
+
+    def _done(where: str):
+        resp = RedirectResponse(where, status_code=303)
+        resp.delete_cookie("qt_kite_state", path="/api/kite")
+        return resp
+
+    if not state or not hmac.compare_digest(state, cookie) or not kite_login_state.consume(state):
+        return _done("/?kite=state_invalid")
     if status.lower() != "success" or not token:
-        return RedirectResponse("/?kite=login_failed", status_code=303)
+        return _done("/?kite=login_failed")
     try:
         persist_access_token(KiteClient().generate_session(token))
     except Exception as exc:
         print(f"[KITE LOGIN] {type(exc).__name__}", flush=True)       # never log the token
-        return RedirectResponse("/?kite=exchange_failed", status_code=303)
+        return _done("/?kite=exchange_failed")
     try:
         from research.autonomy.controls import REFRESH_DATA_NOW, request_control
 
         request_control(REFRESH_DATA_NOW, reason="new Zerodha session persisted by web login")
     except Exception:
         pass
-    return RedirectResponse("/?kite=connected", status_code=303)
+    return _done("/?kite=connected")
 
 
 @app.get("/api/source-permissions")

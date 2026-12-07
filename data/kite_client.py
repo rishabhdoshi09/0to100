@@ -234,13 +234,12 @@ def persist_access_token(access_token: str) -> Path:
             output.append(line)
     if not replaced:
         output.append(f"KITE_ACCESS_TOKEN={access_token}")
-    tmp = _ENV_PATH.with_name(".env.tmp")
-    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(fd, "w", encoding="utf-8") as fh:
-        fh.write("\n".join(output).rstrip() + "\n")
-        fh.flush()
-        os.fsync(fh.fileno())
-    tmp.replace(_ENV_PATH)
+    from core.atomic_io import atomic_write_text
+
+    if not _ENV_PATH.exists():
+        os.close(os.open(_ENV_PATH, os.O_WRONLY | os.O_CREAT, 0o600))
+    os.chmod(_ENV_PATH, 0o600)                      # atomic writer preserves the target's permissions
+    atomic_write_text(_ENV_PATH, "\n".join(output).rstrip() + "\n")
     os.environ.pop("KITE_ACCESS_TOKEN", None)     # the fresh file value must win over a stale process value
     return _ENV_PATH
 

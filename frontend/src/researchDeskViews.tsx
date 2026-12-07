@@ -385,7 +385,9 @@ function studyVerdicts(study: ResearchLabStudy): { label: string; status: string
         const d = row.dev || {}
         const detail = d.delta_sharpe !== undefined
           ? `ΔSharpe ${num(d.delta_sharpe)} · Holm p ${num(d.holm_p, 3)} · max DD ${pct(d.timed?.max_drawdown, 0)} vs ${pct(d.hold?.max_drawdown, 0)} · CAGR ${pct(d.timed?.cagr, 1)} vs ${pct(d.hold?.cagr, 1)}`
-          : `excess ${pct(d.excess_annualised, 1)}/yr · IR ${num(d.information_ratio)} · Holm p ${num(d.holm_p, 3)}`
+          : d.top_cagr !== undefined
+            ? `excess ${pct(d.excess_annualised, 1)}/yr vs equal-weight · rank IC ${num(d.information_ratio, 3)} · p ${num(d.p, 3)} · Holm p ${num(d.holm_p, 3)} · top-30 CAGR ${pct(d.top_cagr, 1)} (Sharpe ${num(d.top_sharpe)}) vs ${pct(d.ew_cagr, 1)} (${num(d.ew_sharpe)}) · ${d.first ?? ''}→${d.last ?? ''}`
+            : `excess ${pct(d.excess_annualised, 1)}/yr · IR ${num(d.information_ratio)} · Holm p ${num(d.holm_p, 3)}`
         rows.push({ label: `${name} · ${k}`, status: row.status || 'UNKNOWN', detail })
       })
       return

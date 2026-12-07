@@ -45,3 +45,10 @@ P2: remove legacy_app.py, ui/, fintel/, ems/, simulator/ with their tests; Educa
 - Secrets KITE_API_KEY / KITE_API_SECRET set; /api/kite/login → Kite; /api/kite/callback persists KITE_ACCESS_TOKEN atomically (0600) to /app/.env and requests REFRESH_DATA_NOW
 - Owner must set the Kite app redirect URL to <preview>/api/kite/callback; login is daily (token expires ~6 AM IST)
 - Today page Zerodha tile: "Connect Zerodha" link (data-testid=kite-connect-button)
+
+## Cycle E3-2 (7 Dec 2026, full-commitment alpha directive)
+- Upstox equity panel acquired: 2,804 live NSE EQ keys → 2,315 served, 2016–2025-10, /root/qt_upstox (QT_UPSTOX_BULK_ROOT; declared bulk root)
+- H-XS-E3-01 (dev 2018–21: momentum/composite/ridge/LightGBM) FAIL; H-XS-E3-02 (confirm 2022–25 momentum) FAIL
+- Kite login hardened: single-use 10-min state via redirect_params + httponly cookie, constant-time compare, bounded store
+- Docs: e3_research_cycle_2, e3_root_cause_ranking, H-XS preregs; Research Lab shows H-XS studies
+- Next: D2 decision or licensed survivorship-free data → momentum on 20y; crash-protected momentum prereg; owner Zerodha login for forward paper

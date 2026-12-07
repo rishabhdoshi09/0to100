@@ -232,3 +232,5 @@ date (±1 calendar day).
 | H-TS-01 trend-following market exposure | **FAIL** (holdout not opened) | `e3_research_cycle_1_2026-12-07.md` |
 | H-SR-01 sector-index momentum rotation | **FAIL** (holdout not opened) | same |
 | H-TOM-01 turn-of-the-month flow effect | **PASS** by the registered rule; holdout weak (p 0.054) and decaying, so forward shadow only | same; ledger `research/tom_shadow.py` |
+| H-XS-E3-01 stock ranking (M1 momentum, M2 composite, M3 ridge, M4 LightGBM), dev 2018–2021 | **FAIL** (M1 Holm p 0.051); ML worse than frozen momentum | `e3_research_cycle_2_2026-12-07.md` |
+| H-XS-E3-02 momentum / residual momentum, confirmatory 2022–2025 (window spent) | **FAIL** (+7.6/+8.1%/yr, p 0.155/0.125; Sharpe ≤ equal-weight) | same |

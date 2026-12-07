@@ -79,14 +79,21 @@ H-TOM-01 turn-of-the-month **PASS** by its rule, but the holdout is weak (p 0.05
 so it runs only as a forward shadow (`research/tom_shadow.py`). Full report:
 `docs/research/e3_research_cycle_1_2026-12-07.md`.
 
+## 5c. Research cycle 2: stock ranking (Upstox panel, 2,315 served NSE stocks)
+
+H-XS-E3-01 (4 models) **FAIL** in development, with frozen momentum the near miss (Holm p 0.051) and the ML
+models worse. H-XS-E3-02 **FAIL** on the untouched 2022–2025 sample (+7.6–8.1%/yr, not significant, Sharpe
+no better than equal-weight). Weak predictive information exists; no established net edge. See
+`docs/research/e3_research_cycle_2_2026-12-07.md` and `e3_root_cause_ranking_2026-12-07.md`.
+
 ## 6. Scorecard (0–10, evidence-only; critical failures not averaged)
 
 | Dimension | Score | Evidence |
 |---|---:|---|
 | Data reliability | 5 | Integrity contracts strong and now permission-enforced; BE/BZ fixed; but no permitted history source is configured, so the product cannot run on real data without owner action. |
 | Research integrity | 9 | Pre-registration, overlap-robust inference, reserve boundary, failed experiments preserved; two statistic defects fixed with an amendment registered. |
-| Demonstrated alpha | 2 | First registered PASS (H-TOM-01) on permitted data, but weak holdout and no forward evidence yet; trade-level −0.111R unchanged. **Still critical.** |
-| Learning effectiveness | 0 | ON vs OFF unmeasured. **Critical.** |
+| Demonstrated alpha | 2 (unchanged; momentum point estimate positive but not significant) | First registered PASS (H-TOM-01) on permitted data, but weak holdout and no forward evidence yet; trade-level −0.111R unchanged. **Still critical.** |
+| Learning effectiveness | 1 | Historical ML vs frozen test done: learned models subtract 9–17 pp/yr; forward ON vs OFF still unmeasured. **Critical.** |
 | Accounting | 6 | PaperBook limits verified on ₹1 cr; two equity engines still share one account. |
 | Risk | 8 | 1% / 10% / 5% enforced and tested; shared equity/F&O ceiling exists. |
 | Autonomy | 5 | Durable scheduler exists; host outages documented; not exercised end-to-end here. |
