@@ -41,6 +41,25 @@ from product.fno_contract_evidence import (
 )
 
 
+DEFAULT_FO_PAPER_CAPITAL = 100_000.0
+
+
+def account_paper_capital() -> float:
+    """The account capital the F&O paper book sizes on (settings.trading_capital).
+
+    Owner 2026-12-03: every paper test runs on one account capital (Rs 1 crore).
+    The F&O book used a hard-coded Rs 1 lakh while the shared 5% ceiling already
+    read settings.trading_capital, so the two disagreed. An unreadable or
+    non-positive setting falls back to DEFAULT_FO_PAPER_CAPITAL.
+    """
+    try:
+        from config import settings
+        value = float(settings.trading_capital)
+    except Exception:
+        return DEFAULT_FO_PAPER_CAPITAL
+    return value if isfinite(value) and value > 0 else DEFAULT_FO_PAPER_CAPITAL
+
+
 def _restore_position(payload: Mapping[str, Any]) -> FoPaperPosition | None:
     allowed = {field.name for field in fields(FoPaperPosition)}
     kwargs = {key: payload[key] for key in allowed if key in payload}

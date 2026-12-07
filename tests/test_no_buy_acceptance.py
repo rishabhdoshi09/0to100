@@ -128,7 +128,10 @@ def test_the_exploration_lane_stays_labelled_and_separate():
     import inspect
     from product import paper_autopilot as PA
     src = inspect.getsource(PA._exploration_pick)
-    assert '"lane": EXPLORATION' in src and "EXPLORATION_RISK_PCT" in src
+    # The lane's risk comes from the exploration setting (default
+    # EXPLORATION_RISK_PCT, never above the 1% rule), not the production risk.
+    assert '"lane": EXPLORATION' in src and "exploration_risk_pct()" in src
+    assert "EXPLORATION_RISK_PCT" in inspect.getsource(PA.exploration_risk_pct)
     assert PA.EXPLORATION not in PA.ELIGIBLE_TIERS
 
 

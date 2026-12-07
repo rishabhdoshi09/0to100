@@ -1114,11 +1114,13 @@ class MarketOperationsWorker:
                 )
                 if manage_window:
                     cost_model, cost_model_name = zerodha_nse_option_cost_model_from_env()
+                    from product.fo_paper_runtime import account_paper_capital
                     paper = run_fo_paper_cycle(
                         directional,
                         client=market_client,
                         now_ist=now_ist,
                         allow_new_entries=allow_new_entries,
+                        capital=account_paper_capital(),
                         cost_model=cost_model,
                         cost_model_name=cost_model_name,
                     )

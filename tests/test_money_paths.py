@@ -6190,3 +6190,34 @@ def test_review_one_dp_charge_per_scrip_and_sell_day():
     t = other.mark({"BBB": (100, 111, 99, 110)}, "2026-11-03")[0]
     assert (t.exit_price - t.entry_price) * t.qty - t.pnl == pytest.approx(
         C.india_cash_costs(100, t.exit_price, 25), abs=0.01)              # a lone close still pays DP
+
+
+class TestCroreAccountPaperCapital:
+    """Owner 2026-12-03: all paper testing on one Rs 1 crore account capital.
+
+    The F&O book must size on the same account capital the shared 5% ceiling
+    reads (settings.trading_capital), never a hard-coded Rs 1 lakh; the equity
+    learning lane may be widened but never past the 1% per-trade rule.
+    """
+
+    def test_fo_paper_capital_follows_the_account_setting(self, monkeypatch):
+        from config import settings
+        from product import fo_paper_runtime as FR
+        monkeypatch.setattr(settings, "trading_capital", 10_000_000.0)
+        assert FR.account_paper_capital() == 10_000_000.0
+        for bad in (0.0, -5.0, float("nan"), float("inf")):
+            monkeypatch.setattr(settings, "trading_capital", bad)
+            assert FR.account_paper_capital() == FR.DEFAULT_FO_PAPER_CAPITAL
+
+    def test_market_ops_passes_the_account_capital_to_the_fo_cycle(self):
+        import inspect
+        from operations import market_ops
+        src = inspect.getsource(market_ops)
+        assert "capital=account_paper_capital()" in src
+
+    def test_learning_lane_cannot_exceed_one_percent_risk(self, monkeypatch):
+        from product import paper_autopilot as PA
+        monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "2.0")
+        assert PA.exploration_risk_pct() == PA.EXPLORATION_RISK_PCT
+        monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "1.0")
+        assert PA._risk_pct_for({"exploration_risk_pct": PA.exploration_risk_pct()}) <= 1.0

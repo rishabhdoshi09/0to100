@@ -96,3 +96,65 @@ def test_only_confirmed_shared_empirical_source_counts_as_one_caution():
     assert evaluate(lane=PA.EXPLORATION, empirical_block=True).reason_code == PA.EMPIRICAL_GATE_FAILED
     card["methods"][1].pop("outcome_source")
     assert evaluate(lane=PA.EXPLORATION).reason_code == PA.EMPIRICAL_GATE_FAILED
+
+
+# --- Owner 2026-12-03: "take equity trades in order to learn", Rs 1 crore paper ---
+
+def test_learning_lane_limits_default_to_one_a_day_at_half_risk(monkeypatch):
+    monkeypatch.delenv("QT_PAPER_EXPLORATION_RISK_PCT", raising=False)
+    monkeypatch.delenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", raising=False)
+    assert PA.exploration_risk_pct() == PA.EXPLORATION_RISK_PCT == 0.5
+    assert PA.exploration_max_per_day() == PA.EXPLORATION_MAX_PER_DAY == 1
+
+
+def test_learning_lane_risk_is_configurable_but_never_above_the_one_percent_rule(monkeypatch):
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "1.0")
+    assert PA.exploration_risk_pct() == 1.0
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "0.75")
+    assert PA.exploration_risk_pct() == 0.75
+    for bad in ("1.01", "3", "0", "-1", "nan", "inf", "x", ""):
+        monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", bad)
+        assert PA.exploration_risk_pct() == PA.EXPLORATION_RISK_PCT, bad
+    # and the sizing clamp still holds whatever the card asks for
+    assert PA._risk_pct_for({"exploration_risk_pct": 1.0}) == PA.DEFAULT_RISK_PCT == 1.0
+
+
+def test_learning_lane_daily_quota_is_configurable_within_a_ceiling(monkeypatch):
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", "5")
+    assert PA.exploration_max_per_day() == 5
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", "0")
+    assert PA.exploration_max_per_day() == 0
+    for bad in ("21", "500", "-1", "2.5", "x", ""):
+        monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", bad)
+        assert PA.exploration_max_per_day() == PA.EXPLORATION_MAX_PER_DAY, bad
+
+
+def test_configured_quota_and_risk_reach_the_pick(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", "2")
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "1.0")
+    path = tmp_path / "quota.json"
+    seen = []
+
+    def evaluate(card):
+        seen.append(card)
+        return _enter(card)
+
+    PA._record_exploration("2026-12-03", "A", path=path)
+    pick = PA._exploration_pick([_decision("B")], day="2026-12-03", evaluate=evaluate, path=path)
+    assert pick.symbol == "B" and seen[-1]["exploration_risk_pct"] == 1.0
+    assert "1% risk" in pick.detail
+    PA._record_exploration("2026-12-03", "B", path=path)
+    assert PA._exploration_pick([_decision("C")], day="2026-12-03", evaluate=evaluate, path=path) is None
+
+
+def test_zero_quota_switches_the_lane_off(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", "0")
+    assert PA._exploration_pick([_decision("A")], day="2026-12-03", evaluate=_enter,
+                                path=tmp_path / "x.json") is None
+
+
+def test_commit_time_quota_uses_the_configured_limit():
+    import inspect
+    src = inspect.getsource(PA)
+    assert ">= exploration_max_per_day()" in src
+    assert ">= EXPLORATION_MAX_PER_DAY\n" not in src and ">= EXPLORATION_MAX_PER_DAY:" not in src
