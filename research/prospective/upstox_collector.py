@@ -777,6 +777,45 @@ def _diagnostic(stage: str, exc: BaseException, **extra) -> dict:
             "http_status": getattr(exc, "status", None), **extra}
 
 
+NOT_RECOVERABLE = "NOT_IN_QUOTES_AFTER_DEADLINE"
+
+
+def _reference_probe(source) -> dict:
+    """One quote of the reference index: which sessions its legs are dated (requests counted, not stored).
+
+    Measured 7 Dec: after a four-day host outage the collector re-fetched the full master and every quote
+    batch for two past-deadline dates on every tick (16 requests a tick), although no quote could carry
+    either date any more. The probe answers that question with one request."""
+    from data import upstox_client as U
+    try:
+        data, _prov = source.quotes_ohlc([REFERENCE_KEY])
+    except (U.UpstoxError, U.UpstoxRefused) as exc:
+        return {"requests": 1, "reason": _unavailable("REFERENCE_UNAVAILABLE", exc),
+                "diagnostic": _diagnostic("reference", exc)}
+    item = next((v for v in (data or {}).values()
+                 if isinstance(v, dict) and str(v.get("instrument_token")) == REFERENCE_KEY), None)
+    if item is None:
+        return {"requests": 1, "reason": "REFERENCE_NOT_RETURNED"}
+    legs = {leg: str(_ist_date(item[leg].get("ts"))) for leg in ("live_ohlc", "prev_ohlc")
+            if isinstance(item.get(leg), dict)}
+    return {"requests": 1, "item": item, "legs": legs}
+
+
+def _past_deadline_receipt(store: UpstoxStore, d: date, probe: dict) -> dict | None:
+    """PENDING without a request when the probe shows no quote can be dated ``d``; None means acquire in full.
+
+    Nothing is inferred or filled: the date stays pending until ``finalize_pending`` records it as
+    SESSION_MISSING once a later session is collected (the existing, honest route)."""
+    base = {"date": str(d), "calendar": c.calendar_says(d, store.cv), "requests": 0, "status": "PENDING"}
+    if probe.get("reason"):
+        return {**base, "reason": probe["reason"],
+                **({"diagnostic": probe["diagnostic"]} if probe.get("diagnostic") else {})}
+    if bar_for(probe.get("item") or {}, d) is not None:
+        return None
+    live = (probe.get("legs") or {}).get("live_ohlc") or "UNKNOWN"
+    return {**base, "reason": f"{NOT_RECOVERABLE}:LIVE_{live}"}
+
+
 def acquire(store: UpstoxStore, d: date, source, now: datetime) -> dict:
     """Fetch and judge one date. Returns the (possibly final) source receipt."""
     from data import upstox_client as U
@@ -1327,6 +1366,7 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
     now = now or datetime.now(IST)
     report = {"tick_at": now.isoformat(), "fetched": [], "frozen": [], "missed": [], "matured": [], "pending": [],
               "errors": [], "requests": 0}
+    blocking: list[str] = []          # pending dates that hold upkeep back (an unrecoverable one never does)
     with c.tick_lock(root):
         store.recover_chain()
         free = c.free_bytes(root)
@@ -1334,13 +1374,26 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
         if free < min_free_bytes:
             report["errors"].append("DISK_FLOOR: intake stopped")
         else:
+            probe: dict | None = None
             for d in due_dates(store, now)[:MAX_DATES_PER_TICK]:
-                rec = acquire(store, d, source, now)
+                if now >= c.freeze_deadline(d, store.cv) and c.calendar_says(d, store.cv) != "HOLIDAY":
+                    # Bounded recovery (7 Dec): a date past its deadline is fetched in full only while the
+                    # reference quote still carries a bar dated it. One reference quote per tick answers
+                    # every such date; it is a gate, never evidence, so nothing of it is stored.
+                    if probe is None:
+                        probe = _reference_probe(source)
+                        report["requests"] += probe["requests"]
+                        report["probe"] = {k: v for k, v in probe.items() if k != "item"}
+                    rec = _past_deadline_receipt(store, d, probe) or acquire(store, d, source, now)
+                else:
+                    rec = acquire(store, d, source, now)
                 report["requests"] += rec.get("requests", 0)
                 if rec["status"] == "PENDING":
                     final = c.finalize_pending(store, d, now, store.cv)
                     if final is None:
                         report["pending"].append(f"{d}:{rec.get('reason')}")
+                        if not str(rec.get("reason") or "").startswith(NOT_RECOVERABLE):
+                            blocking.append(str(d))
                         if rec.get("diagnostic"):
                             report.setdefault("diagnostics", []).append({"date": str(d), **rec["diagnostic"]})
                         if now < c.freeze_deadline(d, store.cv):
@@ -1432,7 +1485,9 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
                 report["errors"].append(f"SHADOW: {type(exc).__name__}: {str(exc)[:160]}")
         # Upkeep runs only after every due freeze is committed, and never close to an open deadline.
         open_deadlines = [dl for dl in _open_deadlines(store, now) if dl - now < c.OPTIONAL_DEADLINE_MARGIN]
-        if free >= min_free_bytes and not open_deadlines and not report["pending"]:
+        # A date proven unrecoverable (past its deadline, absent from every quote leg) cannot change by
+        # waiting, so it no longer stops the official-close window, reference checks and CA lists (7 Dec).
+        if free >= min_free_bytes and not open_deadlines and not blocking:
             official = capture_official(store, source, now, budget=OFFICIAL_BUDGET)
             report["official"] = official
             report["requests"] += sum(o.get("requests", 0) for o in official)
