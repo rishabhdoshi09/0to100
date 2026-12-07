@@ -1484,7 +1484,10 @@ def tick(root, *, source=None, now: datetime | None = None, ephemeral_test=False
             except Exception as exc:
                 report["errors"].append(f"SHADOW: {type(exc).__name__}: {str(exc)[:160]}")
         # Upkeep runs only after every due freeze is committed, and never close to an open deadline.
-        open_deadlines = [dl for dl in _open_deadlines(store, now) if dl - now < c.OPTIONAL_DEADLINE_MARGIN]
+        # A deadline already passed is not open: counting it (negative < margin) kept upkeep off for as long
+        # as any past-deadline date stayed pending (7 Dec, measured on a copy of the live root).
+        open_deadlines = [dl for dl in _open_deadlines(store, now)
+                          if now <= dl and dl - now < c.OPTIONAL_DEADLINE_MARGIN]
         # A date proven unrecoverable (past its deadline, absent from every quote leg) cannot change by
         # waiting, so it no longer stops the official-close window, reference checks and CA lists (7 Dec).
         if free >= min_free_bytes and not open_deadlines and not blocking:

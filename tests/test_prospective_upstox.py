@@ -977,15 +977,18 @@ def test_past_deadline_dates_cost_one_reference_request_then_finalize_missing(tm
     run(root, PROSPECTIVE[:2], clock)
     slept = PROSPECTIVE[2:4]                       # the host was asleep for both evenings
     back = PROSPECTIVE[4]
-    raw_before = sorted(p.name for p in (root / "raw").rglob("*") if p.is_file())
+    raw_before = sorted(p.name for p in (root / "raw" / "quotes").rglob("*") if p.is_file())
 
     clock.t = datetime.combine(back, time(14, 30), IST)       # host back during the next-but-one session
     src = _NoPrevLeg(clock)
     rep = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0)
-    assert src.calls == [("quotes", 1)] and rep["requests"] == 1
+    assert src.calls[0] == ("quotes", 1) and "master" not in src.calls
+    assert [c for c in src.calls if isinstance(c, tuple) and c[0] == "quotes"] == [("quotes", 1)]
     assert rep["pending"] == [f"{d}:NOT_IN_QUOTES_AFTER_DEADLINE:LIVE_{back}" for d in slept]
+    assert "corporate_actions" in rep and "official" in rep     # unrecoverable dates no longer stop upkeep
     assert rep["probe"]["legs"] == {"live_ohlc": str(back)} and "item" not in rep["probe"]
-    assert sorted(p.name for p in (root / "raw").rglob("*") if p.is_file()) == raw_before     # a gate, not evidence
+    assert not (set(p.name for p in (root / "raw" / "quotes").rglob("*") if p.is_file())
+                - set(raw_before))                                     # the probe is a gate, never stored
     assert not any((root / "receipts/source" / f"{d}.json").exists() for d in slept)
 
     clock.t = evening(back)                                    # the evening acquisition is unchanged
@@ -1026,6 +1029,7 @@ def test_a_reference_probe_failure_is_classified_and_costs_one_request(tmp_path)
     rep = X.tick(root, source=src, now=clock.t, ephemeral_test=True, min_free_bytes=0)
     assert rep["requests"] == 1 and src.calls == [("quotes", 1)]
     assert rep["pending"] == [f"{d}:REFERENCE_UNAVAILABLE:TRANSPORT:DNS" for d in slept]
+    assert "corporate_actions" not in rep                              # a transport failure still holds upkeep
     assert [x["category"] for x in rep["diagnostics"]] == ["DNS", "DNS"]
 
 
