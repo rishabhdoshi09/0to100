@@ -15,7 +15,7 @@ read. A verdict is reported exactly as the rule gives it.
 | Q5 | Five-session qualification of the Upstox collector (1, 2, 3, 4, 7 Dec) | PASS if every session is SESSION with an on-time FREEZE and shadow, v3 and v4 predictions before 09:15, official-close receipts OK for 1–4 Dec, `verify` ok throughout and every error explained; otherwise FAIL | Sessions 1–2 PASS; 3, 4, 7 Dec scheduled |
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
-| V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | Registered |
+| V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec; rule (2) fails on profit before tax; 3 of 14 companies, stopped by owner redirect; see V1b) |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -224,3 +224,44 @@ date (±1 calendar day).
 - A financial feature may enter the existing walk-forward pipeline historically only under the first verdict, and
   only if every field it uses MATCHES.
 - Under the second verdict it enters only from as-observed snapshots, prospectively.
+
+### V1b: result (7 Dec 2026, about 21:00 IST)
+
+**Verdict by the registered rule: UNSUITABLE.** Rule (2) fails, so neither historical backtesting nor the
+prospective-only route is open to the dataset as a whole. V1 (FAIL) stands unchanged.
+
+**Scope actually tested.** 3 of the registered 14 companies (L&T, Sun Pharma, ITC), consolidated basis. The owner
+redirected the work on 7 Dec to a professional-data procurement evaluation, so the sample stopped there. No
+further BharatStock requests were made for V1b: it reused responses already held from V1, 29 of 60 for the UTC
+day. References were the companies' own results documents from their investor-relations sites. BSE pages refuse
+automated clients, and TCS and Infosys sites returned 403; neither block was circumvented. Documents, hashes and
+the field-level table stay private (`QuantTermResearch/bharatstock-v1b-20261207`).
+
+| Check | Result |
+| --- | --- |
+| (1) `filed_date` vs the document date, ±1 day | 4 of 4 checked periods agree (one at +1 day) |
+| (2) field-periods that MATCH the first release | **48 of 53 (90.6%)**, against the ≥ 98% rule |
+| Revenue, other income, total income, profit, owners' profit, basic EPS | 48 of 48 MATCH, exact to the paisa after ÷ 10^7 |
+| Profit before tax | **0 of 5 match** where the period has exceptional items or an associates' share above the PBT line |
+| (3) Restated field-periods observed | 0. L&T's FY2025 first release equals its FY2025 comparative in the FY2026 results. The point-in-time property is UNVERIFIED |
+| (4) Vendor documentation | Not evidenced. The vendor states its figures are "the values we hold today for those periods, including later corrections, not the numbers as first published". Annual P&L coverage is sparse before FY2022-23, delisted companies are "being added", and the changelog revises historical periods almost daily, including 7 Dec |
+
+**The profit-before-tax defect.** BharatStock's `profit_before_tax` is not the filed PBT:
+- On L&T it equals profit *before exceptional items* and tax in 3 of 3 periods with exceptional items: the New
+  Labour Code charge in the December 2025 quarter, a gain in March 2026, and the FY2026 total.
+- On ITC (March 2026 quarter and FY2026) it equals profit before exceptional items, *less the share of profit of
+  associates and joint ventures*.
+- The vendor documents the field as "as filed" (`exceptional_items` is a separate field), so this DEFINITION
+  difference is not documented. It does not qualify for the rule's exception.
+- It matched only on Sun Pharma, whose exceptional items were nil and whose associates' share sits below PBT.
+
+**Feature admission (registered rule).** No BharatStock field enters the walk-forward pipeline, historically or
+prospectively. For the record, outside the rule: on this small sample, revenue, other income, total income,
+profit, owners' profit and basic EPS were exact to the first release with correct filing dates, and profit before
+tax was not. Admitting those fields would need a new registered test on a larger sample, with restated periods
+observed. Even then, the vendor's own statement keeps any use prospective: as-observed snapshots, with
+`filed_date` plus one session as the availability clock.
+
+**Vendor enquiry.** Sent 7 Dec to support@bharatstockapi.com: per-year coverage FY2013-14 to FY2024-25, delisted
+coverage, restatement policy, retention of first-published values, and a private licence for model training. No
+reply yet. A reply can change (4), not (2).
