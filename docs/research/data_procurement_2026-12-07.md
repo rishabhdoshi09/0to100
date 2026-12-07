@@ -173,3 +173,33 @@ The 2013 start is relaxed for initial research. Integrity, point-in-time accurac
    purchase is the cheapest dataset that passes, and only with the owner's approval.
 4. **Nothing waits on this.** Paper trading, the walk-forward, the learning ON vs OFF test and performance work
    continue on the existing price-based pipeline. Fundamentals enter only after a dataset passes.
+
+## Update, 7 Dec ~20:30 IST: two cheap sources tested, one vendor reply
+
+**DalalOS (V2): UNSUITABLE by its registered rule.** Results register, V2.
+- First release R1 is 52 of 54; one filing was mis-parsed. Delisted coverage is 4 of 20.
+- History is a September 2026 backfill, with no announcement timestamps.
+
+**BharatStock replied on 7 Dec** (support email, summarised):
+- **Coverage:** profit-and-loss coverage from FY2013-14, but on about 1,000–1,600 companies a year until FY2017-18,
+  then about 3,100–5,000. The balance sheet is mostly from FY2022-23 and the cash flow from FY2021-22.
+- **Delisted companies:** 407 held, 368 of them with financials. The vendor says this is "a small part" of the
+  companies that left the market, that no year is complete, and that a backtest over its universe is not free of
+  survivorship bias.
+- **Values and versions:** one value per period, taken from that period's own filing (later comparatives are not
+  applied). Same-period re-filings and corrections are applied in place, with no version history and no
+  changed-on date.
+- **Licence:** training a model needs a separate written Model Training Licence. The Developer plan covers
+  backtesting and evaluation only.
+- None of this changes V1/V1b. It confirms that test (4) is not evidenced.
+
+**What the two cheap tests established:**
+- Both cheap API vendors take each period's value from that period's own filing, which is the right
+  point-in-time construction. Neither, however, holds delisted companies.
+- Survivorship is therefore the binding constraint. At least about 12% of NSE names alive since April 2018 have
+  since disappeared, including large merger targets.
+- The minimum sufficient dataset must include delisted companies. Among the candidates, only **CMIE Prowess**
+  ("no deliberate survival bias") and **LSEG Worldscope** (45,300 inactive companies) claim that.
+- Exchange corporate data (NSE/BSE) covers delisted companies by construction, but is raw filings.
+- The CMIE, NSE and BSE quotes and samples (requested 7 Dec) are therefore what decides the purchase. Cheaper
+  sources cannot fix survivorship.
