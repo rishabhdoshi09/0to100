@@ -147,7 +147,7 @@ through its point-in-time dates, plus one session.
 - DalalOS OpenAPI: https://mcp.dalalos.in/v1/openapi.json
 - BharatStock: results register V1 and V1b (`docs/research/results_register_2026-12.md`)
 
-## Strategy update (owner, 7 Dec ~20:00 IST): minimum sufficient dataset at reasonable cost
+## Strategy update (owner, 7 Dec ~19:50 IST): minimum sufficient dataset at reasonable cost
 
 The 2013 start is relaxed for initial research. Integrity, point-in-time accuracy and licensing are not.
 
@@ -163,7 +163,7 @@ The 2013 start is relaxed for initial research. Integrity, point-in-time accurac
 2. **Institutional quotes ask for one-time historical bulk purchases first,** with perpetual local retention, for
    FY2018-19 onwards and FY2013-14 onwards. They also ask for individual-researcher pricing and a representative
    sample of active, delisted and restated companies.
-   - **Sent 7 Dec ~20:00 IST** (Gmail, from the owner's account): CMIE (VP Sales), NSE Data & Analytics
+   - **Sent 7 Dec ~19:56 IST** (Gmail, from the owner's account): CMIE (VP Sales), NSE Data & Analytics
      (marketdata@nse.co.in), BSE (datafeed@bseindia.com), DalalOS (hello@dalalos.in).
    - **Need the owner's details on a web form** (drafts ready): LSEG (India sales line +91 22 6180 7525) and S&P
      Global Market Intelligence.

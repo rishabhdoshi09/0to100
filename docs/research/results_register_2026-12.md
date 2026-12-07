@@ -315,7 +315,7 @@ about Dec 2023 cannot be tested on the free plan. They stay UNVERIFIED until the
 `filed_at` plus one session. No look is spent from the 52-look budget until a pre-registered strategy test
 uses them.
 
-### V2: interim (7 Dec 2026, about 20:10 IST): S1 measured, the rest awaits a DalalOS key
+### V2: interim (7 Dec 2026, about 19:57 IST): S1 measured, the rest awaits a DalalOS key
 
 **S1, survivorship exposure.** Frame: BharatStock `/v1/stocks?status=delisted`. 3 requests; 33 of 60 used for
 the UTC day.
