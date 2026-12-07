@@ -186,3 +186,23 @@ def test_review_pbo_refuses_unaligned_performance():
     performance = np.column_stack([np.ones(8), [2, 2, 2, 2, *(np.nan,) * 4]])
     with pytest.raises(ValueError):
         harness.probability_of_backtest_overfitting(performance, n_blocks=4)
+
+
+def test_rank_ic_reranks_only_measurable_pairs_without_promoting_quantiles():
+    """A missing outcome must not distort Spearman or change decision membership."""
+    from scipy.stats import spearmanr
+
+    returns = _panel(T=3, N=6)
+    first, entry, _ = sorted(returns.date.unique())
+    factor = returns[returns.date == first].assign(value=np.arange(6))
+    returns.loc[returns.date == entry, "intraday"] = 0.0
+    for symbol, ret in {"S000": .01, "S002": .04, "S003": .02, "S005": .03}.items():
+        returns.loc[(returns.date == entry) & (returns.symbol == symbol), "intraday"] = ret
+    returns.loc[(returns.date == entry) & returns.symbol.isin(["S001", "S004"]), "status"] = "INVALID_PRICE"
+    report = fe.evaluate_factor(factor, returns, 1, quantiles=2, min_names=5, n_boot=20)
+    expected = spearmanr([0, 2, 3, 5], [.01, .04, .02, .03]).statistic
+    assert report["rank_ic"]["mean"] == pytest.approx(expected)
+    assert report["counts"]["evaluated_rows"] == 4
+    # Quantiles are still based on all six decision-time names.
+    assert report["quantile_mean_forward"]["2"] == pytest.approx(.025)
+    assert report["unmeasured_share_by_quantile"]["2"] == pytest.approx(1 / 3)
