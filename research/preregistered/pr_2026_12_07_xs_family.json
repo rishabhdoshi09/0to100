@@ -1,0 +1,56 @@
+{
+  "id": "PR-2026-12-07-XS8",
+  "title": "Cross-sectional price/volume family of 8 (momentum, sector-relative, sector rotation, volatility-adjusted, trend persistence, illiquidity, turnover trend, regime-conditioned momentum): three chronological stages, research only",
+  "status": "FROZEN",
+  "frozen_on": "2026-12-07",
+  "lane": "RESEARCH_ONLY",
+  "can_create_buy": false,
+  "can_place_orders": false,
+  "owner_directive": "7 Dec 2026: accept that the desk's entry setups have negative net expectancy (walk-forward 7 Dec, 3,705 trades, -0.111R [-0.170, -0.051]); stop tuning them; investigate established cross-sectional hypotheses with registration before evaluation, chronological out-of-sample testing, survivorship controls, realistic execution and multiple-testing correction.",
+  "disclosure": [
+    "Seen before freezing: the desk's breakout setups are negative (walk-forward 7 Dec); 12-1 momentum on Oct 2022-Oct 2025 was NOT_SIGNIFICANT (+0.31%/month net excess, beta 1.18); LOWVOL passed discovery (p 0.049) and failed its held-out year (p 0.70).",
+    "No return of any score in this family has been computed on either panel below. No strategy outcome of any kind has been computed on the 2014-2019 legacy panel (docs/research/legacy_era_validation_2010_2019.md).",
+    "12-1 momentum and low volatility are NOT re-tested here (already spent); 12-1 momentum appears only as a benchmark. The 52-week-high score is excluded (its own frozen prospective test awaits the owner)."
+  ],
+  "data": {
+    "stage_A_discovery": "/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014-bridged-v2 (2014-01-01 .. 2019-09-30; survivorship-aware total returns; rename-bridged entities; 356 terminal series)",
+    "stage_B_validation": "/Volumes/Expansion/QuantTermResearch/panels/full-da58279f-2019-bridged-v3 (2019-10-01 .. 2025-10-31; 571 terminal series)",
+    "stage_C_holdout": "2025-11-01 .. 2026-11-30, built later by research.panel with the reserve guard lifted ONLY for this single look; nothing in it is loaded before stages A and B are committed",
+    "licence_note": "Official NSE archives already held (decision D2 pending). Results are internal research; a re-run on licensed data is required before any external use. Upstox (permitted) is the cross-check route.",
+    "series_note": "Panels are built from the official archives' ordinary-equity rows; a name that leaves the panel inside a window is UNMEASURED and handled by the survivorship stress below."
+  },
+  "universe": {
+    "rule": "at each decision close t: ordinary equity rows (INE ISIN) present at t with an OK return status at t, close >= Rs 20 (traded price), at least 252 sessions of history, ranked by median traded value over sessions t-62..t; the top 500 by that median form the universe (a liquid, Nifty-500-like investable set, chosen point-in-time)",
+    "sector": "scan/sector_heat current sector map; a symbol without a sector (including most delisted names) belongs to one residual group UNKNOWN, never dropped"
+  },
+  "scores": {
+    "notation": "TR = cumulative total-return index from panel 'ret' (status OK); TV = traded value (turnover); c = decision close t; all inputs use sessions <= c only",
+    "F1_MOM_6_1": {"definition": "TR[c-21] / TR[c-126] - 1", "direction": "+", "mechanism": "intermediate-horizon continuation (Jegadeesh-Titman 1993)"},
+    "F2_SECTOR_REL_MOM": {"definition": "F1 minus the median F1 of the same sector group on date c", "direction": "+", "mechanism": "firm-specific (not industry) momentum"},
+    "F3_SECTOR_MOM": {"definition": "median F1 of the stock's sector group on date c (UNKNOWN group gets its own median)", "direction": "+", "mechanism": "industry momentum / sector rotation (Moskowitz-Grinblatt 1999)"},
+    "F4_VOL_ADJ_MOM": {"definition": "F1 / standard deviation of daily 'ret' over sessions c-125..c-21 (at least 80 valid days)", "direction": "+", "mechanism": "risk-adjusted momentum (Barroso-Santa-Clara 2015 style scaling at the stock level)"},
+    "F5_TREND_PERSIST": {"definition": "count of horizons h in {21, 63, 126, 252} with TR[c]/TR[c-h] - 1 > 0 (0..4)", "direction": "+", "mechanism": "multi-horizon trend agreement (time-series momentum, Moskowitz-Ooi-Pedersen 2012)"},
+    "F6_AMIHUD": {"definition": "mean over sessions c-62..c of |ret| / TV (Rs crore), at least 40 valid days", "direction": "+", "mechanism": "illiquidity premium (Amihud 2002), inside the liquid top 500"},
+    "F7_TURNOVER_TREND": {"definition": "ln(mean TV over c-20..c / mean TV over c-125..c)", "direction": "two-sided", "mechanism": "attention / volume shocks (Gervais-Kaniel-Mingelgrin 2001); sign not assumed"},
+    "F8_REGIME_MOM": {"definition": "F1, evaluated only on decision dates when the equal-weight universe TR index is above its 200-session mean at c", "direction": "+", "mechanism": "momentum works in up-markets and crashes after down-markets (Cooper-Gutierrez-Hameed 2004; Daniel-Moskowitz 2016)"}
+  },
+  "evaluation": {
+    "engine": "research.factor_eval.evaluate_factor (unchanged): decision at close t, entry at the NEXT OPEN, exit at the close of t+h; a window with any unmeasurable session is UNMEASURED, never zero",
+    "decision_dates": "every 5th panel session (weekly), first on the 253rd session of the panel",
+    "horizon_sessions": 21,
+    "quantiles": 5,
+    "min_names": 100,
+    "round_trip_cost": 0.0032,
+    "cost_basis": "core.costs round trip 0.22% taxes and fees + 0.10% slippage, charged on top-quintile turnover"
+  },
+  "decision_rule": {
+    "stage_A": "primary statistic: mean daily-sampled rank IC with research.overlap_inference (factor_eval's 'rank_ic_overlap_robust'); one-sided in the registered direction (F7 two-sided); Holm across the 8 at family alpha 0.05. A Holm survivor is NOMINATED only if its top-minus-basket NET mean (non-overlapping) is also > 0. Nothing else is nominated.",
+    "stage_B": "each nominated score is re-tested unchanged on stage B: rank IC one-sided at Holm alpha 0.05 across the nominated set AND top-minus-basket net mean > 0 with one-sided p < 0.05 (non-overlapping). One alpha-ledger look is reserved for stage B (family = nominated set) and its alpha is reported beside the decision.",
+    "stage_C": "each stage-B pass is evaluated ONCE on the holdout: PASS if the top-minus-basket net mean > 0 and the rank IC has the registered sign. No parameter, universe or cost changes between stages.",
+    "independently_validated": "PASS in A, B and C. That is a proposal for an owner-approved paper experiment only, never a BUY, gate, limit or admission change."
+  },
+  "survivorship_stress": "names UNMEASURED in a window (stopped trading, left the panel) are re-entered at the registered terminal assumptions: (i) primary: excluded but counted (factor_eval default); (ii) stress: -50% and -100% for the window; stage-A nomination and stage-B pass also require top-minus-basket net mean > 0 under the -50% stress.",
+  "reported_for_every_score_and_stage": ["rank IC mean, overlap-robust t and p, HAC and non-overlapping diagnostics", "quintile mean forward returns", "top-quintile portfolio: annualised net return, volatility, Sharpe (rf 0 and 6.5%), maximum drawdown, turnover, cost drag", "benchmarks on the same dates: equal-weight universe basket, 12-1 momentum top quintile (simple momentum), cash at 6.5%/yr, Nifty 50 price index (Nifty 500 when a permitted history is held)", "unmeasured share by quintile"],
+  "stopping": "stage A runs once. Stage B runs once, only for nominated scores. Stage C runs once, only for stage-B passes. No re-run with changed parameters; failures are recorded and preserved.",
+  "compute": "8 GB host: one stage at a time, nice 19, only when no other heavy job runs, killed below 400 MB free swap; results written atomically with the spec SHA-256 and the panel integrity SHA-256s"
+}
