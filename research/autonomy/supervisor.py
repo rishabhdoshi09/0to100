@@ -305,8 +305,8 @@ class Supervisor:
                     continue
 
                 retire = False
-                slot_session = self._slot_session_date(key)
-                if slot_session and self._past_session_slot(slot_session, now_ist):
+                slot_session = Supervisor._slot_session_date(key)
+                if slot_session and Supervisor._past_session_slot(slot_session, now_ist):
                     # An intraday slot belongs to its own session. After a host
                     # outage its scan snapshot cannot certify entries, and the
                     # current session's slots manage the open book.
@@ -1758,7 +1758,7 @@ class Supervisor:
         holidays = self.deps.holidays()
         if not SCH.entries_allowed_by_clock(now_ist, holidays):
             return
-        if self._past_session_slot(session_date, now_ist):
+        if Supervisor._past_session_slot(session_date, now_ist):
             # Owner's Mac, 2026-12-07: after a four-day sleep the restart ran
             # a 3 Dec slot's management cycle (18 min, every card blocked)
             # before the login refresh. Today's slots manage the book.
