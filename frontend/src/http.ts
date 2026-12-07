@@ -25,7 +25,7 @@ export async function readJson<T>(response: Response): Promise<T> {
       } catch {
         payload = null
       }
-      if (payload?.code === 'PUBLIC_READ_ONLY' || payload?.code === 'OPERATOR_AUTH_REQUIRED') {
+      if (payload?.code === 'PUBLIC_READ_ONLY' || payload?.code === 'OPERATOR_AUTH_REQUIRED' || payload?.code === 'CROSS_SITE_MUTATION') {
         throw new Error(payload.detail || 'This public QuantTerm view is read-only.')
       }
     }

@@ -90,7 +90,19 @@ Telegram taps remain paper-only (existing tests).
 **Overall: not a profitable system.** Engineering readiness is moderate; trading evidence is zero. Two
 critical dimensions (alpha, learning) are 0, so no average is reported.
 
-## 7. Running it
+## 7. Verification evidence (exact worktree on base `741c40c8`)
+
+| Gate | Result |
+|---|---|
+| CI canonical gate, emulated locally (`scripts/run_ci_local.sh`: 12 shards, fresh interpreter per file, 604 files, 19 min) | 603 pass · 1 FAIL `tests/test_sqlite_index_repair.py` (3 cases) — **pre-existing**: fails identically on the untouched base; the fixture's freelist-damage precondition is not reported by SQLite 3.40.1 in this pod |
+| Terminal UI (`tsc --noEmit`, `vitest` 181 tests, `vite build`, py_compile set) | PASS |
+| Host Migration Gate (`py_compile` + `tests/test_host_install.py --noconftest`, 22 tests) | PASS |
+| Product Acceptance (needs a full local stack + Playwright) | UNVERIFIED here |
+| Dependency Vulnerability Advisory (`pip-audit`) | UNVERIFIED here |
+| GitHub Actions at the final SHA | BLOCKED until the owner pushes the branch |
+| Independent UI/API test agent (`test_reports/iteration_1.json`) | Read endpoints 12/12, all workspaces render honest states; found that preview controls were refused (403 `CROSS_SITE_MUTATION`) → fixed by adding the preview origin to `QT_DESK_ORIGINS` in `backend/.env` |
+
+## 8. Running it
 
 - Emergent preview: backend `backend/server.py` (adapter → `api.app`, runtime under `runtime_data/`,
   egress guard on), frontend `yarn start` (Vite on :3000, `/api` → :8001).
