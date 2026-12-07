@@ -15,6 +15,7 @@ read. A verdict is reported exactly as the rule gives it.
 | Q5 | Five-session qualification of the Upstox collector (1, 2, 3, 4, 7 Dec) | PASS if every session is SESSION with an on-time FREEZE and shadow, v3 and v4 predictions before 09:15, official-close receipts OK for 1–4 Dec, `verify` ok throughout and every error explained; otherwise FAIL | Sessions 1–2 PASS; 3, 4, 7 Dec scheduled |
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
+| V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | Registered |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -165,3 +166,61 @@ raw responses kept privately outside the repository).
 **What would change the verdict:** a reference of FIRST-RELEASE values (the held as-filed XBRL filings, D2) over
 more companies and years, with a pre-registered field mapping. By the registered rule, the paid Developer month
 (D-PIT-1) is not recommended on this evidence.
+
+
+### V1b protocol: BharatStock against first-release filings (registered before testing)
+
+**Registered** 7 Dec 2026, about 19:35 IST, before any V1b reference document or new BharatStock response is read. V1
+(FAIL) is preserved as recorded above; V1b does not replace it.
+
+**Reference (independent, permitted):** each company's own financial-results document for the period, as first
+disseminated: the results filing on BSE, or the identical document on the company's investor-relations site. The
+earliest filing for that period is the first release. Not Upstox, and not the held NSE copies (D2). Every document
+is recorded with URL, sha256, retrieval time and document date; documents stay private.
+
+**Sample:** up to 14 companies across sectors (banks, an NBFC, an insurer, IT, FMCG, auto, pharma, capital goods,
+energy, a December year-end MNC, a mid or small cap), within the free plan's 60 BharatStock requests per day.
+- **Periods:** the annual years FY2025 and FY2026, and the latest quarter.
+- **Basis:** the consolidation basis BharatStock returns.
+
+**Fields:**
+- revenue from operations;
+- other income;
+- total income;
+- profit before tax;
+- profit for the period (total);
+- profit attributable to owners;
+- basic EPS.
+
+**Units:** reconciled to ₹ crore using each document's stated unit; BharatStock rupees ÷ 10^7.
+
+**Classification of each field-period:**
+- **MATCH:** within half a unit of the document's last reported digit, plus 0.01%.
+- **Otherwise:** UNIT, BASIS (consolidated vs standalone), DEFINITION (e.g. revenue including other operating
+  income, or other income inside revenue), PERIOD (year-to-date or six-month vs quarter), RESTATED_CURRENT (equals
+  the later filing's comparative column, not the first release) or UNEXPLAINED.
+
+**Point-in-time test:** wherever a later filing's comparative differs from the first release (a restatement or
+reclassification), record which of the two BharatStock returns. The FY2025 first release (results of about May
+2025) is compared with the FY2025 comparative in the FY2026 results; the latest quarter is compared with its
+"preceding quarter" column where available. `filed_date` is checked against the reference document's dissemination
+date (±1 calendar day).
+
+**Decision rule (fixed now):**
+- **Suitable for historical backtesting** only if all of these hold:
+  1. `filed_date` is within ±1 day of the reference date for ≥ 95% of periods;
+  2. after UNIT and BASIS reconciliation, ≥ 98% of field-periods MATCH the first release (a DEFINITION difference
+     is accepted only if the vendor documents it and it is consistent across companies);
+  3. on restated field-periods, BharatStock returns the first release in ≥ 90%, with at least 5 restated
+     field-periods observed (fewer than 5 = point-in-time property UNVERIFIED);
+  4. the vendor's documentation evidences 2013–2024 coverage including delisted companies, and its restatement
+     policy.
+- **Suitable only for prospective research** if (1) and (2) hold but (3) fails or is UNVERIFIED, or (4) is not
+  evidenced. Values may then be used only as captured going forward (as-observed snapshots), with `filed_date`
+  plus one session as the availability clock.
+- **Unsuitable** if (1) or (2) fails.
+
+**Feature admission:**
+- A financial feature may enter the existing walk-forward pipeline historically only under the first verdict, and
+  only if every field it uses MATCHES.
+- Under the second verdict it enters only from as-observed snapshots, prospectively.
