@@ -90,3 +90,34 @@ swap; 419–713 MB this evening). It gives up at 01:30 if none appears.
 - **F&O outage exit defect:** described in `rejection_outcomes_2026-12-07.md` §4. The fix (advancing holding age
   across sessions inside the replay) is an owner decision and needs a deploy. Keeping the host awake removes the
   cause.
+
+## Data-integrity finding: the live store keeps only the EQ series (measured 7 Dec)
+
+`data/bhavcopy_store.py` keeps only `SERIES == "EQ"` rows. Over the last 497 sessions (Dec 2024 – Dec 2026) of the
+official archives already held:
+- the average session also had 210 BE (trade-for-trade), 31 BZ, 317 SM and 109 ST (SME) rows;
+- **957 symbols traded as EQ and also as BE/BZ.** For them the store drops **99,744 symbol-sessions**, so their
+  history has holes exactly when exchange surveillance moves them;
+- 785 symbols never traded as EQ in the window, 618 of them SME.
+
+**Consequence.** The desk's walk-forward and scans see a series-filtered universe. A trade whose stock moves to
+BE inside its 10-session window becomes unmeasurable and drops out: a survivorship-like hole of unknown sign.
+
+**Panels.** The research panels (`research.panel`, used by XS8) already keep EQ, BE and BZ:
+- the 2014–2019 panel has 147k BE and 14k BZ rows;
+- the 2019–2025 panel has 302k BE and 46k BZ rows.
+
+They do not hold SME.
+
+**Fix.** Keep BE/BZ (and SM/ST, tagged) in the store with a series column. This is a store change that needs the
+owner's approval and a deploy; it is proposed, not applied.
+
+## Research direction (owner, 7 Dec ~20:30 IST)
+
+The negative result for the existing entry setups is accepted and preserved. No further tuning of breakout
+patterns, thresholds, stops or targets without a new hypothesis.
+
+The next work is the registered cross-sectional family **XS8** (results register):
+- frozen `d695f3fd`, amendment A1 `32e228b4`, runner `4d744c81`;
+- three chronological stages on survivorship-aware panels: 2014–2019 discovery, 2019–2025 validation, then the
+  reserved holdout once.
