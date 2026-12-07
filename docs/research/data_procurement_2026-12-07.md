@@ -146,3 +146,30 @@ through its point-in-time dates, plus one session.
 - DalalOS revisions: https://dalalos.in/docs/changes-and-revisions
 - DalalOS OpenAPI: https://mcp.dalalos.in/v1/openapi.json
 - BharatStock: results register V1 and V1b (`docs/research/results_register_2026-12.md`)
+
+## Strategy update (owner, 7 Dec ~20:00 IST): minimum sufficient dataset at reasonable cost
+
+The 2013 start is relaxed for initial research. Integrity, point-in-time accuracy and licensing are not.
+
+1. **Cheapest credible path first: DalalOS from FY2018-19, judged by the registered V2 protocol** (results
+   register).
+   - Survivorship exposure is measured: at least about 12% of names alive since April 2018 have since been
+     delisted, including large merger targets. So DalalOS is acceptable for historical research only if it
+     holds delisted companies' pre-delisting statements (S2 ≥ 90%). Otherwise results carry a survivorship
+     bound and a stress test.
+   - Revision limits are tested on the held first-release documents (R1–R4).
+   - The free plan covers about 3 years. One paid month (₹699, owner approval) would verify the FY2019–FY2023
+     coverage counts.
+2. **Institutional quotes ask for one-time historical bulk purchases first,** with perpetual local retention, for
+   FY2018-19 onwards and FY2013-14 onwards. They also ask for individual-researcher pricing and a representative
+   sample of active, delisted and restated companies.
+   - **Sent 7 Dec ~20:00 IST** (Gmail, from the owner's account): CMIE (VP Sales), NSE Data & Analytics
+     (marketdata@nse.co.in), BSE (datafeed@bseindia.com), DalalOS (hello@dalalos.in).
+   - **Need the owner's details on a web form** (drafts ready): LSEG (India sales line +91 22 6180 7525) and S&P
+     Global Market Intelligence.
+   - Capitaline is not approached (not recommended).
+   - BharatStock was asked on 7 Dec and has not replied.
+3. **Acceptance:** every vendor sample is judged by the same registered rules (V1b/V2) before any purchase. A
+   purchase is the cheapest dataset that passes, and only with the owner's approval.
+4. **Nothing waits on this.** Paper trading, the walk-forward, the learning ON vs OFF test and performance work
+   continue on the existing price-based pipeline. Fundamentals enter only after a dataset passes.
