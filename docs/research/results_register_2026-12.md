@@ -16,7 +16,7 @@ read. A verdict is reported exactly as the rule gives it.
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
 | V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec; rule (2) fails on profit before tax; 3 of 14 companies, stopped by owner redirect; see V1b) |
-| V2 | DalalOS as an affordable research source from FY2018-19 (registered 7 Dec 2026 ~19:55 IST; no DalalOS data endpoint has been called; only its public docs and OpenAPI schema were read) | See "V2 protocol": historical FY2019+ / historical with a survivorship bound / prospective-only / unsuitable by fixed rules | Registered; free-tier run needs the owner's account key |
+| V2 | DalalOS as an affordable research source from FY2018-19 (registered 7 Dec 2026 ~19:55 IST; no DalalOS data endpoint has been called; only its public docs and OpenAPI schema were read) | See "V2 protocol": historical FY2019+ / historical with a survivorship bound / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec ~20:35 IST): R1 96.3% < 98% (one L&T FY2025 filing mis-parsed); S2 4/20 delisted covered; R2, R3 pass; R4 unverified |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -334,3 +334,52 @@ the UTC day.
 **S2, survivorship coverage.** Not run: it needs a DalalOS API key, from the owner's free account. 69 frame
 companies last traded within DalalOS's free 3-year window, so the 20-company sample is feasible on the free
 plan. R1–R4 also wait on the key.
+
+### V2: result (7 Dec 2026, about 20:35 IST): **UNSUITABLE** by the registered rule
+
+**Run.** The owner's free key was verified (HTTP 200). The key was read inside the process and never printed.
+- 10 of 50 monthly REST credits used, under a local cap of 40. One burst hit the free plan's 10-requests-a-minute
+  limit; those calls returned 429, were charged nothing, and were retried with spacing.
+- Raw responses, the request ledger and the scoring stay private
+  (`QuantTermResearch/dalalos-v2-20261207`).
+
+| Test | Result | Rule |
+| --- | --- | --- |
+| R1, first release (the V1b set: L&T, ITC, Sun Pharma, 54 field-periods) | **52 of 54 MATCH, 96.3%** | ≥ 98%: **FAIL** |
+| R2, clocks (8 filings with a dated reference document) | Earliest version's `filed_at` within ±1 day: **8 of 8**. Served `filed_at`: 7 of 8 | ≥ 95%: PASS |
+| R3, provenance | **85 of 85** served periods `as_filed`, parsed from their own filing's BSE XBRL instance | ≥ 95%: PASS |
+| R4, revisions | 150 versions on 36 periods: 36 `original`, 81 `corrected_reparse`, 33 `revised`. The "revised" versions differ from the original by seconds to minutes (another XBRL instance of the same filing); their `changed` lists are parser field gains and losses. **0 company restatements observed** | UNVERIFIED |
+| S2, delisted coverage (20 frame companies, deterministic by ISIN hash, last traded within the free 3-year window) | **4 of 20** have statements before their last NSE trade. 16 are `not_found` by ISIN and by symbol (for example Tata Metaliks, Ujjivan Financial, Tinplate, ISMT, Dhani, Rolta); the same lookup resolves active companies. The 4 found may still be BSE-listed | < 90% |
+
+**Why R1 fails.**
+- Both misses come from **one filing, L&T's FY2025 results** (filed 9 May 2025). There `net_income` carries the
+  owners' profit (₹15,037 crore against the filed total of ₹17,673 crore), and `net_income_owners` is empty.
+- The same filing's Q4 FY2025 quarter has the same defect. Its old XBRL format leaves `pretax_basis`,
+  `exceptional_items` and the owners line empty.
+- Everything else matched exactly to the paisa, including EPS.
+- Profit before tax matched under DalalOS's documented and consistent definition: `pretax_income` is before the
+  associates' share, and the printed line, where the share sits above tax (ITC), is
+  `pretax_income_after_associates`. Under the strict field alone R1 is 50 of 54 (92.6%).
+
+**Point-in-time and look-ahead.**
+- Each period comes from that period's own filing, never from a later comparative, so later restatements do not
+  leak backwards.
+- The served `filed_at` is never earlier than the first filing. For L&T's FY2026 results (approved and filed
+  5 May) it is the 7 May re-filing, which is conservative.
+- `announced_at` is empty on every version checked.
+- **Every historical version is a backfill:** the earliest `first_available_at` is 1 Sep 2026 and
+  `latency_trusted` is false throughout. DalalOS's own as-it-happened record therefore starts in September 2026.
+
+**Survivorship.**
+- Delisted companies are largely absent: 4 of 20 found.
+- With at least about 12% of names since April 2018 gone (S1), any FY2019+ history from DalalOS is
+  survivorship-biased by construction.
+- A paid plan adds history depth, not the missing companies.
+
+**Licence.** Fine for this use: internal research, models, retention after cancelling. It forbids using its
+outputs to build a competing dataset, which is not our use.
+
+**Decision.** The registered rule gives UNSUITABLE (R1). No DalalOS field enters the walk-forward. **One month of
+Pro (₹699) is not recommended:** it buys FY2019–FY2023 depth for a source that failed R1 and lacks most delisted
+companies. The free key is kept; a re-test is possible only under a newly registered protocol after DalalOS fixes
+the parse defect and answers the delisted-coverage question (asked 7 Dec).
