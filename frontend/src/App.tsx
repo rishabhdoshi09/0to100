@@ -607,6 +607,21 @@ function App() {
     'Market Internals',
   ].includes(active)
   const brokerView = brokerIndicator(dashboard.autonomy.broker)
+  const [kiteNotice, setKiteNotice] = useState<{ ok: boolean; text: string } | null>(null)
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search)
+    const result = params.get('kite')
+    if (!result) return
+    const messages: Record<string, { ok: boolean; text: string }> = {
+      connected: { ok: true, text: 'Zerodha connected. Live prices and broker data are refreshing now (live orders stay locked).' },
+      login_failed: { ok: false, text: 'Zerodha login was cancelled or failed. Tap CONNECT ZERODHA to try again.' },
+      exchange_failed: { ok: false, text: 'Zerodha rejected the login. Check that your Kite app redirect URL is this desk’s /api/kite/callback, then try again.' },
+    }
+    setKiteNotice(messages[result] || { ok: false, text: `Zerodha login returned “${result}”.` })
+    params.delete('kite')
+    const rest = params.toString()
+    window.history.replaceState(null, '', `${window.location.pathname}${rest ? `?${rest}` : ''}${window.location.hash}`)
+  }, [])
   const accessView = accessPill(accessMode)
   const connectionBanner = error ? deskRefreshBanner(error, dashboardHasWork(dashboard)) : null
   const activePage = pageMeta(active)
@@ -687,6 +702,12 @@ function App() {
     <div className="terminal-root reco-desk">
       <MarketSidebar active={active} setActive={openPage} dashboard={dashboard} />
       <main className="workspace">
+        {kiteNotice ? (
+          <div className={`kite-notice ${kiteNotice.ok ? 'ok' : 'bad'}`} role="status" data-testid="kite-login-notice">
+            <span>{kiteNotice.text}</span>
+            <button type="button" onClick={() => setKiteNotice(null)} aria-label="Dismiss" data-testid="kite-login-notice-dismiss">×</button>
+          </div>
+        ) : null}
         <header className="topbar">
           <div className="search-box">
             ⌕
@@ -730,7 +751,7 @@ function App() {
               </span>
             ) : (
               <a
-                className={`${brokerView.tone} zerodha-login-pill`}
+                className="zerodha-login-pill"
                 href="/api/kite/login"
                 title="Connect Zerodha: daily login for live prices (read-only; live orders stay locked)"
                 data-testid="zerodha-login-pill"
