@@ -16,6 +16,7 @@ read. A verdict is reported exactly as the rule gives it.
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
 | V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
 | V1b | BharatStock against FIRST-RELEASE company filings (registered 7 Dec 2026 ~19:35 IST, before any V1b data is read; V1 above stands unchanged) | See "V1b protocol": historical-backtest / prospective-only / unsuitable by fixed rules | **UNSUITABLE** (7 Dec; rule (2) fails on profit before tax; 3 of 14 companies, stopped by owner redirect; see V1b) |
+| V2 | DalalOS as an affordable research source from FY2018-19 (registered 7 Dec 2026 ~20:05 IST; no DalalOS data endpoint has been called; only its public docs and OpenAPI schema were read) | See "V2 protocol": historical FY2019+ / historical with a survivorship bound / prospective-only / unsuitable by fixed rules | Registered; free-tier run needs the owner's account key |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -225,7 +226,7 @@ date (±1 calendar day).
   only if every field it uses MATCHES.
 - Under the second verdict it enters only from as-observed snapshots, prospectively.
 
-### V1b: result (7 Dec 2026, about 21:00 IST)
+### V1b: result (7 Dec 2026, about 19:40 IST)
 
 **Verdict by the registered rule: UNSUITABLE.** Rule (2) fails, so neither historical backtesting nor the
 prospective-only route is open to the dataset as a whole. V1 (FAIL) stands unchanged.
@@ -265,3 +266,51 @@ observed. Even then, the vendor's own statement keeps any use prospective: as-ob
 **Vendor enquiry.** Sent 7 Dec to support@bharatstockapi.com: per-year coverage FY2013-14 to FY2024-25, delisted
 coverage, restatement policy, retention of first-published values, and a private licence for model training. No
 reply yet. A reply can change (4), not (2).
+
+### V2 protocol: DalalOS from FY2018-19 (registered before testing)
+
+**Context.** On 7 Dec the owner relaxed the mandatory 2013 start for initial research, and kept integrity,
+point-in-time accuracy and licensing non-negotiable. DalalOS documents statements parsed from each period's own
+exchange XBRL filing (`source_document_url`), a version ledger (`original` / `revised` / `corrected_reparse`),
+the exchange `filed_at` and `announced_at`, and its own `first_available_at` and `latency_trusted`. It
+documents no handling of delisted companies. Its terms permit internal research, models and permanent local
+retention.
+
+**Budget.** Free plan only: 50 REST credits a month, 3 years of history. No purchase. Coverage claims before
+about Dec 2023 cannot be tested on the free plan. They stay UNVERIFIED until the owner approves one paid month.
+
+**Tests.**
+- **R1, first release:** the 53 V1b field-periods (L&T, ITC, Sun Pharma; FY2025 to Q2 FY2027) against the same
+  private first-release documents, with the same MATCH rule (half a unit of the last digit + 0.01%). Profit
+  before tax is the filed figure after exceptional items. Requirement: ≥ 98% MATCH.
+- **R2, clocks:** `filed_at` or `announced_at` within ±1 day of the document's dissemination date on every
+  checked period. Requirement: ≥ 95%.
+- **R3, provenance:** among returned periods, the share with `derivation_method: reported` and a
+  `source_document_url` for that period's own filing. Requirement: ≥ 95%. Derived periods (a year less nine
+  months) are excluded from features.
+- **R4, revisions:** the versions route for the sampled companies. Record the share of periods with more than one
+  version, and classify each as `revised` or `corrected_reparse`. Whether a later filing's *comparative* column
+  is recorded is answered by the vendor or by an observed case. Fewer than 5 restated field-periods observed
+  makes the restatement property UNVERIFIED. This limits the verdict but does not fail it, because each period's
+  values come from its own filing.
+- **S1, survivorship exposure:** an independent sample frame of delisted companies, BharatStock
+  `/v1/stocks?status=delisted` (its own completeness caveat stated). It is counted by year of last trade from
+  FY2018-19, by exchange. This gives the share of the FY2018-19 to FY2026-27 universe that later disappeared.
+- **S2, survivorship coverage:** up to 20 companies from that frame, last traded within DalalOS's free 3-year
+  window, queried on DalalOS. Measured: the share with statements for the periods before delisting.
+
+**Decision rule (fixed now).**
+- **Unsuitable** if R1 or R2 fails.
+- **Prospective only** if R1 and R2 pass but R3 fails. Values are then captured going forward as-observed, with
+  `filed_at` plus one session as the availability clock.
+- **Historical research FY2019+** if R1, R2 and R3 pass and S2 ≥ 90%.
+- **Historical research with a survivorship bound** if R1, R2 and R3 pass and S2 < 90%. Every historical result
+  then reports the share of universe-periods lacking fundamentals because the company later delisted. It also
+  reports a stress result with those firm-periods entered at the delisting outcome (last traded price, or −100%
+  where none). A result whose sign flips under the stress is INCONCLUSIVE.
+- **Any historical verdict** stays conditional on the paid-month coverage check (FY2019–FY2023 counts per fiscal
+  year) before features enter the walk-forward. Until then features enter only prospectively.
+
+**Feature admission.** A feature enters the existing walk-forward only from fields that MATCH in R1, at
+`filed_at` plus one session. No look is spent from the 52-look budget until a pre-registered strategy test
+uses them.
