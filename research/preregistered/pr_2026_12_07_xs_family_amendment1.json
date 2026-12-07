@@ -1,0 +1,8 @@
+{
+  "id": "PR-2026-12-07-XS8-A1",
+  "amends": "PR-2026-12-07-XS8 (sha256 9d298ca0c1ccfa8c09d7b49a2f86e92ee20f10af4db149ea84897f841e9be749)",
+  "registered": "2026-12-07, about 20:45 IST, before ANY score of the family has been computed on any panel",
+  "change": "evaluation.decision_dates: 'every 5th panel session (weekly)' becomes 'every panel session from the 253rd on (daily)'. Nothing else changes.",
+  "reason": "research.factor_eval.evaluate_factor (the registered, unchanged engine) takes its non-overlapping subsample and its turnover as dates[::horizon] of the FACTOR dates. With weekly factor dates and horizon 21 that would be one rebalance every 105 sessions (about 13 periods in stage A) and a turnover measured 105 sessions apart, contradicting the registered 21-session holding. With daily factor dates the engine's non-overlapping subsample is exactly a 21-session rebalance, and its primary rank-IC test (research.overlap_inference) is built for daily, overlapping IC series. Found while reading the engine's code, not from any result.",
+  "effect_on_inference": "none on the decision rule; the overlap-robust test accounts for the overlap of daily 21-session labels"
+}
