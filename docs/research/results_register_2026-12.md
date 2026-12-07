@@ -224,3 +224,11 @@ date (±1 calendar day).
 - A financial feature may enter the existing walk-forward pipeline historically only under the first verdict, and
   only if every field it uses MATCHES.
 - Under the second verdict it enters only from as-observed snapshots, prospectively.
+
+## E3 research cycle 1 (7 Dec 2026): registered before data, one look each
+
+| Id | Verdict | Report |
+|---|---|---|
+| H-TS-01 trend-following market exposure | **FAIL** (holdout not opened) | `e3_research_cycle_1_2026-12-07.md` |
+| H-SR-01 sector-index momentum rotation | **FAIL** (holdout not opened) | same |
+| H-TOM-01 turn-of-the-month flow effect | **PASS** by the registered rule; holdout weak (p 0.054) and decaying, so forward shadow only | same; ledger `research/tom_shadow.py` |

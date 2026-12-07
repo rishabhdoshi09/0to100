@@ -1971,6 +1971,32 @@ export type SourcePermissionsStatus = {
   sources: SourcePermission[]
 }
 
+export type ResearchLabStudy = {
+  id: string
+  title: string
+  prereg: string
+  status?: string
+  run_utc?: string
+  [key: string]: unknown
+}
+
+export type ResearchLab = {
+  schema_version: number
+  studies: ResearchLabStudy[]
+  shadow: {
+    evidence_class: string
+    n_settled: number
+    mean_net: number | null
+    hit_rate: number | null
+    claim: string
+    registered: { window_id: string; entry_date: string; exit_date: string }[]
+    settled: { window_id: string; net: number; prediction_correct: boolean }[]
+  }
+}
+
+export const fetchResearchLab = (): Promise<ResearchLab> =>
+  request('/api/research-lab', { headers: { Accept: 'application/json' } })
+
 export const fetchSourcePermissions = (): Promise<SourcePermissionsStatus> =>
   request('/api/source-permissions', { headers: { Accept: 'application/json' } })
 

@@ -7,6 +7,7 @@ Run Uvicorn with ``terminal_product_api:app`` so the original endpoints remain u
 """
 from __future__ import annotations
 
+import json
 import os
 import threading
 from typing import Any
@@ -18,7 +19,7 @@ from product.institutional_readiness import build_institutional_readiness
 from product.observer_api import install as install_observer_api, observer_payload
 from product.product_readiness import build_product_readiness
 from product.stock_workspace import build_stock_workspace, clean_symbol
-from core.runtime_paths import logs_dir
+from core.runtime_paths import logs_dir, runtime_root
 
 app = core.app
 app.version = "0.11.0"
@@ -595,6 +596,29 @@ _startup_bootstrap_lock = threading.Lock()
 _startup_bootstrap_thread: threading.Thread | None = None
 
 
+def _tom_shadow_worker() -> None:
+    """Idempotent: register the next H-TOM-01 window before its entry, settle closed ones (every 6 h)."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from research import tom_shadow
+
+    while True:
+        try:
+            today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+            tom_shadow.run(today)
+        except Exception as exc:  # durable retry on the next tick; never crashes the API
+            print(f"[TOM SHADOW] {type(exc).__name__}: {str(exc)[:160]}", flush=True)
+        time.sleep(6 * 3600)
+
+
+@app.on_event("startup")
+def _tom_shadow_startup() -> None:
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("QT_TOM_SHADOW") != "1":
+        return
+    threading.Thread(target=_tom_shadow_worker, name="tom-shadow", daemon=True).start()
+
+
 @app.on_event("startup")
 def _product_startup() -> None:
     """Serve the desk before slow cache/freshness work queues its first data lane."""
@@ -684,6 +708,40 @@ def forward_evidence_board() -> dict[str, Any]:
         return build_forward_evidence_board(book=book)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Forward evidence failed: {exc}") from exc
+
+
+def _research_lab_study(name: str, keys: tuple[str, ...]) -> dict[str, Any]:
+    path = runtime_root() / "research" / name / "result.json"
+    if not path.exists():
+        return {"status": "NOT_RUN"}
+    data = json.loads(path.read_text(encoding="utf-8"))
+    out: dict[str, Any] = {"run_utc": data.get("run_utc"), "evidence_class": data.get("evidence_class")}
+    for k in keys:
+        if k in data:
+            out[k] = data[k]
+    return out
+
+
+@app.get("/api/research-lab")
+def research_lab() -> dict[str, Any]:
+    """Pre-registered studies on permitted data, their verdicts, and the forward shadow ledger."""
+    from research import tom_shadow
+
+    return {
+        "schema_version": 1,
+        "studies": [
+            {"id": "H-TS-01", "title": "Trend-following market exposure (Nifty 500, 100/150/200-session SMA)",
+             "prereg": "docs/research/h_ts_01_preregistration.md",
+             **_research_lab_study("h_ts_01", ("primary_nifty500", "replication_nifty50", "coverage"))},
+            {"id": "H-SR-01", "title": "Sector-index momentum rotation (top 3 of 10, 3/6/12-month)",
+             "prereg": "docs/research/h_sr_01_preregistration.md",
+             **_research_lab_study("h_sr_01", ("variants", "holm_dev", "served", "coverage"))},
+            {"id": "H-TOM-01", "title": "Turn-of-the-month flow effect (Nifty 50)",
+             "prereg": "docs/research/h_tom_01_preregistration.md",
+             **_research_lab_study("h_tom_01", ("primary_nifty50", "replication_nifty500"))},
+        ],
+        "shadow": tom_shadow.summary(),
+    }
 
 
 @app.get("/api/source-permissions")

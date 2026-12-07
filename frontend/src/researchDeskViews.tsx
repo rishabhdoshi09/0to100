@@ -10,6 +10,7 @@ import {
   fetchStrategyCatalog,
   fetchSystemHealthContract,
   fetchSourcePermissions,
+  fetchResearchLab,
   runHistoricalReplayNow,
   setAutonomousLearning,
   simulatePastDecision,
@@ -26,6 +27,8 @@ import {
   type StrategyCatalog,
   type SystemHealthContract,
   type SourcePermissionsStatus,
+  type ResearchLab,
+  type ResearchLabStudy,
 } from './productApi'
 import { compactDateTime } from './format'
 import { sendControl } from './api'
@@ -370,6 +373,79 @@ function ResearchDirectorPanel({ data }: { data: ResearchDirectorStatus | null }
   )
 }
 
+const pct = (x: unknown, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : '—')
+const num = (x: unknown, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(d) : '—')
+
+function studyVerdicts(study: ResearchLabStudy): { label: string; status: string; detail: string }[] {
+  const rows: { label: string; status: string; detail: string }[] = []
+  const block = (name: string, b: unknown) => {
+    const v = (b as { variants?: Record<string, { status?: string; dev?: Record<string, any> }> })?.variants
+    if (v) {
+      Object.entries(v).forEach(([k, row]) => {
+        const d = row.dev || {}
+        const detail = d.delta_sharpe !== undefined
+          ? `ΔSharpe ${num(d.delta_sharpe)} · Holm p ${num(d.holm_p, 3)} · max DD ${pct(d.timed?.max_drawdown, 0)} vs ${pct(d.hold?.max_drawdown, 0)} · CAGR ${pct(d.timed?.cagr, 1)} vs ${pct(d.hold?.cagr, 1)}`
+          : `excess ${pct(d.excess_annualised, 1)}/yr · IR ${num(d.information_ratio)} · Holm p ${num(d.holm_p, 3)}`
+        rows.push({ label: `${name} · ${k}`, status: row.status || 'UNKNOWN', detail })
+      })
+      return
+    }
+    const t = b as { status?: string; dev?: Record<string, any>; holdout?: Record<string, any> }
+    if (t?.status) {
+      const h = t.holdout
+      rows.push({ label: name, status: t.status,
+        detail: `dev ${pct(t.dev?.mean_window_net)}/window (p ${num(t.dev?.p_window, 3)})` +
+          (h ? ` · holdout ${pct(h.mean_window_net)}/window (p ${num(h.p_window, 3)}), TOM-only CAGR ${pct(h.tom_book?.cagr, 1)} vs buy-hold ${pct(h.buy_hold?.cagr, 1)}` : '') })
+    }
+  }
+  if (study.variants) block('development', study)
+  ;['primary_nifty500', 'replication_nifty50', 'primary_nifty50', 'replication_nifty500'].forEach((k) => { if (study[k]) block(k.replace('_', ' '), study[k]) })
+  return rows
+}
+
+function ResearchLabPanel() {
+  const [data, setData] = useState<ResearchLab | null>(null)
+  const [error, setError] = useState('')
+  const load = () => {
+    fetchResearchLab()
+      .then((payload) => { setData(payload); setError('') })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Research lab unavailable'))
+  }
+  useEffect(() => { load() }, [])
+  return (
+    <Panel title="RESEARCH LAB · PRE-REGISTERED STUDIES" subtitle="Permitted Upstox history · rules fixed before data · one holdout look · failures kept">
+      <div data-testid="research-lab-panel">
+        {error ? <div className="empty-row" data-testid="research-lab-error">{error} <button type="button" onClick={load}>Retry</button></div> : null}
+        {!data && !error ? <div className="empty-row">Loading studies…</div> : null}
+        {data?.studies.map((study) => (
+          <div key={study.id} className="insight" data-testid={`research-study-${study.id}`}>
+            <i className={study.status === 'NOT_RUN' ? 'cyan' : studyVerdicts(study).some((r) => r.status === 'PASS') ? 'green' : 'amber'} />
+            <div>
+              <strong>{study.id} — {study.title}{study.status === 'NOT_RUN' ? ' · NOT RUN' : ''}</strong>
+              {studyVerdicts(study).map((r) => (
+                <span key={r.label} data-testid={`research-verdict-${study.id}-${r.label.replace(/\W+/g, '-')}`}>{r.label}: <b>{r.status}</b> · {r.detail}</span>
+              ))}
+              <span className="muted">Protocol: {study.prereg}{study.run_utc ? ` · ran ${String(study.run_utc).slice(0, 16)} UTC` : ''}</span>
+            </div>
+          </div>
+        ))}
+        {data ? (
+          <div className="insight" data-testid="research-shadow-ledger">
+            <i className="cyan" />
+            <div>
+              <strong>Forward shadow · H-TOM-01 · {data.shadow.evidence_class}</strong>
+              <span>Settled windows: {data.shadow.n_settled} · mean net {pct(data.shadow.mean_net)} · hit rate {pct(data.shadow.hit_rate, 0)} · claim: {data.shadow.claim}</span>
+              {data.shadow.registered.slice(-3).map((w) => (
+                <span key={w.window_id}>{w.window_id}: enter close {w.entry_date} → exit close {w.exit_date} (registered before entry)</span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
 export function LearningJournalView() {
   const [data, setData] = useState<ResearchStatus | null>(null)
   const [learning, setLearning] = useState<LearningDashboard | null>(null)
@@ -409,6 +485,7 @@ export function LearningJournalView() {
   const evidenceLabel = board?.insufficient_evidence ? 'INSUFFICIENT EVIDENCE' : (board?.evidence_label || 'INSUFFICIENT EVIDENCE')
   return (
     <section className="workspace-view">
+      <ResearchLabPanel />
       <div className="reco-how">
         <div className="qt-eyebrow">Learning / Decision Journal</div>
         <p>{data?.disclaimer || 'Measurable evidence only. Empty is a valid state.'}</p>
