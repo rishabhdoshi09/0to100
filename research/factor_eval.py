@@ -214,7 +214,12 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
     m["rank_r"] = g["fwd"].rank(method="average")
     n_by = decision.groupby("date")["symbol"].size()
     ic = g.apply(lambda d: np.corrcoef(d["value"], d["fwd"])[0, 1] if len(d) > 2 and d["value"].std() > 0 else np.nan)
-    ric = g.apply(lambda d: np.corrcoef(d["pct"], d["rank_r"])[0, 1] if len(d) > 2 and d["pct"].std() > 0 else np.nan)
+    # Spearman uses ranks within the paired, measurable observations. Preserve
+    # decision-time quantile membership above; re-rank only for this diagnostic.
+    m["rank_f_measurable"] = g["value"].rank(method="average")
+    ric = g.apply(lambda d: np.corrcoef(d["rank_f_measurable"], d["rank_r"])[0, 1]
+                  if len(d) > 2 and d["rank_f_measurable"].std() > 0 and d["rank_r"].std() > 0
+                  else np.nan)
     qret = m.groupby(["date", "q"])["fwd"].mean().unstack("q").reindex(columns=range(1, quantiles + 1))
     basket = g["fwd"].mean()
     top, bot = qret[quantiles], qret[1]
