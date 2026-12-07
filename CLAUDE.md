@@ -285,6 +285,12 @@ History: **NSE bhavcopy** (official EOD + intraday overlay). yfinance is a
 last-resort fallback and for intraday Terminal charts only. Yahoo/Google
 must never be a primary dependency again.
 
+**Enforced (E3, 7 Dec 2026):** `data/egress_guard.py` makes `data/source_permissions.py`
+binding for every launcher process. A registered source that is not PERMITTED (NSE web,
+NSE indices, BSE, Yahoo, Google, Screener, news sites) fails closed as a transport error;
+the owner re-enables one only with `QT_SOURCE_ALLOW=<source_id>` after the D2 decision.
+See `docs/e3/E3_TAKEOVER_REPORT.md`.
+
 ## Daily Ops
 
 1. Morning: `python main.py login` (Telegram reminds at 8:30 if forgotten)

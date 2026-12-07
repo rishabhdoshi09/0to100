@@ -1954,6 +1954,26 @@ export type SystemHealthContract = {
 export const fetchSystemHealthContract = (): Promise<SystemHealthContract> =>
   request('/api/system-health-contract', { headers: { Accept: 'application/json' } })
 
+export type SourcePermission = {
+  source_id: string
+  status: string
+  hosts: string[]
+  automation_allowed: boolean
+  owner_override: boolean
+  retention: string
+  use: string
+  evidence: string
+}
+
+export type SourcePermissionsStatus = {
+  schema_version: number
+  guard: { installed: boolean; curl_cffi_guarded?: boolean; blocked_requests: Record<string, number>; owner_overrides: string[] }
+  sources: SourcePermission[]
+}
+
+export const fetchSourcePermissions = (): Promise<SourcePermissionsStatus> =>
+  request('/api/source-permissions', { headers: { Accept: 'application/json' } })
+
 export type LearningPolicy = {
   policy_id: string
   version?: number

@@ -194,6 +194,8 @@ def main(argv=None) -> int:
                     {
                         "SYMBOL": sym,
                         "SERIES": " EQ",
+                        # the store's integrity contract requires the embedded session date
+                        "DATE1": ts.strftime("%d-%b-%Y"),
                         "OPEN_PRICE": round(float(r["open"]), 2),
                         "HIGH_PRICE": round(float(r["high"]), 2),
                         "LOW_PRICE": round(float(r["low"]), 2),

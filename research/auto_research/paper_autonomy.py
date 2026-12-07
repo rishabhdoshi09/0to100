@@ -60,7 +60,8 @@ class PaperAutonomyManager:
             self.book = book
         elif realistic:
             from research.auto_research.costs import india_cash_costs
-            self.book = PaperBook(slippage_bps=3.0, cost_model=india_cash_costs)
+            from product.fo_paper_runtime import account_paper_capital
+            self.book = PaperBook(account_paper_capital(), slippage_bps=3.0, cost_model=india_cash_costs)
         else:
             self.book = PaperBook()
         self.engaged = engaged

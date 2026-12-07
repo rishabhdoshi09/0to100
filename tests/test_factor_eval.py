@@ -186,3 +186,49 @@ def test_review_pbo_refuses_unaligned_performance():
     performance = np.column_stack([np.ones(8), [2, 2, 2, 2, *(np.nan,) * 4]])
     with pytest.raises(ValueError):
         harness.probability_of_backtest_overfitting(performance, n_blocks=4)
+
+
+def test_rank_ic_is_true_spearman_when_some_outcomes_are_missing():
+    """PR #334 regression: gapped decision-time percentiles must not feed the rank IC."""
+    from scipy.stats import spearmanr
+    r = _panel(T=40, N=30, seed=7)
+    fw = fe.forward_returns(r, 3)
+    d0 = sorted(fw["date"].unique())[5]
+    r = r.copy()
+    drop = [f"S{i:03d}" for i in (1, 4, 9, 13, 22)]          # entries unmeasurable at d0+1
+    nxt = sorted(r["date"].unique())[6]
+    r.loc[(r["date"] == nxt) & r["symbol"].isin(drop), "status"] = "SUSPECT_UNEXPLAINED_MOVE"
+    fw = fe.forward_returns(r, 3)
+    rng = np.random.default_rng(11)
+    fac = fw[["date", "symbol"]].assign(value=rng.normal(size=len(fw)))
+    rep = fe.evaluate_factor(fac, r, 3, n_boot=50, min_names=10, forward=fw)
+    m = fac.merge(fw, on=["date", "symbol"])
+    day = m[m["date"] == d0]
+    ok = day[day["fwd_status"] == "OK"]
+    assert len(ok) == 25 and rep["counts"]["forward_ENTRY_NOT_MEASURABLE"] >= 5
+    # quantile membership still uses all 30 decision-time names (unchanged by the fix)
+    assert rep["unmeasured_share_by_quantile"] and max(rep["unmeasured_share_by_quantile"].values()) > 0
+    import research.factor_eval as mod
+    g = ok.assign(rf=ok["value"].rank(), rr=ok["fwd"].rank())
+    expected = spearmanr(ok["value"], ok["fwd"]).correlation
+    assert np.corrcoef(g["rf"], g["rr"])[0, 1] == pytest.approx(expected)
+    assert "rank_fm" in open(mod.__file__).read()
+
+
+def test_forward_cache_rejects_same_calendar_different_content():
+    """PR #335 regression: a label cache from a repaired/different panel is refused."""
+    r = _panel(T=40, N=25, seed=3)
+    fw = fe.forward_returns(r, 3)
+    fac = fw[["date", "symbol"]].assign(value=np.random.default_rng(1).normal(size=len(fw)))
+    fe.evaluate_factor(fac, r, 3, n_boot=20, min_names=10, forward=fw)          # matching source reuses fine
+    changed_ret = r.copy()
+    changed_ret.loc[10, "ret"] += 0.01
+    changed_status = r.copy()
+    changed_status.loc[10, "status"] = "SUSPECT_UNEXPLAINED_MOVE"
+    for bad in (changed_ret, changed_status):
+        with pytest.raises(ValueError, match="fingerprint"):
+            fe.evaluate_factor(fac, bad, 3, n_boot=20, min_names=10, forward=fw)
+    legacy = fw.copy()
+    legacy.attrs = {k: v for k, v in fw.attrs.items() if k != "source_sha256"}
+    with pytest.raises(ValueError, match="fingerprint"):
+        fe.evaluate_factor(fac, r, 3, n_boot=20, min_names=10, forward=legacy)

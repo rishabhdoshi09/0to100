@@ -686,6 +686,27 @@ def forward_evidence_board() -> dict[str, Any]:
         raise HTTPException(status_code=500, detail=f"Forward evidence failed: {exc}") from exc
 
 
+@app.get("/api/source-permissions")
+def source_permissions_status() -> dict[str, Any]:
+    """Which data sources may be collected automatically, and what the egress guard refused."""
+    from data import egress_guard
+    from data import source_permissions as SP
+
+    overrides = SP.owner_overrides()
+    return {
+        "schema_version": 1,
+        "guard": egress_guard.status(),
+        "sources": [
+            {"source_id": p.source_id, "status": p.status, "hosts": list(p.hosts),
+             "automation_allowed": p.status in SP.ALLOWED_STATUSES or p.source_id in overrides,
+             "owner_override": p.source_id in overrides, "retention": p.retention, "use": p.use,
+             "evidence": p.evidence}
+            for p in SP.SOURCES
+        ],
+        "capabilities": SP.capability_table(),
+    }
+
+
 @app.get("/api/evolution-lab")
 def evolution_lab_board(domain: str = "EQUITY") -> dict[str, Any]:
     """Champion vs Challenger tournament board. Reads already-persisted

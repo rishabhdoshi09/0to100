@@ -14,6 +14,7 @@ from __future__ import annotations
 from functools import wraps
 from typing import Any, Dict, List, Optional
 import os
+import time
 from pathlib import Path
 
 import pandas as pd
@@ -175,21 +176,44 @@ def parse_request_token(raw: str) -> str:
     return text
 
 
-def _fresh_env(name: str, default: str = "") -> str:
-    """Read current credentials without relying on process-lifetime settings."""
-    path = Path(__file__).resolve().parent.parent / ".env"
-    file_value = ""
+_ENV_PATH = Path(__file__).resolve().parent.parent / ".env"
+_ENV_CACHE: tuple[tuple, dict] | None = None
+
+
+def _env_file_values() -> dict:
+    """Parsed .env, re-read whenever its stat identity changes (a fresh login rewrites it).
+
+    The scan asks for credentials once per symbol; resolving the path and re-reading the
+    file each time cost ~2 ms per call (4 s per 2,000-symbol scan, far more on an external
+    disk). Racy-clean: a file modified within the last 2 s is never memoised.
+    """
+    global _ENV_CACHE
     try:
-        for raw in path.read_text(encoding="utf-8").splitlines():
+        st = os.stat(_ENV_PATH)
+    except OSError:
+        return {}
+    ident = (st.st_ino, st.st_size, st.st_mtime_ns)
+    cached = _ENV_CACHE
+    if cached is not None and cached[0] == ident:
+        return cached[1]
+    values: dict = {}
+    try:
+        for raw in _ENV_PATH.read_text(encoding="utf-8").splitlines():
             line = raw.strip()
             if not line or line.startswith("#") or "=" not in line:
                 continue
             key, val = line.split("=", 1)
-            if key.strip() == name:
-                file_value = val.strip().strip('"').strip("'")
-                break
+            values.setdefault(key.strip(), val.strip().strip('"').strip("'"))
     except Exception:
-        pass
+        return {}
+    if time.time() - st.st_mtime > 2.0:
+        _ENV_CACHE = (ident, values)
+    return values
+
+
+def _fresh_env(name: str, default: str = "") -> str:
+    """Read current credentials without relying on process-lifetime settings."""
+    file_value = _env_file_values().get(name, "")
     if name == "KITE_ACCESS_TOKEN" and file_value:
         return file_value
     value = os.getenv(name)

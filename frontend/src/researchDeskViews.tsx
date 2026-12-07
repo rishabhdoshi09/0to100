@@ -9,6 +9,7 @@ import {
   fetchScanAudit,
   fetchStrategyCatalog,
   fetchSystemHealthContract,
+  fetchSourcePermissions,
   runHistoricalReplayNow,
   setAutonomousLearning,
   simulatePastDecision,
@@ -24,6 +25,7 @@ import {
   type ScanAuditPayload,
   type StrategyCatalog,
   type SystemHealthContract,
+  type SourcePermissionsStatus,
 } from './productApi'
 import { compactDateTime } from './format'
 import { sendControl } from './api'
@@ -704,6 +706,52 @@ function HealthLanes({ contract }: { contract: SystemHealthContract | null }) {
   )
 }
 
+function SourcePermissionsPanel() {
+  const [data, setData] = useState<SourcePermissionsStatus | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const load = () => {
+    setLoading(true)
+    fetchSourcePermissions()
+      .then((payload) => { setData(payload); setError('') })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Source permissions failed'))
+      .finally(() => setLoading(false))
+  }
+  useEffect(() => { load() }, [])
+  const blocked = data ? Object.entries(data.guard.blocked_requests || {}) : []
+  return (
+    <Panel title="DATA SOURCE PERMISSIONS" subtitle="Automated collection only from permitted sources · enforced at the HTTP boundary">
+      <div data-testid="source-permissions-panel">
+        {loading && !data ? <div className="empty-row" data-testid="source-permissions-loading">Loading source permissions…</div> : null}
+        {error ? (
+          <div className="empty-row" data-testid="source-permissions-error">
+            {error} <button type="button" data-testid="source-permissions-retry" onClick={load}>Retry</button>
+          </div>
+        ) : null}
+        {data ? (
+          <>
+            <div className="fact-grid">
+              <div><span>Egress guard</span><strong data-testid="egress-guard-status">{data.guard.installed ? 'ENFORCED' : 'NOT INSTALLED'}</strong></div>
+              <div><span>Permitted sources</span><strong>{data.sources.filter((x) => x.automation_allowed).length} / {data.sources.length}</strong></div>
+              <div><span>Blocked requests</span><strong data-testid="egress-blocked-total">{blocked.reduce((n, [, v]) => n + v, 0)}</strong></div>
+              <div><span>Owner overrides</span><strong>{data.guard.owner_overrides.length ? data.guard.owner_overrides.join(', ') : 'none'}</strong></div>
+            </div>
+            {data.sources.map((src) => (
+              <div className="insight" key={src.source_id} data-testid={`source-permission-${src.source_id}`}>
+                <i className={src.automation_allowed ? 'green' : 'amber'} />
+                <div>
+                  <strong>{src.source_id}: {src.automation_allowed ? 'ALLOWED' : 'PAUSED'} · {src.status}{src.owner_override ? ' · owner override' : ''}</strong>
+                  <span>{src.use} · retention: {src.retention}{data.guard.blocked_requests[src.source_id] ? ` · refused ${data.guard.blocked_requests[src.source_id]}×` : ''}</span>
+                </div>
+              </div>
+            ))}
+          </>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
 export function SystemHealthView({ dashboard, runControl }: ViewProps) {
   const [contract, setContract] = useState<SystemHealthContract | null>(null)
   const [healthError, setHealthError] = useState('')
@@ -750,6 +798,7 @@ export function SystemHealthView({ dashboard, runControl }: ViewProps) {
           <div className="empty-row">No paper-autopilot cycle recorded yet. Missing stays missing.</div>
         )}
       </Panel>
+      <SourcePermissionsPanel />
       <Panel title="OPERATIONAL INCIDENTS" subtitle="Deduplicated durable dossiers · repeated identical failures increment occurrence count">
         <div className="fact-grid">
           <div><span>Open incidents</span><strong>{incidents.open_count ?? openIncidents.length}</strong></div>

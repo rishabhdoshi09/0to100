@@ -71,3 +71,6 @@ credentials.json
 *.key
 .credentials
 .claude/
+
+# Emergent preview runtime state
+runtime_data/

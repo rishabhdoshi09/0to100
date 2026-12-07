@@ -1079,6 +1079,9 @@ def build_parser() -> argparse.ArgumentParser:
 
 
 def main() -> None:
+    from data import egress_guard
+
+    egress_guard.install()
     parser = build_parser()
     args = parser.parse_args()
 
