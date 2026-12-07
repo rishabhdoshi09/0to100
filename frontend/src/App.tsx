@@ -724,9 +724,20 @@ function App() {
             >
               <i /> {deskStartupLabel(startupState)}
             </span>
-            <span className={brokerView.tone} title={brokerView.title}>
-              <i /> {brokerView.label}
-            </span>
+            {brokerView.label === 'ZERODHA OK' ? (
+              <span className={brokerView.tone} title={brokerView.title} data-testid="zerodha-status-pill">
+                <i /> {brokerView.label}
+              </span>
+            ) : (
+              <a
+                className={`${brokerView.tone} zerodha-login-pill`}
+                href="/api/kite/login"
+                title="Connect Zerodha: daily login for live prices (read-only; live orders stay locked)"
+                data-testid="zerodha-login-pill"
+              >
+                <i /> CONNECT ZERODHA
+              </a>
+            )}
             <button type="button" onClick={() => void refresh()} aria-label="Refresh dashboard">↻</button>
           </div>
         </header>

@@ -565,3 +565,6 @@ body::before{
 [data-testid="research-lab-panel"] { margin-bottom: 16px; }
 
 .kite-connect-link { display: inline-block; margin-top: 6px; font-size: 12px; font-weight: 600; color: #0b6e4f; text-decoration: underline; }
+
+.zerodha-login-pill { text-decoration: none; cursor: pointer; }
+.zerodha-login-pill:hover { filter: brightness(0.95); text-decoration: underline; }
