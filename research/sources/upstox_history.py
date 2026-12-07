@@ -94,6 +94,18 @@ def on_archive_volume(root: str | os.PathLike) -> bool:
         return False
 
 
+def declared_bulk_root(root: str | os.PathLike) -> bool:
+    """A non-Mac host may declare one bulk store root (``QT_UPSTOX_BULK_ROOT``); never inside the checkout."""
+    declared = (os.environ.get("QT_UPSTOX_BULK_ROOT") or "").strip()
+    if not declared:
+        return False
+    try:
+        same = Path(root).resolve() == Path(declared).resolve()
+    except OSError:
+        return False
+    return same and not inside_checkout(root)
+
+
 # Upstox's documented answer for a key it does not recognise (historical-candle page: "The instrument key you
 # provided doesn't match any of the recognized keys in the system"). Definitive, so never silently re-requested.
 NOT_SERVED_CODES = frozenset({"UDAPI100011"})
@@ -255,7 +267,7 @@ def acquire(client: U.UpstoxClient, store: Store, chunks: Sequence[Chunk], *, ma
     done = set() if refetch else store.completed(retry_not_served=retry_not_served)
     todo = [c for c in chunks if c.chunk_id not in done]
     if len(todo) > PILOT_MAX_REQUESTS or max_requests > PILOT_MAX_REQUESTS:
-        if not (allow_bulk and on_archive_volume(store.root)):
+        if not (allow_bulk and (on_archive_volume(store.root) or declared_bulk_root(store.root))):
             raise U.UpstoxRefused(f"{len(todo)} requests exceeds the pilot bound {PILOT_MAX_REQUESTS}: bulk acquisition "
                                   f"needs allow_bulk and a store on the mounted volume {BULK_ROOT_PREFIX}")
     report = {"planned": len(chunks), "already_done": len(chunks) - len(todo), "requested": 0, "ok": 0, "empty": 0,

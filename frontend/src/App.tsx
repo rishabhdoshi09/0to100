@@ -615,6 +615,7 @@ function App() {
     const messages: Record<string, { ok: boolean; text: string }> = {
       connected: { ok: true, text: 'Zerodha connected. Live prices and broker data are refreshing now (live orders stay locked).' },
       login_failed: { ok: false, text: 'Zerodha login was cancelled or failed. Tap CONNECT ZERODHA to try again.' },
+      state_invalid: { ok: false, text: 'That Zerodha login could not be matched to a login started from this browser in the last 10 minutes, so it was refused. Tap CONNECT ZERODHA to start a fresh login.' },
       exchange_failed: { ok: false, text: 'Zerodha rejected the login. Check that your Kite app redirect URL is this desk’s /api/kite/callback, then try again.' },
     }
     setKiteNotice(messages[result] || { ok: false, text: `Zerodha login returned “${result}”.` })

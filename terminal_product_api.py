@@ -12,7 +12,7 @@ import os
 import threading
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import terminal_api as core
 from product.institutional_readiness import build_institutional_readiness
@@ -754,19 +754,37 @@ def kite_login_redirect():
 
     from data.kite_client import KiteClient, _fresh_env
 
+    from urllib.parse import quote
+
+    from product import kite_login_state
+
     if not _fresh_env("KITE_API_KEY") or not _fresh_env("KITE_API_SECRET"):
         raise HTTPException(status_code=409, detail="KITE_API_KEY / KITE_API_SECRET are not configured")
-    return RedirectResponse(KiteClient().login_url(), status_code=307)
+    state = kite_login_state.issue()
+    # Kite returns redirect_params verbatim on the callback: binds this login to this attempt.
+    url = f"{KiteClient().login_url()}&redirect_params={quote(f'state={state}', safe='')}"
+    resp = RedirectResponse(url, status_code=307)
+    resp.set_cookie("qt_kite_state", state, max_age=kite_login_state.TTL_SECONDS, httponly=True,
+                    secure=True, samesite="lax", path="/api/kite")
+    return resp
 
 
 @app.get("/api/kite/callback")
-def kite_login_callback(request_token: str = "", status: str = ""):
-    """Kite redirects here after login; exchange the one-time token and persist the session."""
+def kite_login_callback(request: Request, request_token: str = "", status: str = "", state: str = ""):
+    """Kite redirects here after login; exchange the one-time token and persist the session.
+
+    Requires the single-use, 10-minute ``state`` issued by /api/kite/login, echoed by Kite AND
+    matching the httponly cookie set on the browser that started the login (replay/CSRF safe).
+    """
     from fastapi.responses import RedirectResponse
 
     from data.kite_client import KiteClient, parse_request_token, persist_access_token
+    from product import kite_login_state
 
     token = parse_request_token(request_token)
+    cookie = request.cookies.get("qt_kite_state", "")
+    if not state or state != cookie or not kite_login_state.consume(state):
+        return RedirectResponse("/?kite=state_invalid", status_code=303)
     if status.lower() != "success" or not token:
         return RedirectResponse("/?kite=login_failed", status_code=303)
     try:
