@@ -14,7 +14,7 @@ read. A verdict is reported exactly as the rule gives it.
 | --- | --- | --- | --- |
 | Q5 | Five-session qualification of the Upstox collector (1, 2, 3, 4, 7 Dec) | PASS if every session is SESSION with an on-time FREEZE and shadow, v3 and v4 predictions before 09:15, official-close receipts OK for 1–4 Dec, `verify` ok throughout and every error explained; otherwise FAIL | Sessions 1–2 PASS; 3, 4, 7 Dec scheduled |
 | B1 | Tender-buyback small-shareholder trade, 2018 to date (`buyback_programme_2026-12-02.md`) | PASS if the era-C-adjusted mean excess return over the risk-free rate has a lower 95% bound above zero (inference clustered by month), after costs and tax; FAIL otherwise; BLOCKED if fewer than 30 events have both offer terms and small-shareholder final acceptance from permitted sources | **BLOCKED** (2 Dec; see results) |
-| V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | Needs the owner's free key |
+| V1 | BharatStock free-tier verification (`data_sources_pit_2026-12-02.md`) | PASS if `filed_date` is present for ≥ 90% of sampled periods and < 2% of periods differ from the held Upstox as-observed values beyond rounding; FAIL otherwise; BLOCKED without a free key | **FAIL** (7 Dec): `filed_date` 72/72; value rule 7/12 periods differ (definitional, see V1) |
 | D9-S | D9 parallel structure shadow (`structure_shadow.py`, no account change) | Operational PASS if it runs every session with no window mismatch and no missing index bars unexplained; the economic comparison is reported, and classified BLOCKED until at least one 60-session holding period has completed (about late February 2027) | Running from 3 Dec; panel limitation noted below |
 | E2 | Corporate-action announcement event study on held data (below) | Per test as below; Holm across E2-B, E2-R, E2-D at family α 5% | E2-B **BLOCKED**, E2-R **BLOCKED**, E2-D **FAIL** (2 Dec; see results) |
 
@@ -133,5 +133,35 @@ the owner's approval of the source; NSE stays excluded (D2).
 
 ### V1: BharatStock verification
 
-**BLOCKED**: the free key needs an account in the owner's name. With a key in the host `.env`
-(`BHARATSTOCK_API_KEY`), the protocol runs within the free quota in one or two days.
+**FAIL by the registered rule** (run 7 Dec 2026, owner's free key; 26 of 60 free requests used; nothing bought;
+raw responses kept privately outside the repository).
+
+- **Key and plan:** `/v1/status` 200; free plan; the point-in-time `as_of` view is Developer-only (documented).
+- **Sample:** 20 names (banks, NBFCs, insurers, industrials, two December year-end MNCs, an SME half-yearly filer,
+  a delisted name). 18 returned 4 quarterly periods each (the free one-year window): 72 periods.
+- **`filed_date`:** populated on **72 of 72** periods (100%, rule ≥ 90%). The lag after period end was 8–59 days
+  (median 28), all inside the 45-day (quarter) and 60-day (year-end) listing deadlines. December year-end labels
+  are correct. Bank and insurer lines were present on every bank and insurer period. `basis_changed` was false on
+  all periods; 64 consolidated and 8 standalone.
+- **Coverage gaps:**
+  - the SME half-yearly filer (listed, active, exact ticker) returned **no** quarterly or annual periods;
+  - the delisted name is retained (`is_active: false`) but has no periods inside the free window.
+- **Values vs the held Upstox as-observed snapshots (30 Nov):** the only overlap is 2 companies, 12 periods
+  (8 quarterly, 4 annual). The live API returns rupees; Upstox returns crores (ratio 10^7), so values were
+  converted first.
+  - **Rule:** a period "differs" if revenue or net profit (total, or attributable to owners) is more than 0.5%
+    and more than ₹0.05 crore apart. These details were fixed before computing but after the register entry;
+    stated here.
+  - **Result:** **7 of 12 periods differ (58%; rule < 2%) → FAIL.**
+  - **Pattern:** profit before tax and EPS agree to 0.00% in every annual period, and one company's annual figures
+    agree within 0.03%. Revenue differs by 0.1–1.75% and net profit by 0.1–1.0%: consistent with different
+    revenue-line definitions between the two vendors, not with restated history. The test cannot separate the
+    two: Upstox is itself a current, revised source.
+- **Not run:**
+  - step 2, `filed_date` against held release dates (needs D2);
+  - the 2013–2024 history (outside the free window), where the vendor's changelog reports `filed_date`
+    backfills and unit corrections.
+
+**What would change the verdict:** a reference of FIRST-RELEASE values (the held as-filed XBRL filings, D2) over
+more companies and years, with a pre-registered field mapping. By the registered rule, the paid Developer month
+(D-PIT-1) is not recommended on this evidence.
