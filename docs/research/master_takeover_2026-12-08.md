@@ -297,3 +297,47 @@ Critical failures are not averaged.
 | Host reliability | 3 | power-driven outages on 3, 4 and 7 Dec; automatic recovery works |
 | Engineering infrastructure | 8 | strong; not the binding constraint |
 | Live-money safety | 10 | HARD-LOCKED; statically proven (E3 F9) |
+
+## 09:20 delivery (8 Dec 2026)
+
+**Application: VERIFIED running.** It is the production build `472d331c`; nothing was deployed.
+- Frontend `http://127.0.0.1:5173` (HTTP 200).
+- API `http://127.0.0.1:8765/api/dashboard` (200, 0.10 s).
+- The desk recovered automatically at 08:12 after the overnight battery sleep. The host is on AC.
+- **Scan:** current, 7 Dec EOD data, 0 sessions behind. 0 setups ready to trade.
+- **F&O:** 0 directional candidates; the F&O desk is STALE without a broker session.
+- **Data:** 1,775 bhavcopy sessions, integrity OK.
+- **Telegram:** sending (scan alert sent this morning).
+- **Paper:** automatic paper trading enabled; equity ₹1,00,00,384; live LOCKED.
+- **BLOCKED by owner:** the Zerodha session is STALE (daily login), so there are no live quotes or intraday F&O marks.
+- **Operational incidents:** 9 open, but 8 date from 9 Oct to 26 Nov (old Kite-login and replay notices) and one
+  is yesterday's resolved scan mismatch. None is current.
+
+**Research completed this morning** (08:35–09:12, before the session):
+- **Trade autopsy: VERIFIED** (`trade_autopsy_2026-12-08.md`, commit `46f093ac`).
+  - No selection information at any horizon from 1 to 60 sessions.
+  - The buy-stop entry costs −0.39R per trade.
+  - The only positive return source is market beta, +0.21R.
+  - Net −0.064R.
+- **Learning ON vs OFF: INCOMPLETE.** It ran from 08:35 and was stopped at 09:12 by the pre-session guard (owner:
+  no heavy local work after 09:15); 800 symbols needs more than 37 minutes. No result was read and no look spent.
+  Tonight's queue re-runs it if the host is on AC (`night_queue_20261208.sh`; it skips any step whose result exists).
+- **XS8: BLOCKED.** The D2 marker may only be created on the owner's explicit confirmation; the safety system
+  refused to let the agent create it. Protocol complete (A2).
+- **Store-repair stage 2: not run.** It takes about 40 minutes and needs headroom; it is queued for tonight.
+
+**Remote execution: VERIFIED.**
+- Cloud session `session_01JGESySretYJg9F6FKgfSbz` in the Default cloud environment.
+- It ran the baseline tests and pushed branch `claude/cloud-20261208` (`db386c99`).
+- **Mission:** engineering only. CI; the FULL-sync keeper for `learning_observations` with durability tests;
+  JSON-rewrite reduction only if provably equivalent; an issue #333 coordination comment; a hygiene loop.
+- It has **no access to private market data by design**, so research on held data continues only on the host.
+
+**CI on integration `46f093ac`:** CI (full suite), Terminal UI, Host Migration Gate and Dependency Advisory all
+succeeded; Product Acceptance was running at 09:08.
+
+**Checkpoints and continuation:**
+- `night_queue_20261208.sh`: learning → autopsy (skipped, done) → XS8 (D2-gated) → stage 2. From 20:30, on AC only.
+- Scheduled follow-ups: 15:50 (funnel and books), 19:50 (settlement attribution), 9 Dec 08:30 (overnight results).
+  They fire into this host session and need the host awake.
+- The cloud session continues independently on GitHub.
