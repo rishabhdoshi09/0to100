@@ -156,3 +156,11 @@ refused source is a transport error that callers already treat as "data unavaila
   installed;
 - `/api/source-permissions` had no backend test. Now covered: unresolved sources are not automatable;
   `QT_SOURCE_ALLOW` overrides exactly one source; mutating methods are refused.
+
+### Local CI emulation
+
+`scripts/run_ci_local.sh` (12 shards, a fresh interpreter per file): 613 files, 1 failure, in
+`test_sigkill_mid_workload_loses_at_most_the_call_in_flight`. That is a race in this session's own test:
+the child rewrote its progress marker with `open('w')`, so the parent could read an empty file. The marker
+is now written atomically (tmp file + `os.replace`) and read once. It passed 3/3 reruns. No product code
+was involved.

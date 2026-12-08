@@ -157,15 +157,17 @@ def test_sigkill_mid_workload_loses_at_most_the_call_in_flight(tmp_path):
             "i = 0\n"
             "while True:\n"
             "    lo.claim(db, 'S', f'k{i}', 's')\n"
-            "    with open(mark, 'w') as fh:\n"
+            "    with open(mark + '.tmp', 'w') as fh:\n"       # atomic: never an empty marker
             "        fh.write(str(i))\n"
+            "    os.replace(mark + '.tmp', mark)\n"
             "    i += 1\n")
     p = subprocess.Popen([sys.executable, "-c", prog, str(db), str(marker)],
                          env={**os.environ, "QT_RUNTIME_ROOT": str(rt)})
     import time
     deadline = time.time() + 60
     while time.time() < deadline:
-        if marker.exists() and marker.read_text().strip() and int(marker.read_text()) >= 30:
+        seen = marker.read_text().strip() if marker.exists() else ""
+        if seen and int(seen) >= 30:
             break
         time.sleep(0.05)
     p.kill()
