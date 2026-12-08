@@ -23,6 +23,9 @@ import pandas as pd
 HERE = Path(__file__).resolve().parent
 SPEC_PATH = HERE / "preregistered" / "pr_2026_12_07_xs_family.json"
 AMEND_PATH = HERE / "preregistered" / "pr_2026_12_07_xs_family_amendment1.json"
+AMEND2_PATH = HERE / "preregistered" / "pr_2026_12_07_xs_family_amendment2.json"
+STAGE_A_OUTCOMES_BEFORE = "2018-01-01"      # A2: no overlap with E3's consumed 2018-2025 stock outcomes
+D2_MARKER = Path("/Users/apple/QuantTermResearch/xs8/D2_CONFIRMED_BY_OWNER.txt")
 FROZEN_SHA256 = "9d298ca0c1ccfa8c09d7b49a2f86e92ee20f10af4db149ea84897f841e9be749"
 PANELS = {"A": "/Volumes/Expansion/QuantTermResearch/panels/legacy-cm-752d5067-2014-bridged-v2",
           "B": "/Volumes/Expansion/QuantTermResearch/panels/full-da58279f-2019-bridged-v3"}
@@ -192,14 +195,22 @@ def holm(pvals: dict[str, float], alpha: float = 0.05) -> dict[str, bool]:
 
 def run_stage(stage: str, out: str | Path, *, only: list[str] | None = None) -> dict[str, Any]:
     check_frozen()
+    if not D2_MARKER.exists():
+        raise SystemExit("XS8 is BLOCKED: owner decision D2 (private research use of the held NSE archives) is not confirmed")
     from research.factor_eval import evaluate_factor, forward_returns
     from scan.sector_heat import _load_map
     P = load_panel(PANELS[stage])
     S = compute_scores(P, _load_map())
+    if stage == "A":                                   # A2: label windows must end before 2018-01-01
+        ds = pd.Series(P["dates"])
+        ok_dates = set(ds[[i + H < len(ds) and str(pd.Timestamp(ds[i + H]).date()) < STAGE_A_OUTCOMES_BEFORE
+                           for i in range(len(ds))]])
+        S["rows"] = S["rows"][S["rows"]["date"].isin(ok_dates)]
+        S["eligible"] = S["eligible"][S["eligible"]["date"].isin(ok_dates)]
     fwd = forward_returns(P["long"], H)
     names = [s for s in SCORES if not only or s in only]
     rep: dict[str, Any] = {"spec": "PR-2026-12-07-XS8+A1", "spec_sha256": FROZEN_SHA256,
-                           "amendment_sha256": spec_sha256(AMEND_PATH), "stage": stage, "panel": PANELS[stage],
+                           "amendment_sha256": spec_sha256(AMEND_PATH), "amendment2_sha256": spec_sha256(AMEND2_PATH), "stage": stage, "panel": PANELS[stage],
                            "panel_content_sha256": P["integrity"].get("content_sha256"),
                            "decision_dates": S["decision_dates"], "regime_up_share": S["regime_up_share"],
                            "scores": {}}
