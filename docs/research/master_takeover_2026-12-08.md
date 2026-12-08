@@ -341,3 +341,45 @@ succeeded; Product Acceptance was running at 09:08.
 - Scheduled follow-ups: 15:50 (funnel and books), 19:50 (settlement attribution), 9 Dec 08:30 (overnight results).
   They fire into this host session and need the host awake.
 - The cloud session continues independently on GitHub.
+
+## Addendum A (8 Dec, about 09:15): E3 code audit, and the economic synthesis of the autopsy with D9
+
+### E3 `research/xs_rank.py` (H-XS-E3-01/02): line-level audit
+
+1. **Future-outcome-based eligibility (registered, but methodologically flawed).**
+   - `ca_flags` uses `close.shift(-k)` (future closes) to decide whether a move of more than 45% "reversed".
+   - `build_rows` then excludes a stock when a flag falls in its **coming holding window**
+     (`flag_any = flag.rolling(...).max().shift(-(HOLD+1))`).
+   - The pre-registration says exactly this ("any feature window or label that spans a flag is excluded"), so it is
+     not a coding slip. But it removes genuine collapses of more than 45%, not only unadjusted splits, from both the
+     top-30 portfolio and the equal-weight benchmark, using information unavailable at the decision.
+   - The bias is in an unknown direction. Together with the survivor-only universe (12 of 1,717 delisted
+     securities served), E3's IC of about 0.024 and its excess returns are **not reliable as magnitudes**. The FAIL
+     verdicts stand.
+2. **Deviation from its registration.** The equal-weight benchmark is charged a fixed `0.10 × cost` per month. The
+   registration says the benchmark is charged "the same model on its own turnover". The effect is small; it is
+   recorded for completeness.
+3. **Correct:**
+   - decisions at month end with entry at the next open;
+   - labels from open to open over 21 sessions, with a last-close fallback that is flagged;
+   - ML training purged by the holding period plus an embargo;
+   - features using data up to the decision close only;
+   - turnover charged on both buys and sells (conservative).
+4. **E3's composite M2 includes 52-week-high proximity (f4).** That score's own frozen prospective test (52WH,
+   awaiting the owner) has now had related 2018–2025 outcomes seen by another agent. This is disclosed for when
+   that test is wired.
+
+### Economic synthesis: autopsy (8 Dec) × D9 structure (1 Dec)
+
+- **Autopsy.** The active setups carry **zero** stock-selection information at 1–60 sessions. Their only return
+  source is market beta (+0.21R), which entry timing (−0.39R), exits and costs turn into −0.064R.
+- **D9.** The approved structure (5 active slots, the rest cash, about 50% invested) trails the Nifty 500 proxy by
+  **4.4 pp/yr (2015–19), 9.4 (2020–25) and 8.8 (long window)**. The active sleeve would need **10–29 pp/yr** of
+  alpha just to break even.
+- **Combined, with no new assumption.**
+  - Today's design loses the market return on idle cash, and loses again on the deployed sleeve.
+  - The only demonstrated, durable economic value available is **market exposure at low cost**: a passive core.
+  - D9's S4, a Nifty 50 core with no active sleeve, is within −2.1 to +0.7 pp/yr of the proxy.
+  - Active trading should be funded only once a strategy passes a confirmatory test on untouched data.
+- This is a **capital-structure decision for the owner (D9)**, not alpha, and it changes no paper or live limit by
+  itself. It is the single largest measured economic lever in the programme.
