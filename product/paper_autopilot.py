@@ -1146,7 +1146,21 @@ def _execute(decision: AutopilotDecision, *, book, as_of: str, snapshot_id: str,
     )
 
 
-def run_reco_paper_cycle(
+def run_reco_paper_cycle(*args, **kwargs):
+    """One paper cycle inside ONE evidence-read batch (8 Dec perf).
+
+    Each frozen decision reads the prior analogue corpus with its own point-in-time cutoff. Without a
+    batch every decision re-loaded and JSON-decoded the whole settled corpus (offline profile of 7 Dec:
+    93 decisions, 474 s of a 519 s cycle). Inside the batch the corpus is decoded once and each cutoff
+    takes its exact SQL prefix (``product.evidence_intelligence._batch_full_corpus``); results are
+    identical, and the batch is discarded when the cycle ends so the next cycle sees new evidence.
+    """
+    from product.evidence_intelligence import evidence_read_batch
+    with evidence_read_batch():
+        return _run_reco_paper_cycle(*args, **kwargs)
+
+
+def _run_reco_paper_cycle(
     *,
     book,
     workspace: Mapping[str, Any] | None = None,

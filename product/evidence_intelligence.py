@@ -49,11 +49,20 @@ def evidence_read_batch():
     """
     previous_rows = getattr(_EVIDENCE_BATCH, "rows_by_cutoff", None)
     previous_prepared = getattr(_EVIDENCE_BATCH, "prepared_by_cutoff", None)
+    previous_full = getattr(_EVIDENCE_BATCH, "full", None)
     _EVIDENCE_BATCH.rows_by_cutoff = {}
     _EVIDENCE_BATCH.prepared_by_cutoff = {}
+    _EVIDENCE_BATCH.full = {}
     try:
         yield
     finally:
+        if previous_full is None:
+            try:
+                delattr(_EVIDENCE_BATCH, "full")
+            except AttributeError:
+                pass
+        else:
+            _EVIDENCE_BATCH.full = previous_full
         if previous_rows is None:
             try:
                 delattr(_EVIDENCE_BATCH, "rows_by_cutoff")
@@ -77,14 +86,49 @@ def _prior_observation_rows(before_ts: str) -> list[dict[str, Any]]:
     key = str(before_ts or "")
     if cache is not None and key in cache:
         return cache[key]
-    rows = load_observations(
-        kind="DECISION",
-        require_outcome=True,
-        before_ts=key,
-    )
+    full = _batch_full_corpus()
+    if full is not None:
+        lo, hi = _prefix_bounds(full, key)
+        rows = full["rows"][lo:hi]
+    else:
+        rows = load_observations(
+            kind="DECISION",
+            require_outcome=True,
+            before_ts=key,
+        )
     if cache is not None:
         cache[key] = rows
     return rows
+
+
+def _batch_full_corpus() -> dict[str, Any] | None:
+    """Inside an evidence_read_batch: ONE uncut load of the settled DECISION corpus (8 Dec perf).
+
+    Every cutoff's rows are then the exact prefix the SQL query would return (``ts < cutoff``,
+    ``ORDER BY ts``; rows with a NULL ts are returned only when there is no cutoff), so a paper
+    cycle of ~93 decisions with distinct cutoffs decodes the corpus once instead of 93 times.
+    Outside a batch nothing changes. The batch is discarded at exit.
+    """
+    from research.feature_store import load_observations
+
+    full = getattr(_EVIDENCE_BATCH, "full", None)
+    if full is None:
+        return None
+    if "rows" not in full:
+        rows = load_observations(kind="DECISION", require_outcome=True)
+        ts = [r.get("ts") for r in rows]
+        first = 0
+        while first < len(ts) and ts[first] is None:
+            first += 1
+        full.update(rows=rows, ts=[str(t) for t in ts[first:]], first=first)
+    return full
+
+
+def _prefix_bounds(full: dict[str, Any], key: str) -> tuple[int, int]:
+    import bisect
+    if not key:
+        return 0, len(full["rows"])
+    return full["first"], full["first"] + bisect.bisect_left(full["ts"], key)
 
 
 def _f(value: Any) -> float | None:
@@ -431,7 +475,55 @@ def _prepared_prior_corpus(before_ts: str) -> dict[str, Any]:
     if cache is not None and key in cache:
         return cache[key]
 
-    rows = _prior_observation_rows(key)
+    full = _batch_full_corpus()
+    if full is not None:
+        if "prepared" not in full:
+            full["prepared"] = _prepare_rows(full["rows"])
+        lo, hi = _prefix_bounds(full, key)
+        prepared = _slice_prepared(full["prepared"], lo, hi)
+        if cache is not None:
+            cache[key] = prepared
+        return prepared
+    prepared = _prepare_rows(_prior_observation_rows(key))
+    if cache is not None:
+        cache[key] = prepared
+    return prepared
+
+
+def _slice_prepared(base: dict[str, Any], lo: int, hi: int) -> dict[str, Any]:
+    """The prepared corpus of rows[lo:hi], identical to preparing that slice from scratch."""
+    rows = base["rows"][lo:hi]
+    matrix = base["matrix"][lo:hi]
+    setup_counts: dict[str, int] = {}
+    for row in rows:
+        setup = str(dict(row.get("meta") or {}).get("setup") or "")
+        if setup:
+            setup_counts[setup] = setup_counts.get(setup, 0) + 1
+    return {"rows": rows, "numeric_names": base["numeric_names"], "name_to_col": base["name_to_col"],
+            "matrix": matrix, "scales": _scales(matrix), "setup_counts": setup_counts,
+            "live_problems": base["live_problems"][lo:hi]}
+
+
+def _scales(matrix) -> "np.ndarray":
+    scales = np.ones(matrix.shape[1], dtype=float)
+    for col_idx in range(matrix.shape[1]):
+        arr = matrix[:, col_idx]
+        arr = arr[np.isfinite(arr)]
+        if arr.size < 3:
+            scales[col_idx] = 1.0
+            continue
+        q25, q75 = np.percentile(arr, [25, 75])
+        iqr = float(q75 - q25)
+        std = float(np.std(arr))
+        scales[col_idx] = max(
+            iqr / 1.349 if iqr > 0 else std,
+            std * 0.25,
+            1e-6,
+        )
+    return scales
+
+
+def _prepare_rows(rows: list[dict[str, Any]]) -> dict[str, Any]:
     numeric_names = tuple(
         name for name in FS.FEATURE_NAMES
         if FS.FEATURE_REGISTRY[name].dtype != "categorical"
@@ -453,23 +545,9 @@ def _prepared_prior_corpus(before_ts: str) -> dict[str, Any]:
 
     # Same robust-scale formula as _robust_scales, computed once for every
     # numeric feature instead of once per symbol decision.
-    scales = np.ones(len(numeric_names), dtype=float)
-    for col_idx in range(len(numeric_names)):
-        arr = matrix[:, col_idx]
-        arr = arr[np.isfinite(arr)]
-        if arr.size < 3:
-            scales[col_idx] = 1.0
-            continue
-        q25, q75 = np.percentile(arr, [25, 75])
-        iqr = float(q75 - q25)
-        std = float(np.std(arr))
-        scales[col_idx] = max(
-            iqr / 1.349 if iqr > 0 else std,
-            std * 0.25,
-            1e-6,
-        )
+    scales = _scales(matrix)
 
-    prepared = {
+    return {
         "rows": rows,
         "numeric_names": numeric_names,
         "name_to_col": {name: idx for idx, name in enumerate(numeric_names)},
@@ -478,9 +556,6 @@ def _prepared_prior_corpus(before_ts: str) -> dict[str, Any]:
         "setup_counts": setup_counts,
         "live_problems": live_problems,
     }
-    if cache is not None:
-        cache[key] = prepared
-    return prepared
 
 
 def _analogs(decision: Decision, *, k: int = DEFAULT_K) -> list[dict[str, Any]]:

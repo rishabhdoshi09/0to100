@@ -48,16 +48,51 @@ def test_evidence_read_batch_reuses_identical_pit_corpus(monkeypatch):
     with EI.evidence_read_batch():
         assert EI._analogs(_decision(1, when)) == []
         assert EI._analogs(_decision(2, when)) == []
-        assert len(calls) == 1
-        assert calls[0]["before_ts"] == when.isoformat()
-
         later = when + timedelta(days=1)
         assert EI._analogs(_decision(3, later)) == []
-        assert len(calls) == 2
+        # 8 Dec: ONE uncut load serves every cutoff in the batch (each cutoff takes its exact prefix).
+        assert len(calls) == 1
+        assert calls[0].get("before_ts") in (None, "")
 
-    # Batch scope ended: the next board/read sees the store afresh.
+    # Batch scope ended: the next board/read sees the store afresh, with the strict cutoff.
     assert EI._analogs(_decision(4, when)) == []
-    assert len(calls) == 3
+    assert len(calls) == 2
+    assert calls[1]["before_ts"] == when.isoformat()
+
+
+def _sql_like_store(rows):
+    """Fake load_observations with the SQL semantics: ts < cutoff (NULL excluded), ORDER BY ts."""
+    def load(**kwargs):
+        cut = kwargs.get("before_ts")
+        out = [dict(r) for r in rows if not cut or (r["ts"] is not None and r["ts"] < cut)]
+        return sorted(out, key=lambda r: (r["ts"] is not None, r["ts"] or ""))
+    return load
+
+
+def test_batch_prefix_rows_and_prepared_corpus_equal_per_cutoff_reads(monkeypatch):
+    import numpy as np
+    numeric = [n for n in EI.FS.FEATURE_NAMES if EI.FS.FEATURE_REGISTRY[n].dtype != "categorical"][:3]
+    rows = []
+    for i in range(40):
+        ts = None if i < 3 else f"2026-01-{1 + (i % 28):02d}T{i % 24:02d}:00:00+00:00"
+        rows.append({"observation_id": f"o{i}", "ts": ts, "symbol": f"S{i}", "kind": "DECISION",
+                     "outcome": 0.1 * (i % 5) - 0.2, "outcome_meta": {}, "schema_version": "x",
+                     "features": {n: float((i * (k + 3)) % 17) for k, n in enumerate(numeric)},
+                     "validation": [], "reason": "", "subtype": "", "meta": {"setup": f"SET{i % 4}"},
+                     "created_at": ts})
+    monkeypatch.setattr(FS, "load_observations", _sql_like_store(rows))
+    cutoffs = ["", "2026-01-01T00:00:00+00:00", "2026-01-09T05:00:00+00:00", "2026-01-28T23:00:00+00:00",
+               "2027-01-01T00:00:00+00:00"]
+    plain = {c: (EI._prior_observation_rows(c), EI._prepared_prior_corpus(c)) for c in cutoffs}
+    with EI.evidence_read_batch():
+        batched = {c: (EI._prior_observation_rows(c), EI._prepared_prior_corpus(c)) for c in cutoffs}
+    for c in cutoffs:
+        (r0, p0), (r1, p1) = plain[c], batched[c]
+        assert [r["observation_id"] for r in r0] == [r["observation_id"] for r in r1], c
+        assert [r["observation_id"] for r in p0["rows"]] == [r["observation_id"] for r in p1["rows"]], c
+        assert np.array_equal(p0["matrix"], p1["matrix"], equal_nan=True), c
+        assert np.allclose(p0["scales"], p1["scales"]), c
+        assert p0["setup_counts"] == p1["setup_counts"] and p0["live_problems"] == p1["live_problems"], c
 
 
 def test_decision_prediction_freeze_and_outcome_immutability(tmp_path, monkeypatch):
