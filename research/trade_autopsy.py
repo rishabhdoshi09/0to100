@@ -18,6 +18,11 @@ nothing reaches the BUY gate, paper book or broker. Rules fixed before running:
    top quintile; plus a 252-session-beta-adjusted excess. A window must END before HOLDOUT_START, so no
    reserved outcome is read.
 3. Path anatomy of filled trades: MFE/MAE in R, time to peak, and the share that reached +1R but ended <= 0.
+4. Post-breakout continuation (added 8 Dec 09:12, before the run that computes it): for filled trades, the
+   stock's return from the FILL price to the close h sessions after the fill day, minus the equal-weight
+   market from the close before the fill day over the same span; and the clean version from the CLOSE of the
+   fill day, minus the market over the same days. h in {1, 5, 10, 20, 60}; windows end before HOLDOUT_START.
+   Exploratory (discovery windows): any finding is a hypothesis for an untouched sample, never a result.
 Inference: research.overlap_inference with the label horizon h (dependence-aware); no multiplicity correction.
 """
 from __future__ import annotations
@@ -167,6 +172,32 @@ def run(root: str | Path, *, symbols: int, sample_step: int = 5, accept_unbound_
     comp_report["by_exit_reason"] = {k: {"n": len(v), "net_r_mean": float(np.mean([x["net_r"] for x in v]))}
                                      for k, v in by_exit.items()}
 
+    # 4. post-breakout continuation from the fill (filled discovery trades)
+    post = defaultdict(list)
+    for r in strict:
+        fd = str(r.get("entry_datetime") or "")[:10]
+        o = ordinal.get(fd)
+        df = frames.get(r["symbol"])
+        if o is None or df is None or o < 1:
+            continue
+        dd = pd.DatetimeIndex(df.index).strftime("%Y-%m-%d")
+        pos = int(np.searchsorted(dd, fd))
+        if pos >= len(dd) or dd[pos] != fd:
+            continue
+        closes = df["close"].to_numpy(float)
+        F = float(r["entry_price"])
+        for h in HORIZONS:
+            if pos + h >= len(dd) or o + h >= len(days) or days[o + h] >= HOLDOUT_START:
+                continue
+            ch = closes[pos + h]
+            m_prev = ew_by_day.get(days[o - 1]); m_fill = ew_by_day.get(fd); m_end = ew_by_day.get(days[o + h])
+            if not (m_prev and m_fill and m_end and F > 0 and closes[pos] > 0 and math.isfinite(ch)):
+                continue
+            post[h].append({"decision": fd, "from_fill_x": (ch / F - 1.0) - (m_end / m_prev - 1.0),
+                            "from_fill_close_x": (ch / closes[pos] - 1.0) - (m_end / m_fill - 1.0)})
+    post_report = {str(h): {"n": len(v), "from_fill_x": infer(v, "from_fill_x", ordinal, h),
+                            "from_fill_close_x": infer(v, "from_fill_close_x", ordinal, h)} for h, v in sorted(post.items())}
+
     # 2. unconditioned multi-horizon selection on every detection, against matched benchmarks
     P = panel(frames)
     sectors = np.array([smap.get(s, "UNMAPPED") for s in P["syms"]])
@@ -216,6 +247,7 @@ def run(root: str | Path, *, symbols: int, sample_step: int = 5, accept_unbound_
                        "no_fill_x_ew": infer([x for x in rs if x["fate"] == "NO_FILL"], "x_ew", ordinal, h)}
     return {"method": __doc__.split("\n\n")[0], "holdout_start": HOLDOUT_START,
             "filled_trades": len(filled), "decomposition_R": comp_report, "selection_every_detection": sel,
+            "post_breakout_continuation": post_report,
             "provenance": {**collected["provenance"], "sampled_symbols": len(collected["sampled_symbols"]),
                            "ca_coverage_binding": copy.get("coverage_binding")}}
 
