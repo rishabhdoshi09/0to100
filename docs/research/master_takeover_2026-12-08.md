@@ -383,3 +383,29 @@ succeeded; Product Acceptance was running at 09:08.
   - Active trading should be funded only once a strategy passes a confirmatory test on untouched data.
 - This is a **capital-structure decision for the owner (D9)**, not alpha, and it changes no paper or live limit by
   itself. It is the single largest measured economic lever in the programme.
+
+## Addendum B (8 Dec, about 09:20): does the learning engine change decisions? VERIFIED: no
+
+`product.learning_impact.build_learning_impact()`, the product's own read-only projection, was run on the 7 Dec SSD
+copy:
+
+| Measure | Value |
+| --- | --- |
+| Current decisions influenced | **0** |
+| Rank moves | 0 up, 0 down; maximum score change 0.0 |
+| Challenger model | `OBSERVING`; `affects_selection` false; trained_n 0 in the copy (live log of 7 Dec: trained_n 5) |
+| Policies in production effect | **0** |
+| Forward paper decisions recorded | 93 |
+
+**Learning today records evidence but changes nothing, by design.** Forward proof is required before a model can
+act, and hard risk gates can never be relaxed by learning.
+
+**Implication from the autopsy.** The learner's inputs are RSI, volume ratio, scanner score and reward/risk, all
+drawn from setups that carry no selection information. Switching learning on would only learn noise.
+
+**Plan.**
+- Keep it OBSERVING.
+- The pre-registered ON vs OFF test (queued tonight) decides between "information exists, the mechanism fails" and
+  "no information".
+- If no information: simplify, by retiring the challenger's influence path and keeping the evidence ledger.
+- Do not add model complexity.
