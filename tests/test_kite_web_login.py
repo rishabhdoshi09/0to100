@@ -101,3 +101,92 @@ def test_live_states_are_bounded(tmp_path, monkeypatch):
         KS.issue()
     assert len(json.loads((tmp_path / "states.json").read_text())) == KS.MAX_LIVE
     assert KS.consume(first) is False
+
+
+# ── Safari: a Secure cookie set over plain HTTP is not stored, even on 127.0.0.1 ──────────
+
+def _login(monkeypatch, tmp_path, base_url, headers=None):
+    import data.kite_client as KC
+    import terminal_product_api as T
+    from product import kite_login_state as KS
+
+    monkeypatch.setattr(KS, "_path", lambda: tmp_path / "states.json")
+    monkeypatch.setattr(KC, "_fresh_env", lambda name, default="": "x")
+
+    class Fake:
+        def login_url(self):
+            return "https://kite.zerodha.com/connect/login?api_key=x&v=3"
+
+    monkeypatch.setattr(KC, "KiteClient", Fake)
+    r = TestClient(T.app, base_url=base_url).get("/api/kite/login", headers=headers or {}, follow_redirects=False)
+    assert r.status_code == 307
+    cookie = r.headers["set-cookie"]
+    assert "qt_kite_state=" in cookie and "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
+    assert "Path=/api/kite" in cookie
+    return cookie
+
+
+import pytest  # noqa: E402
+
+
+@pytest.mark.parametrize("base_url", ["http://127.0.0.1:8765", "http://localhost:5173", "http://[::1]:8765",
+                                      "http://127.0.0.2:8765"])
+def test_plain_http_loopback_login_cookie_is_not_secure(tmp_path, monkeypatch, base_url):
+    monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    assert "Secure" not in _login(monkeypatch, tmp_path, base_url)
+
+
+@pytest.mark.parametrize("base_url,headers,public", [
+    ("https://127.0.0.1:8765", {}, ""),                                     # TLS: always Secure
+    ("https://desk.example", {}, ""),
+    ("http://192.168.1.20:8765", {}, ""),                                   # LAN over HTTP: fails closed
+    ("http://desk.example", {}, ""),
+    ("http://127.0.0.1:8765", {"x-forwarded-proto": "https"}, ""),          # behind a TLS proxy
+    ("http://127.0.0.1:8765", {"x-forwarded-host": "desk.example"}, ""),    # behind a proxy for a real host
+    ("http://127.0.0.1:8765", {"x-forwarded-host": "192.168.1.20:5173"}, ""),
+    ("http://127.0.0.1:8765", {}, "1"),                                     # public read-only mode
+])
+def test_every_other_login_cookie_stays_secure(tmp_path, monkeypatch, base_url, headers, public):
+    if public:
+        monkeypatch.setenv("QT_PUBLIC_READ_ONLY", public)
+    else:
+        monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    assert "Secure" in _login(monkeypatch, tmp_path, base_url, headers)
+
+
+def test_loopback_forwarded_host_keeps_the_loopback_exception(tmp_path, monkeypatch):
+    monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    assert "Secure" not in _login(monkeypatch, tmp_path, "http://127.0.0.1:8765",
+                                  {"x-forwarded-host": "localhost:5173", "x-forwarded-proto": "http"})
+
+
+def test_a_plain_http_loopback_login_round_trips_through_the_callback(tmp_path, monkeypatch):
+    """The whole flow over http://127.0.0.1: the client stores the cookie and the callback accepts it."""
+    import data.kite_client as KC
+    import terminal_product_api as T
+    from product import kite_login_state as KS
+    from urllib.parse import parse_qs, urlsplit
+
+    monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    env = tmp_path / ".env"
+    env.write_text("KITE_API_KEY=k\n")
+    monkeypatch.setattr(KC, "_ENV_PATH", env)
+    monkeypatch.setattr(KC, "_ENV_CACHE", None)
+    monkeypatch.setattr(KS, "_path", lambda: tmp_path / "states.json")
+    monkeypatch.setattr(KC, "_fresh_env", lambda name, default="": "x")
+
+    class Fake:
+        def login_url(self):
+            return "https://kite.zerodha.com/connect/login?api_key=x&v=3"
+
+        def generate_session(self, token):
+            return "fresh-token"
+
+    monkeypatch.setattr(KC, "KiteClient", Fake)
+    client = TestClient(T.app, base_url="http://127.0.0.1:8765")
+    r = client.get("/api/kite/login", follow_redirects=False)
+    state = parse_qs(parse_qs(urlsplit(r.headers["location"]).query)["redirect_params"][0])["state"][0]
+    assert client.cookies.get("qt_kite_state") == state          # stored over plain HTTP
+    done = client.get(f"/api/kite/callback?request_token=abc&status=success&state={state}", follow_redirects=False)
+    assert done.headers["location"] == "/?kite=connected"
+    assert "KITE_ACCESS_TOKEN=fresh-token" in env.read_text()

@@ -773,8 +773,48 @@ def _xs_study(name: str, block: str, window: str) -> dict[str, Any]:
             "coverage": data.get("coverage"), "variants": variants}
 
 
+def _kite_state_cookie_secure(request: Request) -> bool:
+    """Whether the login-state cookie carries ``Secure``.
+
+    Safari does not store a ``Secure`` cookie set by a plain-HTTP response, not even on
+    http://127.0.0.1 (Chrome and Firefox treat loopback as trustworthy and keep it). On the
+    owner's desk (http://127.0.0.1:5173, proxied to :8765) the cookie was dropped, and every
+    callback then failed as ``state_invalid``. ``Secure`` protects a cookie in transit over a
+    network. A loopback request never crosses one, so the flag is left off ONLY there. The
+    request must be plain HTTP to a loopback host, with no forwarded host or scheme saying
+    a proxy sits in front, and public read-only mode must be off. Every other request keeps
+    ``Secure``, so a non-loopback plain-HTTP login fails closed in every browser, as before.
+    ``HttpOnly``, ``SameSite=Lax``, the path scope, the TTL and the single-use, hashed
+    server-side state are unchanged.
+    """
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    def loopback(host: str) -> bool:
+        host = (host or "").strip().lower().strip("[]")
+        if host == "localhost":
+            return True
+        try:
+            return ipaddress.ip_address(host).is_loopback
+        except ValueError:
+            return False
+
+    if request.url.scheme != "http" or os.environ.get("QT_PUBLIC_READ_ONLY", "").strip() not in ("", "0"):
+        return True
+    if request.headers.get("x-forwarded-proto", "").strip().lower() not in ("", "http"):
+        return True
+    forwarded_host = request.headers.get("x-forwarded-host", "").split(",")[0].strip()
+    if forwarded_host:
+        try:
+            if not loopback(urlsplit("//" + forwarded_host).hostname or ""):
+                return True
+        except ValueError:
+            return True
+    return not loopback(request.url.hostname or "")
+
+
 @app.get("/api/kite/login")
-def kite_login_redirect():
+def kite_login_redirect(request: Request):
     """Start the daily Zerodha login. Read-only market data; live orders stay hard-locked."""
     from fastapi.responses import RedirectResponse
 
@@ -791,7 +831,7 @@ def kite_login_redirect():
     url = f"{KiteClient().login_url()}&redirect_params={quote(f'state={state}', safe='')}"
     resp = RedirectResponse(url, status_code=307)
     resp.set_cookie("qt_kite_state", state, max_age=kite_login_state.TTL_SECONDS, httponly=True,
-                    secure=True, samesite="lax", path="/api/kite")
+                    secure=_kite_state_cookie_secure(request), samesite="lax", path="/api/kite")
     return resp
 
 

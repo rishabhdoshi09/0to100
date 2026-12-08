@@ -93,3 +93,33 @@ provably durability-equivalent at a lower cost:
 
 Both are per-settlement constants (fixture here: 43 MB durable rewrite 0.05 s, full parse 0.22 s). The
 per-event cost on 7 Dec went through `learning_observations` (task 2).
+
+## Task 5: research-free engineering loop
+
+### 5.1 Safari and the Zerodha web-login state cookie (master §2): fixed, VERIFIED in tests; Safari itself UNVERIFIED
+
+**Problem.** `/api/kite/login` set `qt_kite_state` with `Secure`. Safari does not store a `Secure` cookie
+from a plain-HTTP response, even on `http://127.0.0.1` (Chrome and Firefox treat loopback as trustworthy).
+The callback then always failed with `state_invalid`.
+
+**Fix** (`terminal_product_api._kite_state_cookie_secure`). `Secure` is dropped only when all of these hold:
+- the request is plain HTTP to a loopback host (`localhost`, `127.0.0.0/8`, `::1`);
+- no forwarded scheme or non-loopback forwarded host says a proxy sits in front;
+- `QT_PUBLIC_READ_ONLY` is off.
+
+Every other request keeps `Secure`. Plain HTTP on a LAN or a real host still fails closed. Unchanged:
+`HttpOnly`, `SameSite=Lax`, the `/api/kite` path, the TTL, the single-use hashed server state, and the
+constant-time compare. A loopback request never crosses a network, so `Secure` protected nothing there.
+
+**Tests** (`tests/test_kite_web_login.py`, +14 cases):
+- the 4 loopback forms are not `Secure`;
+- 8 non-loopback, TLS, proxied and public cases stay `Secure`;
+- a loopback forwarded host keeps the exception;
+- a full `http://127.0.0.1` login → callback round trip persists the token into a temporary `.env`.
+
+**Host checks still open:**
+- Real Safari behaviour is not testable here (no WebKit in this container): **UNVERIFIED** until the
+  owner logs in from Safari.
+- The Kite app's registered redirect URL must use the **same host name** the desk was opened on.
+  Cookies are host-scoped, not port-scoped: a login started on `localhost` and returning to `127.0.0.1`
+  cannot carry the cookie.
