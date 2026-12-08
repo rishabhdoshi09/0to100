@@ -27,7 +27,47 @@ _R_CLIP = (-1.5, 4.0)          # cap gap outliers, same as the verdict dashboard
 _MIN_N = 30                    # <30 outcomes = no claim (evidence over vibes)
 
 
+#: Closed-row memo (8 Dec perf): one scan called _closed_rows ~433 times through per-card
+#: profile_edge / setup_regime_stats, each opening the outcomes DB on the USB disk, reading every
+#: closed row and closing (a last close can checkpoint behind F_FULLFSYNC). The rows are reused only
+#: while the database AND its WAL keep the same (mtime_ns, size, inode) and for at most
+#: _ROWS_TTL_S seconds, so any committed write (which changes the WAL or, after a checkpoint, the
+#: database file) forces a fresh read. QT_LIVE_EDGE_CACHE=0 disables it.
+_ROWS_TTL_S = 300.0
+_ROWS_MEMO: dict = {"key": None, "at": 0.0, "rows": None}
+
+
+def _rows_version():
+    import os
+    try:
+        from core import signal_outcome_tracker as T
+        path = str(T._DB_PATH)
+        parts = []
+        for suffix in ("", "-wal"):
+            try:
+                st = os.stat(path + suffix)
+                parts.append((st.st_mtime_ns, st.st_size, st.st_ino))
+            except FileNotFoundError:
+                parts.append(None)
+        return (path, id(T._get_conn), tuple(parts))
+    except Exception:
+        return None
+
+
 def _closed_rows() -> list[dict]:
+    import os
+    import time
+    use_memo = os.environ.get("QT_LIVE_EDGE_CACHE", "1") != "0"
+    key = _rows_version() if use_memo else None
+    if key is not None and _ROWS_MEMO["key"] == key and time.monotonic() - _ROWS_MEMO["at"] < _ROWS_TTL_S:
+        return [dict(r) for r in _ROWS_MEMO["rows"]]
+    rows = _read_closed_rows()
+    if key is not None and rows is not None:
+        _ROWS_MEMO.update(key=key, at=time.monotonic(), rows=[dict(r) for r in rows])
+    return rows if rows is not None else []
+
+
+def _read_closed_rows() -> list[dict] | None:
     try:
         from core.signal_outcome_tracker import _get_conn
         conn = _get_conn()
@@ -42,7 +82,7 @@ def _closed_rows() -> list[dict]:
         return [dict(r) for r in rows]
     except Exception as exc:
         log.debug("live_edge_read_failed", error=str(exc))
-        return []
+        return None                          # a failed read is never memoized
 
 
 def _row_r(row: dict) -> float | None:
@@ -73,7 +113,24 @@ def _bucket(expectancy_r: float) -> float:
     return 0.45                 # proven loser — heavily discounted
 
 
+_PROFILE_MEMO: dict = {"key": None, "at": 0.0, "value": None}
+
+
 def profile_edge() -> dict:
+    """Memoized view of :func:`_profile_edge` (same data-version key and TTL as the closed-row memo)."""
+    import copy
+    import os
+    import time
+    key = _rows_version() if os.environ.get("QT_LIVE_EDGE_CACHE", "1") != "0" else None
+    if key is not None and _PROFILE_MEMO["key"] == key and time.monotonic() - _PROFILE_MEMO["at"] < _ROWS_TTL_S:
+        return copy.deepcopy(_PROFILE_MEMO["value"])
+    value = _profile_edge()
+    if key is not None:
+        _PROFILE_MEMO.update(key=key, at=time.monotonic(), value=copy.deepcopy(value))
+    return value
+
+
+def _profile_edge() -> dict:
     """Per-signal (and per-quality-bucket) live expectancy from real tracked
     outcomes. Shape:
       {"signals": {sig: {n, wins, win_rate, expectancy_r}},
