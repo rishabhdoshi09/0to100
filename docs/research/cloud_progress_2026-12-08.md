@@ -77,3 +77,19 @@ checkpoints at close 3,584 → 0; 2.59 s → 0.87 s. The host gain (where each a
 Operational note: a store with a live keeper keeps a non-empty `-wal` while the desk runs (as
 `decision_freeze` already does). Anything that copies the store must copy `-wal` too or use the SQLite
 backup API; `product/sqlite_index_repair.py` already requires a stopped desk.
+
+## Task 3: redundant JSON work in settlement: documented, code UNCHANGED
+
+Design review in `docs/research/settlement_json_rewrites_design_2026-12-08.md`. Neither reduction was
+provably durability-equivalent at a lower cost:
+
+- **Audit publish as a plain append:** NOT equivalent. Under F1's out-of-order block persistence, a cut
+  multi-line append can leave garbage before complete lines. The torn-tail quarantine only repairs the
+  last line, so every later publish would refuse. The equivalent append-intent design needs about 4–5
+  flushes per publish against the rewrite's 2.
+- **One ledger rewrite instead of two:** possible with a new sidecar-intent recovery protocol. It saves
+  one 43 MB write per settlement but replaces a five-checkpoint crash-tested protocol. Not worth it
+  without a host profile.
+
+Both are per-settlement constants (fixture here: 43 MB durable rewrite 0.05 s, full parse 0.22 s). The
+per-event cost on 7 Dec went through `learning_observations` (task 2).
