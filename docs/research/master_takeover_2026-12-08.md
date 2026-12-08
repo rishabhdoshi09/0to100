@@ -442,3 +442,28 @@ None is merged into integration until reviewed and CI-green.
 
 **Pre-session work (08:35–09:12): learning test stopped by the session guard; autopsy completed.** Run log:
 `/Users/apple/QuantTermResearch/run-20261208/morning.log`.
+
+## Addendum D (8 Dec, about 09:30): measured performance work (dev branch; not deployed)
+
+**Source.** The overnight offline profile (`perf-20261207/profile_out`, production code on an SSD copy): market
+scan **695 s**, paper cycle **519 s**. Both are dominated by redundant per-card / per-decision re-reads of the same
+ledgers, not by computation.
+
+| Commit | Change | Benchmark (SSD copy, production data) |
+| --- | --- | --- |
+| `5f02ce21` | `live_edge` closed rows and `profile_edge` memoized per outcomes-DB data version (DB+WAL mtime/size/inode, ≤ 300 s) | 433 per-scan calls: 17.0 s → **1.8 s** |
+| `c0384bce` | Evidence corpus decoded **once per batch**, each decision's cutoff takes its exact SQL prefix; the paper cycle runs inside a batch | 93 decisions: ~97 s → **1.7 s**. In the 7 Dec profile this path was 474 of 519 s |
+| `5aca3db7` | Per-row net R cached on its inputs plus the current cost parameters; drift R streams memoized per data version | profile + regime + drift, 625 calls: 21.65 s → **1.77 s** |
+
+**Correctness.**
+- Exactness tests: rows, matrix, scales and setup counts are identical to per-cutoff reads, including NULL-ts
+  rows. Memos refresh after any committed write, return copies, never cache failed reads, and can be disabled
+  (`QT_LIVE_EDGE_CACHE=0`).
+- 12 related test files (194 tests) plus the evidence and paper-cycle suites pass locally. CI runs the full suite.
+- Durability is untouched: the changes are read-side only.
+
+**End-to-end verification is queued.** The nightly runner's step 5 re-profiles scan and paper cycle with
+`code-integration-5aca3db7` on a fresh SSD copy. Host USB timings will differ: each avoided read also avoids a
+possible barriered checkpoint, so the host saving should be larger.
+
+**Deploy.** Owner decision. A deploy would ship the whole integration branch, including E3's egress guard (§2).
