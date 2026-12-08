@@ -409,3 +409,36 @@ drawn from setups that carry no selection information. Switching learning on wou
   "no information".
 - If no information: simplify, by retiring the challenger's influence path and keeping the evidence ledger.
 - Do not add model complexity.
+
+## Addendum C (8 Dec, about 09:25): continuation while the owner is away (to 12 Dec)
+
+**Host, nightly.** `launchd com.quantterm.research-nightly` (`research_nightly.sh`) runs at 20:25 each night until
+12 Dec.
+- **Idempotent:** it runs only steps whose result does not exist yet.
+- **Order:** learning ON vs OFF → autopsy v2 (post-breakout continuation) → XS8 stage A, then stage B for
+  nominated scores only (refused without the owner's D2 marker) → store-repair stage 2, read-only.
+- **Guards:** AC power, free swap, one heavy job at a time, every step stopped by 08:30.
+- **Replaces** the one-off 7 and 8 Dec queues.
+
+**Host, daily.** Scheduled reviews fire into this host session:
+- 8 Dec 15:50: funnel, books, rejection independence;
+- 8 Dec 19:50: settlement attribution;
+- 9 Dec 08:30;
+- 10–12 Dec 08:37 (`trig_014mQDKzKJZZR55Bcvy494rW`).
+
+Each records results under the registered rules, checks the desk and books, reviews the cloud branch, commits,
+waits for CI and comments on #333. **They need the host awake.**
+
+**Cloud.** Session `session_01JGESySretYJg9F6FKgfSbz`, branch `claude/cloud-20261208`. By 09:05 it had 6 commits:
+- **`3fe38063`: keeper for the FULL-sync learning-observations store.** Reviewed and approved on reading.
+- **`966c988d`:** settlement JSON rewrites left unchanged, with the reason documented.
+- **`fe530716`: Zerodha cookie Secure flag off for plain-HTTP loopback. CHANGE REQUESTED:** it trusts the Host
+  header; it must use the peer address.
+- **`42adaa43`:** stops tracking `test_reports/`.
+- **`db386c99`:** egress guard in `report_api` (deployment caveat as in §2).
+- **`427333f9`:** test race fix.
+
+None is merged into integration until reviewed and CI-green.
+
+**Pre-session work (08:35–09:12): learning test stopped by the session guard; autopsy completed.** Run log:
+`/Users/apple/QuantTermResearch/run-20261208/morning.log`.
