@@ -74,3 +74,6 @@ credentials.json
 
 # Emergent preview runtime state
 runtime_data/
+
+# Agent-platform test reports (E3 committed test_reports/pytest/*.xml on 8 Dec; kept, not regenerated)
+test_reports/
