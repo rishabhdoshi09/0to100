@@ -19,6 +19,8 @@ entry→stop distance (identical to the verdict dashboard).
 """
 from __future__ import annotations
 
+from functools import lru_cache
+
 from logger import get_logger
 
 log = get_logger(__name__)
@@ -89,8 +91,20 @@ def _row_r(row: dict) -> float | None:
     entry, stop = float(row["entry_price"]), float(row["stop_price"])
     if entry <= stop:
         return None
+    try:
+        from core import costs as _C
+        params = (_C._ENABLED, _C._BASE_PCT.get("CNC"), _C._SLIPPAGE_PCT)
+    except Exception:
+        params = None
+    return _r_from(entry, stop, float(row["outcome_pct"]), params)
+
+
+@lru_cache(maxsize=1 << 16)
+def _r_from(entry: float, stop: float, outcome_pct: float, cost_params) -> float:
+    """Net R of one closed row; cached on its inputs AND the cost model's current parameters
+    (8 Dec perf: a scan called this ~1.49 million times on ~3,350 distinct rows)."""
     risk_frac = (entry - stop) / entry
-    r = (float(row["outcome_pct"]) / 100) / risk_frac
+    r = (outcome_pct / 100) / risk_frac
     # NET of round-trip trading costs — the edge that survives brokerage/STT/
     # slippage, which is what live_edge / EV / drift / beliefs should learn from.
     try:
