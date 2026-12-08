@@ -111,6 +111,7 @@ def _connect(path: Path) -> sqlite3.Connection:
     from core.atomic_io import make_sqlite_durable
     make_sqlite_durable(conn)
     if _schema_current(conn):
+        _keep(path)
         return conn
     # Create / migrate under ONE write transaction: two processes opening a
     # legacy ledger at once must not both see the old columns and both ALTER
@@ -133,7 +134,27 @@ def _connect(path: Path) -> sqlite3.Connection:
         conn.rollback()
         conn.close()
         raise
+    _keep(path)
     return conn
+
+
+def _keep(path: Path) -> None:
+    """One idle keeper connection per process for this FULL-sync store (settlement perf, 8 Dec).
+
+    Every call here opens and closes its own connection, so without a keeper each close is
+    the LAST close and pays a WAL checkpoint behind ``F_FULLFSYNC`` on top of the commit's
+    own full flush. The 7 Dec settlement (73 min; 1,300 outbox events and 492 observations)
+    spent its time in exactly that: sqlite3Close -> checkpoint -> fcntl(F_FULLFSYNC). The
+    keeper changes nothing about a commit: each one is still ``synchronous=FULL`` +
+    ``fullfsync`` on the writing connection and durable when the call returns. Only the
+    per-close checkpoint goes; checkpoints then come from autocheckpoint and from the
+    keeper's own close at exit, both still barriered (``product.sqlite_runtime.keep_open``,
+    tests/test_learning_observations_keeper.py). Only this FULL store gets one: a keeper on
+    a ``synchronous=NORMAL`` store would leave its last commits in an unsynced WAL longer.
+    """
+    from product.sqlite_runtime import keep_open
+
+    keep_open(path)
 
 
 @contextlib.contextmanager

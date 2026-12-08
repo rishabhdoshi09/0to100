@@ -1,0 +1,79 @@
+# Cloud continuation progress (8 Dec 2026 onward)
+
+Branch `claude/cloud-20261208`, started from `claude/integration-20261208` at `2584f0f5`.
+Statuses: VERIFIED, FAILED, BLOCKED, UNVERIFIED. Live trading HARD-LOCKED; nothing deployed;
+no market data acquired or committed; no broker contact. No profitability claim is made anywhere here.
+
+## Task 1: CI at the branch head
+
+Baseline `2584f0f5` (runs triggered by `claude/integration-20261208`, same SHA as this branch's start):
+
+| Workflow | Run | Result |
+| --- | --- | --- |
+| CI | 47974609228 | success |
+| Terminal UI | 47974609291 | success |
+| Host Migration Gate | 47974609259 | success |
+| Dependency Vulnerability Advisory | 47974609226 | success |
+| Product Acceptance | 47974609249 | **failure: BLOCKED (D2 / source policy)** |
+
+**Product Acceptance diagnosis (VERIFIED from the job log, job 147168927436).** The job starts the full
+stack on a clean runner and waits up to ~15 min for READY. Official history never becomes current:
+
+```
+bhav_insufficient_history      have=0
+MARKET OPS BLOCKED   LONG_TERM_REFRESH · 0.7s · BHAVCOPY_NOT_READY
+MARKET OPS BLOCKED   MARKET_SCAN · HISTORY_NOT_READY
+```
+
+All 538 bhavcopy sessions "completed" in 0.7 s with zero rows: every fetch is refused by E3's
+`data/egress_guard.py` (F1), because `nse_web` is UNRESOLVED in `data/source_permissions.py`. The same
+workflow passed on Claude's pre-merge head `90e38272` (run 47973160440: bootstrap READY in 73 s, 521
+sessions downloaded from NSE by the runner) and has failed on every E3 head since the guard landed
+(`fd4588bf` 47971866908, `b240900a` 47888137524, `c249f6a1` 47875536578).
+
+This is not a code defect and the test is not wrong: the acceptance gate requires a real, current NSE
+history acquired by the product, and acquiring it is exactly the automated NSE collection that the guard
+now refuses until the owner decides D2. The only ways to green are owner decisions:
+`QT_SOURCE_ALLOW=nse_web,nse_indices` for the CI job (D2 approval), or a licensed/permitted EOD source the
+runner can use. Fabricating fixture history for the acceptance gate would violate invariant 1 and was not
+done. **Product Acceptance: BLOCKED on owner (D2 / EOD source).** The other four: see the head table below.
+
+## Task 2: keeper for the FULL-sync learning-observations store
+
+**Change** (`product/learning_observations.py`): `_connect` now calls
+`product.sqlite_runtime.keep_open(path)` (the existing mechanism used by `product/decision_freeze.py`) after
+the schema is current. Nothing else changed: every writing connection is still `journal_mode=WAL`,
+`synchronous=FULL`, `make_sqlite_durable` (`fullfsync` + `checkpoint_fullfsync` on macOS); claims, outbox
+and two-phase apply SQL are untouched. No keeper was added to any `synchronous=NORMAL` store
+(`sqlite_runtime.connect` still never keeps; pinned by a test).
+
+**Tests** (`tests/test_learning_observations_keeper.py`, 10 cases, disposable tmp fixtures; 4 of them fail
+on the old code, which shows they test the change):
+- one keeper per process for the store; NORMAL stores get none;
+- every writing connection is `synchronous=FULL` (2) on every call; on macOS also `fullfsync` and
+  `checkpoint_fullfsync` = 1, and the keeper checkpoints behind the barrier (darwin-only cases skip on Linux);
+- crash recovery: a child commits 25 events + 25 claims + 13 applies and dies with `os._exit` (no atexit,
+  no keeper close, WAL never checkpointed); the reopened store has every row, `integrity_check` ok, the
+  12 un-applied claims are returned by `claimed_unapplied` with their payloads;
+- SIGKILL mid-workload: every claim whose call returned is present, integrity ok, and still dedupes;
+- idempotency: claim / claim_payload / mark_applied / enqueue / upsert_pending_event / finish_event
+  behave exactly as before, in one process and across two processes with two keepers;
+- fork safety: a forked child parks the parent's keeper, writes through its own, exits without atexit;
+  the parent's keeper is intact and sees the child's commit;
+- counting on a fixture workload (20 settlement units = 80 calls: enqueue, claim, mark, finish):
+  **checkpoints at close 80 → 0; connections opened 80 → 81 (one keeper)**; identical rows and integrity;
+  the keeper's exit close does the one deferred checkpoint and leaves an empty/no WAL.
+
+Regression: `test_sqlite_keepers`, `test_learning_exactly_once`, `test_good_wait_crash_safety`,
+`test_ledger_wedges`, `test_learning_observation_dedupe`, `test_learning_durability`,
+`test_overnight_review_20261121`, `test_cycle2_20261121`, `test_learning_policy_source_guard`,
+`test_cycle9_review` and every test file touching the learning store / settlement all pass here.
+
+**Fixture benchmark (this Linux container, no F_FULLFSYNC; NOT the host):** the 7 Dec settlement's write
+count (1,300 events enqueued + finished, 492 observations claimed + applied = 3,584 calls):
+checkpoints at close 3,584 → 0; 2.59 s → 0.87 s. The host gain (where each avoided checkpoint is an
+`F_FULLFSYNC`) is **UNVERIFIED** until the owner deploys and measures. Not deployed.
+
+Operational note: a store with a live keeper keeps a non-empty `-wal` while the desk runs (as
+`decision_freeze` already does). Anything that copies the store must copy `-wal` too or use the SQLite
+backup API; `product/sqlite_index_repair.py` already requires a stopped desk.
