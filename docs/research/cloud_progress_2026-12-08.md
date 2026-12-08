@@ -123,3 +123,36 @@ constant-time compare. A loopback request never crosses a network, so `Secure` p
 - The Kite app's registered redirect URL must use the **same host name** the desk was opened on.
   Cookies are host-scoped, not port-scoped: a login started on `localhost` and returning to `127.0.0.1`
   cannot carry the cookie.
+
+### 5.2 Repository hygiene (master §2): scan VERIFIED clean; E3 platform files left for the owner or E3
+
+- **Secrets:** a scan of tracked files for Telegram, OpenAI/Anthropic, AWS, GitHub and Slack token
+  shapes, PEM private keys, and assigned `KITE_*`/`TELEGRAM_*`/`DEEPSEEK_*`/`UPSTOX_*` values matched
+  only `tests/test_redact.py`'s fake token.
+- **Market data:** no price data is tracked. The only data-like files are `data/nse_symbols_fallback.csv`
+  (320 symbols and company names, no prices) and an old `models/lgb_trading_model.pkl`.
+- **E3 platform artifacts** are still tracked: `.emergent/*` (job id, an agent hand-off summary, env
+  variable *names*), `memory/PRD.md`, `test_reports/pytest/*.xml` (agent-pod hostnames), and the
+  `backend/` scaffold. They are harmless, but not this product's. Deleting another agent's files is the
+  owner's or E3's call, so they were not removed. `test_reports/` is now git-ignored so regenerated
+  reports are not committed again; tracked files are untouched.
+- `.gitignore` contains stray `-e ` lines and a duplicated credentials block (an `echo -e` artifact).
+  Cosmetic; left as is.
+
+### 5.3 Egress guard coverage (E3 F1): one unguarded launcher process fixed; tests added
+
+E3 described the guard as installed by "every launcher process". `product/host_supervisor.py` starts
+four Python children; three installed it. **`report_api` (uvicorn `report_api:app`, :8766) did not**,
+and its `/reports` path lazily imports `data.bhavcopy_runtime.get_ohlcv`: shared data-layer code. It now
+installs the guard at module top, before any other import. This is strictly more restrictive: a
+refused source is a transport error that callers already treat as "data unavailable".
+
+`tests/test_egress_guard_launchers.py` (new):
+- every Python child of `host_supervisor.child_specs()` must be classified: guarded, or proven
+  egress-free (none today). A new or renamed child fails the test until someone decides;
+- `main()` installs the guard before dispatch; `market_ops`'s `__main__` installs it before
+  `run_worker()`;
+- importing `terminal_product_api_parallel` or `report_api` in a fresh interpreter leaves the guard
+  installed;
+- `/api/source-permissions` had no backend test. Now covered: unresolved sources are not automatable;
+  `QT_SOURCE_ALLOW` overrides exactly one source; mutating methods are refused.

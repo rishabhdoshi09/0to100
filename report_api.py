@@ -1,16 +1,22 @@
 """Local API for QuantTerm research reports and evidence intake."""
 from __future__ import annotations
 
-from pathlib import Path
-import json
-from typing import Any, Mapping
+from data import egress_guard as _egress_guard
 
-from fastapi import FastAPI, HTTPException, Query, Request, Response
-from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+# Launcher process (host_supervisor "report_api"): enforce the source-permission registry. It
+# reads persisted reports, but get_ohlcv's data layer is shared code: fail closed like the rest.
+_egress_guard.install()
 
-from logger import quiet_uvicorn_health_access
-from core.runtime_paths import logs_dir, logs_path
+from pathlib import Path  # noqa: E402
+import json  # noqa: E402
+from typing import Any, Mapping  # noqa: E402
+
+from fastapi import FastAPI, HTTPException, Query, Request, Response  # noqa: E402
+from fastapi.middleware.cors import CORSMiddleware  # noqa: E402
+from fastapi.responses import FileResponse  # noqa: E402
+
+from logger import quiet_uvicorn_health_access  # noqa: E402
+from core.runtime_paths import logs_dir, logs_path  # noqa: E402
 
 app = FastAPI(title="QuantTerm Research Report API", version="0.3.0")
 quiet_uvicorn_health_access()
