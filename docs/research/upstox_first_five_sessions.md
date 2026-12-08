@@ -36,9 +36,17 @@ sessions pass.
 | --- | --- | --- | --- | --- | --- | --- | --- |
 | 2026-12-01 | **SESSION** at 20:58 IST: 8 requests; 3,005 asked, 100% returned, 3,003 dated (99.93%), 2 undated, 8 no-trade; clock skew 0.35 s. Before that, 13 ticks (16:44–19:49) were PENDING `MASTER_UNAVAILABLE:TRANSPORT` (see known issues) | FREEZE seq 0: 2,627 rows, 739 eligible; published 20:59, on time (deadline 09:00 2 Dec) | Written 20:58 with its receipt; learner INACTIVE (expected) | **Registered 22:52** from `code-research-67413c82` (code `060a61b3…`, spec `440ae98d…`, 537 files): R2 PREDICTED (700 ranked, 5 in book); R1, R3, R4, R5 FEATURES_UNAVAILABLE (no intel root, as planned); an immediate re-run reported `already` with the identity check passing | n/a (first live session) | ok (chain 1) | **PASS.** Adjacency SEED_BOUNDARY (expected for the first live session). CA rotation 150 per tick, 1 flagged. The host clamshell-slept on battery 19:56–20:46 (charger off), which explains the 69-minute tick gap. The 19:50 check fired into a session that had lost its computer at 15:26, so it ran at 22:20 in a new session |
 | 2026-12-02 | **SESSION** at 18:57 IST: 8 requests; 3,007 asked, 100% returned, 3,005 dated (99.93%), 2 undated, 8 no-trade; clock skew 0.65 s. Before that, 3 ticks (18:09–18:41) were PENDING `MASTER_UNAVAILABLE:TRANSPORT`; the supervisor's probe found **DNS failing** for both Upstox hosts at 18:15 (host network down) and DNS/TCP back with TLS still failing at 18:48 | FREEZE seq 1: 2,629 rows, 740 eligible; published 18:58, on time (deadline 09:00 3 Dec) | Written with its receipt; learner INACTIVE (expected) | Run by the research supervisor: **v3** (code `060a61b3…`, spec `440ae98d…`) R2 PREDICTED (701 ranked, 5 in book), R1/R3/R4/R5 FEATURES_UNAVAILABLE as planned; **v4 REGISTERED 19:14** from `code-research-v4-b5195eaf` (code `57d91bfd…`, spec `d8417aa7…`, 542 files), distinctness check rank correlation with R2 0.41 (gate ≤ 0.9), R2c PREDICTED (701 ranked, 5 in book); both write-once with receipts, identities match | 2026-12-01: OK, captured 18:58 (after 15:45); 2,995 of 2,995, 1,493 differ from the evening snapshot (as A3 found) | ok (chain 2); CA listing lag 0 | **PASS.** CA rotation 150 per tick, 0 flagged. Supervisor SESSION_REPORT 19:25 delivered; its 18:35 POWER and ACQUISITION_PENDING alerts did not reach Telegram (same network outage). Host on battery from the evening (47% at 19:40) |
-| 2026-12-03 | | | | | | | |
-| 2026-12-04 | | | | | | | |
-| 2026-12-07 | | | | | | | |
+| 2026-12-03 | **MISSED**: no acquisition. The host was in low-power sleep from 13:02 (drive off the bus) | Chained `MISSED` (seq 3, `SESSION_MISSING`, deadline 4 Dec 09:00), detected 7 Dec 16:57 | none | none | n/a | ok | Host outage; not recoverable from a later quote (no fabricated bars) |
+| 2026-12-04 | **MISSED**: no acquisition (host outage continued) | Chained `MISSED` (seq 4, `SESSION_MISSING`), detected 7 Dec 16:57 | none | none | n/a | ok | Host outage |
+| 2026-12-07 | **SESSION** at 16:41 IST: 8 requests; 3,018 asked, 100% returned, 3,015 dated (99.90%), 3 undated, 2 no-trade; clock skew 0.47 s | `FREEZE` seq 2 at 16:41:42, chained | 16:41:43 | v3 16:43:32, v4 16:44:15 (before 09:15 on 8 Dec) | UNAVAILABLE: the previous session, 4 Dec, was MISSED | ok (chain 5, 8 Dec 08:2x) | |
+
+**Five-session qualification (Q5), recorded 8 Dec: FAIL by the registered rule.**
+- 3 and 4 Dec are MISSED (host outages), not SESSION.
+- The official close for 4 Dec is unavailable.
+- 1, 2 and 7 Dec pass every operational check; `verify` is ok throughout.
+
+Intelligence capabilities stay off. Qualification restarts with the next five consecutive sessions on a host that
+stays on AC with the lid open.
 
 ## Known issues (found in the checks; fixed only at the next collector redeploy)
 
