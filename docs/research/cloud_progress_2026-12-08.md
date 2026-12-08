@@ -164,3 +164,22 @@ refused source is a transport error that callers already treat as "data unavaila
 the child rewrote its progress marker with `open('w')`, so the parent could read an empty file. The marker
 is now written atomically (tmp file + `os.replace`) and read once. It passed 3/3 reruns. No product code
 was involved.
+
+## Host-session review (8 Dec, ~09:20 IST) and responses
+
+1. **`3fe38063` keeper: approved on reading.** Host attribution is still pending: the passive sampler
+   runs on the host 17:55–19:45 IST and will show which store dominates the 73 min. **No minutes
+   saved are claimed** until then; the fixture numbers above are from this container only.
+2. **`fe530716` state cookie: change requested, done.** The loopback decision used the client-written
+   `Host` header, so a LAN client could send `Host: 127.0.0.1`. The connection's **peer address**
+   (`request.client.host`) must now be a loopback IP as well. The forwarded-header refusals and the
+   `QT_PUBLIC_READ_ONLY` refusal are kept. New tests: `Host: 127.0.0.1` from peers `192.168.1.50`,
+   `203.0.113.9`, `testclient`, `localhost` (a name, not an address) or empty keeps `Secure`, and an
+   IPv6 `::1` peer keeps the exception. Behind uvicorn's proxy-header handling, a local proxy that
+   forwards a non-loopback `X-Forwarded-For` also keeps `Secure`, which is stricter.
+3. **Deployment impact of the egress guard (including `db386c99`'s `report_api` install).** Deploying
+   **any** build that installs `data/egress_guard.py` stops the desk's daily automated NSE bhavcopy
+   download, because `nse_web` is UNRESOLVED: it fails closed, and the desk keeps its old data and goes
+   stale. This branch only extends the guard to one more process; the integration branch already has
+   it in `market_ops`, `main.py` and the API. **Deployment stays an owner decision**, after D2 or another
+   EOD source is decided.

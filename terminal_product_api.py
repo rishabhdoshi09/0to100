@@ -810,7 +810,10 @@ def _kite_state_cookie_secure(request: Request) -> bool:
                 return True
         except ValueError:
             return True
-    return not loopback(request.url.hostname or "")
+    # The Host header is the client's to write: a LAN client could send "Host: 127.0.0.1". The
+    # connection's peer address is not, so it must be loopback too (host-session review, 8 Dec).
+    peer = request.client.host if request.client else ""
+    return not (loopback(peer) and peer != "localhost" and loopback(request.url.hostname or ""))
 
 
 @app.get("/api/kite/login")

@@ -105,7 +105,7 @@ def test_live_states_are_bounded(tmp_path, monkeypatch):
 
 # ── Safari: a Secure cookie set over plain HTTP is not stored, even on 127.0.0.1 ──────────
 
-def _login(monkeypatch, tmp_path, base_url, headers=None):
+def _login(monkeypatch, tmp_path, base_url, headers=None, peer="127.0.0.1"):
     import data.kite_client as KC
     import terminal_product_api as T
     from product import kite_login_state as KS
@@ -118,7 +118,8 @@ def _login(monkeypatch, tmp_path, base_url, headers=None):
             return "https://kite.zerodha.com/connect/login?api_key=x&v=3"
 
     monkeypatch.setattr(KC, "KiteClient", Fake)
-    r = TestClient(T.app, base_url=base_url).get("/api/kite/login", headers=headers or {}, follow_redirects=False)
+    r = TestClient(T.app, base_url=base_url, client=(peer, 50123)).get(
+        "/api/kite/login", headers=headers or {}, follow_redirects=False)
     assert r.status_code == 307
     cookie = r.headers["set-cookie"]
     assert "qt_kite_state=" in cookie and "HttpOnly" in cookie and "samesite=lax" in cookie.lower()
@@ -183,10 +184,22 @@ def test_a_plain_http_loopback_login_round_trips_through_the_callback(tmp_path, 
             return "fresh-token"
 
     monkeypatch.setattr(KC, "KiteClient", Fake)
-    client = TestClient(T.app, base_url="http://127.0.0.1:8765")
+    client = TestClient(T.app, base_url="http://127.0.0.1:8765", client=("127.0.0.1", 50123))
     r = client.get("/api/kite/login", follow_redirects=False)
     state = parse_qs(parse_qs(urlsplit(r.headers["location"]).query)["redirect_params"][0])["state"][0]
     assert client.cookies.get("qt_kite_state") == state          # stored over plain HTTP
     done = client.get(f"/api/kite/callback?request_token=abc&status=success&state={state}", follow_redirects=False)
     assert done.headers["location"] == "/?kite=connected"
     assert "KITE_ACCESS_TOKEN=fresh-token" in env.read_text()
+
+
+@pytest.mark.parametrize("peer", ["192.168.1.50", "203.0.113.9", "testclient", "localhost", ""])
+def test_a_spoofed_loopback_host_from_a_non_loopback_peer_stays_secure(tmp_path, monkeypatch, peer):
+    """Host: 127.0.0.1 is the client's claim; the connection's peer address decides (host-session review)."""
+    monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    assert "Secure" in _login(monkeypatch, tmp_path, "http://127.0.0.1:8765", peer=peer)
+
+
+def test_an_ipv6_loopback_peer_keeps_the_exception(tmp_path, monkeypatch):
+    monkeypatch.delenv("QT_PUBLIC_READ_ONLY", raising=False)
+    assert "Secure" not in _login(monkeypatch, tmp_path, "http://[::1]:8765", peer="::1")
