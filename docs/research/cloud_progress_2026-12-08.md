@@ -183,3 +183,33 @@ was involved.
    stale. This branch only extends the guard to one more process; the integration branch already has
    it in `market_ops`, `main.py` and the API. **Deployment stays an owner decision**, after D2 or another
    EOD source is decided.
+
+## CI at the last code head `5d178273587c89483c3cd983fa4c054ac71eea7b`
+
+| Workflow | Run | Result |
+| --- | --- | --- |
+| CI (12 shards + partition audit + deterministic safety) | 47981483320 | **success** |
+| Terminal UI | 47981483334 | **success** |
+| Host Migration Gate | 47981483473 | **success** |
+| Dependency Vulnerability Advisory | 47981483458 | **success** |
+| Product Acceptance | 47981483494 | **failure: BLOCKED (D2)**. Same cause as at `2584f0f5`, from job 147191667512: `bhav_insufficient_history have=0`, `BHAVCOPY_NOT_READY` after 0.4 s. Its `macos-intel-runtime-smoke` job passed |
+
+Every commit after `5d178273` changes documentation only.
+
+## Stop: nothing independent remains
+
+Items in master takeover §2, §12 and §13 that need no private data, owner decision or host are done
+(above). Everything left is host-only or owner-only:
+- D2, which also unblocks Product Acceptance;
+- the EOD data source before any deploy;
+- power on the host;
+- the review relay branch;
+- the vendor forms;
+- the pending deploy and store-repair gates;
+- the F&O outage-exit fix;
+- the learning ON/OFF experiment and the trade-autopsy results (host night queue);
+- host attribution of the 73-min settlement (passive sampler);
+- the real-Safari login check;
+- E3 platform-file pruning.
+
+The task-3 rewrites stay documented until a host profile after the keeper is deployed shows they matter.
