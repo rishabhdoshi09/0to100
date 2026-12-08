@@ -219,11 +219,17 @@ def _is_valid_archive(path: Path, day: date) -> bool:
         known = _PENDING_VERDICTS.get(name) or _persisted_verdicts().get(name)
     if known is not None and tuple(known[:3]) == identity:
         return bool(known[3])
+    quiet = time.time() - stat.st_mtime > _VERDICT_QUIET_S
     try:
-        valid = _validated_disk_file(str(path), day.isoformat(), stat.st_size, stat.st_mtime_ns)
+        # Racy-clean: a file rewritten within one coarse timestamp tick keeps its
+        # (size, mtime) identity, so only a quiet file's verdict may be memoised.
+        if quiet:
+            valid = _validated_disk_file(str(path), day.isoformat(), stat.st_size, stat.st_mtime_ns)
+        else:
+            valid = validate_archive_path(str(path), day)[0]
     except OSError:
         return False
-    if time.time() - stat.st_mtime > _VERDICT_QUIET_S:
+    if quiet:
         with _VERDICT_LOCK:
             _PENDING_VERDICTS[name] = (*identity, bool(valid))
     return valid
@@ -263,6 +269,8 @@ def _download_day(d: date, retries: int = 2, *, verified_special: bool = False) 
                     tmp.unlink(missing_ok=True)
                 return True
         except Exception as exc:
+            if type(exc).__name__ == "EgressPermissionBlocked":
+                return False      # automated collection not permitted: never retried, never substituted
             if attempt == retries:
                 log.debug("bhav_download_failed", day=str(d), error=str(exc))
         if attempt < retries:
@@ -270,8 +278,25 @@ def _download_day(d: date, retries: int = 2, *, verified_special: bool = False) 
     return False
 
 
-def _read_day(d: date) -> Optional[pd.DataFrame]:
-    """Parse one day's file → DataFrame[symbol, open, high, low, close, volume]."""
+ORDINARY_SERIES = ("EQ", "BE", "BZ")   # same contract as research.panel.fullpanel
+#: symbol -> series of its latest official bar. History keeps BE/BZ sessions for
+#: continuity; eligibility for new normal-market entries stays EQ only.
+_SERIES_LAST: dict[str, str] = {}
+
+
+def _latest_series(allday: pd.DataFrame) -> dict[str, str]:
+    if "series" not in allday.columns or allday.empty:
+        return {}
+    last = allday.sort_values("date", kind="mergesort").drop_duplicates("symbol", keep="last")
+    return dict(zip(last["symbol"].astype(str), last["series"].astype(str)))
+
+
+def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
+    """Parse one day's file → DataFrame[symbol, series, open, high, low, close, volume].
+
+    ``ordinary`` keeps EQ, BE and BZ rows (EQ preferred if a symbol is listed twice) so a
+    stock moved to trade-for-trade keeps continuous history; ``ordinary=False`` is EQ only.
+    """
     path = _day_path(d)
     if not path.exists():
         return None
@@ -296,9 +321,14 @@ def _read_day(d: date) -> Optional[pd.DataFrame]:
                 embedded=sorted(str(x) for x in embedded_dates),
             )
             return None
-        df = df[df["SERIES"].str.strip() == "EQ"]
+        series = df["SERIES"].astype(str).str.strip().str.upper()
+        allowed = ORDINARY_SERIES if ordinary else ("EQ",)
+        df = df[series.isin(allowed)].assign(_rank=series.map({k: i for i, k in enumerate(ORDINARY_SERIES)}))
+        df = (df.assign(_sym=df["SYMBOL"].str.strip().str.upper())
+              .sort_values("_rank", kind="mergesort").drop_duplicates("_sym"))
         out = pd.DataFrame({
-            "symbol": df["SYMBOL"].str.strip().str.upper(),
+            "symbol": df["_sym"],
+            "series": df["SERIES"].astype(str).str.strip().str.upper(),
             "open":   pd.to_numeric(df["OPEN_PRICE"], errors="coerce"),
             "high":   pd.to_numeric(df["HIGH_PRICE"], errors="coerce"),
             "low":    pd.to_numeric(df["LOW_PRICE"], errors="coerce"),
@@ -352,7 +382,8 @@ def _save_pkl() -> None:
                 # Shallow copies under the lock: a concurrent append cannot add
                 # or swap a frame half-way through serialisation.
                 data = {"store": dict(_store), "last_day": _store_last_day,
-                        "sessions": _store_sessions, "pending": dict(_pending)}
+                        "sessions": _store_sessions, "pending": dict(_pending),
+                        "series_last": dict(_SERIES_LAST)}
             tmp = _PKL.with_suffix(".pkl.tmp")
             with open(tmp, "wb") as f:
                 pickle.dump(data, f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -389,6 +420,8 @@ def _load_pkl(*, remove_invalid: bool = True) -> bool:
             _store_last_day = data["last_day"]
             _store_sessions = int(data.get("sessions") or 0)
             _pending = pending
+            _SERIES_LAST.clear()
+            _SERIES_LAST.update(dict(data.get("series_last") or {}))   # legacy EQ-only pickle: empty
             _bump_revision_locked()
         if resorted:
             log.warning("bhav_store_resorted_on_load", frames=resorted)
@@ -450,6 +483,7 @@ def _full_build(available: list[date]) -> int:
     keep_cols = ["open", "high", "low", "close", "volume"]
     if "deliv_per" in allday.columns:
         keep_cols.append("deliv_per")
+    new_series = _latest_series(allday)
     new_store: dict[str, pd.DataFrame] = {}
     new_pending: dict[str, pd.DataFrame] = {}
     for sym, g in allday.groupby("symbol"):
@@ -464,6 +498,8 @@ def _full_build(available: list[date]) -> int:
         _pending = new_pending
         _store_last_day = max(parsed_days)
         _store_sessions = len(frames)
+        _SERIES_LAST.clear()
+        _SERIES_LAST.update(new_series)
         _bump_revision_locked()
     log.info("bhav_store_built", symbols=len(new_store), sessions=len(frames),
              latest=str(max(parsed_days)))
@@ -524,6 +560,8 @@ def _incremental_append(new_days: list[date]) -> None:
             elif len(g) >= 1:
                 _store[sym] = g[cols]
         newest = max(d for d, _ in parsed)
+        if _store_last_day is None or newest >= _store_last_day:
+            _SERIES_LAST.update(_latest_series(allday))
         _store_last_day = newest if _store_last_day is None else max(_store_last_day, newest)
         _store_sessions += len(frames)
         _bump_revision_locked()
@@ -801,7 +839,9 @@ def reload_corporate_actions() -> int:
     return len(_CA_EVENTS)
 
 
-def get_ohlcv(symbol: str) -> Optional[pd.DataFrame]:
+def get_ohlcv(symbol: str, *, tradable_only: bool = True) -> Optional[pd.DataFrame]:
+    # tradable_only: a symbol whose latest official bar is not EQ (moved to BE/BZ) is not
+    # a normal-market candidate; research passes False to read the continuous history.
     # .copy() must happen INSIDE the lock: nse_live.apply_live_to_store()
     # mutates today's row of this same DataFrame in place (df.loc[...] = )
     # under this same lock during market hours. Copying after releasing the
@@ -812,6 +852,8 @@ def get_ohlcv(symbol: str) -> Optional[pd.DataFrame]:
         df = _store.get(sym)
         df = df.copy() if df is not None else None
     if df is None:
+        return None
+    if tradable_only and _SERIES_LAST.get(sym, "EQ") != "EQ":
         return None
     events = _ca_events().get(sym)
     if events:
@@ -834,7 +876,7 @@ def latest_two_eq_sessions():
     if len(dates) < 2:
         return None, None, None
     newest, prev = dates[-1], dates[-2]
-    return _read_day(newest), _read_day(prev), newest
+    return _read_day(newest, ordinary=False), _read_day(prev, ordinary=False), newest
 
 
 def store_symbols() -> list[str]:

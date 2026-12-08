@@ -29,7 +29,7 @@ NO_PROVEN_EDGE = "NO_PROVEN_EDGE"
 NO_SETUP = "NO_SETUP"
 CODES = (ELIGIBLE_BUY, SCAN_NOT_CURRENT, EVIDENCE_UNAVAILABLE, NO_PROVEN_EDGE, NO_SETUP)
 
-LOGIN_ACTION = "Log in to Kite (python main.py login) so the next scan has current broker data."
+LOGIN_ACTION = "Log in to Zerodha (CONNECT ZERODHA in the top bar, or python main.py login) so the next scan has current broker data."
 
 
 def classify(*, buys: int, scan_current: bool, evidence_note: str = "", withheld: int = 0,

@@ -134,7 +134,8 @@ def _read_only_paper_book():
         from research.auto_research.costs import india_cash_costs
         from research.auto_research.paper_book import PaperBook
 
-        book = PaperBook(slippage_bps=3.0, cost_model=india_cash_costs)
+        from product.fo_paper_runtime import account_paper_capital
+        book = PaperBook(account_paper_capital(), slippage_bps=3.0, cost_model=india_cash_costs)
         target = logs_path("intelligence/intel_book.json")
         if target.exists():
             book.restore(json.loads(target.read_text(encoding="utf-8")))

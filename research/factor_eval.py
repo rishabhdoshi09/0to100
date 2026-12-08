@@ -107,8 +107,23 @@ def forward_returns(returns: pd.DataFrame, horizon: int) -> pd.DataFrame:
                         "fwd_status": reason.ravel()})
     present = r[["date", "symbol"]]
     out = out.merge(present, on=["date", "symbol"], how="inner")
-    out.attrs.update(horizon=int(horizon), calendar_sha256=_calendar_sha(dates))
+    out.attrs.update(horizon=int(horizon), calendar_sha256=_calendar_sha(dates),
+                     source_sha256=_source_sha(returns))
     return out
+
+
+def _source_sha(returns: pd.DataFrame, chunk: int = 200_000) -> str:
+    """Content fingerprint of the ordered source rows that determine every label (PR #335)."""
+    import hashlib
+    r = returns[["date", "symbol", "ret", "intraday", "status"]].copy()
+    r["date"] = pd.to_datetime(r["date"]).dt.strftime("%Y-%m-%d")
+    r = r.sort_values(["date", "symbol"], kind="mergesort").reset_index(drop=True)
+    h = hashlib.sha256()
+    for i in range(0, len(r), chunk):
+        part = r.iloc[i:i + chunk]
+        h.update(pd.util.hash_pandas_object(part, index=False).to_numpy().tobytes())
+    h.update(str(len(r)).encode())
+    return h.hexdigest()
 
 
 def _calendar_sha(dates) -> str:
@@ -180,6 +195,9 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
     else:                                   # QT-05: a cache must be for THIS panel calendar and horizon
         if forward.attrs.get("horizon") != int(horizon) or forward.attrs.get("calendar_sha256") != _calendar_sha(sessions):
             raise ValueError("forward= was not built by forward_returns for this panel and horizon")
+        src = forward.attrs.get("source_sha256")
+        if not src or src != _source_sha(returns):      # PR #335: same calendar, different content -> refuse
+            raise ValueError("forward= labels were not built from this exact source panel (fingerprint mismatch or missing)")
         fw = forward
     m = f.merge(fw, on=["date", "symbol"], how="left")
     counts["not_in_returns_panel"] = int(m["fwd_status"].isna().sum())
@@ -212,9 +230,10 @@ def evaluate_factor(factor: pd.DataFrame, returns: pd.DataFrame, horizon: int, *
     counts["evaluated_rows"] = int(len(m))
     g = m.groupby("date", sort=True)
     m["rank_r"] = g["fwd"].rank(method="average")
+    m["rank_fm"] = g["value"].rank(method="average")    # PR #334: Spearman needs score ranks over the SAME measured pairs
     n_by = decision.groupby("date")["symbol"].size()
     ic = g.apply(lambda d: np.corrcoef(d["value"], d["fwd"])[0, 1] if len(d) > 2 and d["value"].std() > 0 else np.nan)
-    ric = g.apply(lambda d: np.corrcoef(d["pct"], d["rank_r"])[0, 1] if len(d) > 2 and d["pct"].std() > 0 else np.nan)
+    ric = g.apply(lambda d: np.corrcoef(d["rank_fm"], d["rank_r"])[0, 1] if len(d) > 2 and d["rank_fm"].std() > 0 else np.nan)
     qret = m.groupby(["date", "q"])["fwd"].mean().unstack("q").reindex(columns=range(1, quantiles + 1))
     basket = g["fwd"].mean()
     top, bot = qret[quantiles], qret[1]

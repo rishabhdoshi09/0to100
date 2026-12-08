@@ -1536,4 +1536,7 @@ def run_worker() -> int:
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()
     raise SystemExit(run_worker())

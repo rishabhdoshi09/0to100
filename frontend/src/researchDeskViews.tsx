@@ -9,6 +9,8 @@ import {
   fetchScanAudit,
   fetchStrategyCatalog,
   fetchSystemHealthContract,
+  fetchSourcePermissions,
+  fetchResearchLab,
   runHistoricalReplayNow,
   setAutonomousLearning,
   simulatePastDecision,
@@ -24,6 +26,9 @@ import {
   type ScanAuditPayload,
   type StrategyCatalog,
   type SystemHealthContract,
+  type SourcePermissionsStatus,
+  type ResearchLab,
+  type ResearchLabStudy,
 } from './productApi'
 import { compactDateTime } from './format'
 import { sendControl } from './api'
@@ -368,6 +373,81 @@ function ResearchDirectorPanel({ data }: { data: ResearchDirectorStatus | null }
   )
 }
 
+const pct = (x: unknown, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? `${(x * 100).toFixed(d)}%` : '—')
+const num = (x: unknown, d = 2) => (typeof x === 'number' && Number.isFinite(x) ? x.toFixed(d) : '—')
+
+function studyVerdicts(study: ResearchLabStudy): { label: string; status: string; detail: string }[] {
+  const rows: { label: string; status: string; detail: string }[] = []
+  const block = (name: string, b: unknown) => {
+    const v = (b as { variants?: Record<string, { status?: string; dev?: Record<string, any> }> })?.variants
+    if (v) {
+      Object.entries(v).forEach(([k, row]) => {
+        const d = row.dev || {}
+        const detail = d.delta_sharpe !== undefined
+          ? `ΔSharpe ${num(d.delta_sharpe)} · Holm p ${num(d.holm_p, 3)} · max DD ${pct(d.timed?.max_drawdown, 0)} vs ${pct(d.hold?.max_drawdown, 0)} · CAGR ${pct(d.timed?.cagr, 1)} vs ${pct(d.hold?.cagr, 1)}`
+          : d.top_cagr !== undefined
+            ? `excess ${pct(d.excess_annualised, 1)}/yr vs equal-weight · rank IC ${num(d.information_ratio, 3)} · p ${num(d.p, 3)} · Holm p ${num(d.holm_p, 3)} · top-30 CAGR ${pct(d.top_cagr, 1)} (Sharpe ${num(d.top_sharpe)}) vs ${pct(d.ew_cagr, 1)} (${num(d.ew_sharpe)}) · ${d.first ?? ''}→${d.last ?? ''}`
+            : `excess ${pct(d.excess_annualised, 1)}/yr · IR ${num(d.information_ratio)} · Holm p ${num(d.holm_p, 3)}`
+        rows.push({ label: `${name} · ${k}`, status: row.status || 'UNKNOWN', detail })
+      })
+      return
+    }
+    const t = b as { status?: string; dev?: Record<string, any>; holdout?: Record<string, any> }
+    if (t?.status) {
+      const h = t.holdout
+      rows.push({ label: name, status: t.status,
+        detail: `dev ${pct(t.dev?.mean_window_net)}/window (p ${num(t.dev?.p_window, 3)})` +
+          (h ? ` · holdout ${pct(h.mean_window_net)}/window (p ${num(h.p_window, 3)}), TOM-only CAGR ${pct(h.tom_book?.cagr, 1)} vs buy-hold ${pct(h.buy_hold?.cagr, 1)}` : '') })
+    }
+  }
+  if (study.variants) block('development', study)
+  ;['primary_nifty500', 'replication_nifty50', 'primary_nifty50', 'replication_nifty500'].forEach((k) => { if (study[k]) block(k.replace('_', ' '), study[k]) })
+  return rows
+}
+
+function ResearchLabPanel() {
+  const [data, setData] = useState<ResearchLab | null>(null)
+  const [error, setError] = useState('')
+  const load = () => {
+    fetchResearchLab()
+      .then((payload) => { setData(payload); setError('') })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Research lab unavailable'))
+  }
+  useEffect(() => { load() }, [])
+  return (
+    <Panel title="RESEARCH LAB · PRE-REGISTERED STUDIES" subtitle="Permitted Upstox history · rules fixed before data · one holdout look · failures kept">
+      <div data-testid="research-lab-panel">
+        {error ? <div className="empty-row" data-testid="research-lab-error">{error} <button type="button" onClick={load}>Retry</button></div> : null}
+        {!data && !error ? <div className="empty-row">Loading studies…</div> : null}
+        {data?.studies.map((study) => (
+          <div key={study.id} className="insight" data-testid={`research-study-${study.id}`}>
+            <i className={study.status === 'NOT_RUN' ? 'cyan' : studyVerdicts(study).some((r) => r.status === 'PASS') ? 'green' : 'amber'} />
+            <div>
+              <strong>{study.id} — {study.title}{study.status === 'NOT_RUN' ? ' · NOT RUN' : ''}</strong>
+              {studyVerdicts(study).map((r) => (
+                <span key={r.label} data-testid={`research-verdict-${study.id}-${r.label.replace(/\W+/g, '-')}`}>{r.label}: <b>{r.status}</b> · {r.detail}</span>
+              ))}
+              <span className="muted">Protocol: {study.prereg}{study.run_utc ? ` · ran ${String(study.run_utc).slice(0, 16)} UTC` : ''}</span>
+            </div>
+          </div>
+        ))}
+        {data ? (
+          <div className="insight" data-testid="research-shadow-ledger">
+            <i className="cyan" />
+            <div>
+              <strong>Forward shadow · H-TOM-01 · {data.shadow.evidence_class}</strong>
+              <span>Settled windows: {data.shadow.n_settled} · mean net {pct(data.shadow.mean_net)} · hit rate {pct(data.shadow.hit_rate, 0)} · claim: {data.shadow.claim}</span>
+              {data.shadow.registered.slice(-3).map((w) => (
+                <span key={w.window_id}>{w.window_id}: enter close {w.entry_date} → exit close {w.exit_date} (registered before entry)</span>
+              ))}
+            </div>
+          </div>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
 export function LearningJournalView() {
   const [data, setData] = useState<ResearchStatus | null>(null)
   const [learning, setLearning] = useState<LearningDashboard | null>(null)
@@ -407,6 +487,7 @@ export function LearningJournalView() {
   const evidenceLabel = board?.insufficient_evidence ? 'INSUFFICIENT EVIDENCE' : (board?.evidence_label || 'INSUFFICIENT EVIDENCE')
   return (
     <section className="workspace-view">
+      <ResearchLabPanel />
       <div className="reco-how">
         <div className="qt-eyebrow">Learning / Decision Journal</div>
         <p>{data?.disclaimer || 'Measurable evidence only. Empty is a valid state.'}</p>
@@ -704,6 +785,52 @@ function HealthLanes({ contract }: { contract: SystemHealthContract | null }) {
   )
 }
 
+function SourcePermissionsPanel() {
+  const [data, setData] = useState<SourcePermissionsStatus | null>(null)
+  const [error, setError] = useState('')
+  const [loading, setLoading] = useState(true)
+  const load = () => {
+    setLoading(true)
+    fetchSourcePermissions()
+      .then((payload) => { setData(payload); setError('') })
+      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : 'Source permissions failed'))
+      .finally(() => setLoading(false))
+  }
+  useEffect(() => { load() }, [])
+  const blocked = data ? Object.entries(data.guard.blocked_requests || {}) : []
+  return (
+    <Panel title="DATA SOURCE PERMISSIONS" subtitle="Automated collection only from permitted sources · enforced at the HTTP boundary">
+      <div data-testid="source-permissions-panel">
+        {loading && !data ? <div className="empty-row" data-testid="source-permissions-loading">Loading source permissions…</div> : null}
+        {error ? (
+          <div className="empty-row" data-testid="source-permissions-error">
+            {error} <button type="button" data-testid="source-permissions-retry" onClick={load}>Retry</button>
+          </div>
+        ) : null}
+        {data ? (
+          <>
+            <div className="fact-grid">
+              <div><span>Egress guard</span><strong data-testid="egress-guard-status">{data.guard.installed ? 'ENFORCED' : 'NOT INSTALLED'}</strong></div>
+              <div><span>Permitted sources</span><strong>{data.sources.filter((x) => x.automation_allowed).length} / {data.sources.length}</strong></div>
+              <div><span>Blocked requests</span><strong data-testid="egress-blocked-total">{blocked.reduce((n, [, v]) => n + v, 0)}</strong></div>
+              <div><span>Owner overrides</span><strong>{data.guard.owner_overrides.length ? data.guard.owner_overrides.join(', ') : 'none'}</strong></div>
+            </div>
+            {data.sources.map((src) => (
+              <div className="insight" key={src.source_id} data-testid={`source-permission-${src.source_id}`}>
+                <i className={src.automation_allowed ? 'green' : 'amber'} />
+                <div>
+                  <strong>{src.source_id}: {src.automation_allowed ? 'ALLOWED' : 'PAUSED'} · {src.status}{src.owner_override ? ' · owner override' : ''}</strong>
+                  <span>{src.use} · retention: {src.retention}{data.guard.blocked_requests[src.source_id] ? ` · refused ${data.guard.blocked_requests[src.source_id]}×` : ''}</span>
+                </div>
+              </div>
+            ))}
+          </>
+        ) : null}
+      </div>
+    </Panel>
+  )
+}
+
 export function SystemHealthView({ dashboard, runControl }: ViewProps) {
   const [contract, setContract] = useState<SystemHealthContract | null>(null)
   const [healthError, setHealthError] = useState('')
@@ -750,6 +877,7 @@ export function SystemHealthView({ dashboard, runControl }: ViewProps) {
           <div className="empty-row">No paper-autopilot cycle recorded yet. Missing stays missing.</div>
         )}
       </Panel>
+      <SourcePermissionsPanel />
       <Panel title="OPERATIONAL INCIDENTS" subtitle="Deduplicated durable dossiers · repeated identical failures increment occurrence count">
         <div className="fact-grid">
           <div><span>Open incidents</span><strong>{incidents.open_count ?? openIncidents.length}</strong></div>

@@ -7,18 +7,20 @@ Run Uvicorn with ``terminal_product_api:app`` so the original endpoints remain u
 """
 from __future__ import annotations
 
+import json
 import os
+from pathlib import Path
 import threading
 from typing import Any
 
-from fastapi import HTTPException
+from fastapi import HTTPException, Request
 
 import terminal_api as core
 from product.institutional_readiness import build_institutional_readiness
 from product.observer_api import install as install_observer_api, observer_payload
 from product.product_readiness import build_product_readiness
 from product.stock_workspace import build_stock_workspace, clean_symbol
-from core.runtime_paths import logs_dir
+from core.runtime_paths import logs_dir, runtime_root
 
 app = core.app
 app.version = "0.11.0"
@@ -595,6 +597,29 @@ _startup_bootstrap_lock = threading.Lock()
 _startup_bootstrap_thread: threading.Thread | None = None
 
 
+def _tom_shadow_worker() -> None:
+    """Idempotent: register the next H-TOM-01 window before its entry, settle closed ones (every 6 h)."""
+    import time
+    from datetime import datetime, timedelta, timezone
+
+    from research import tom_shadow
+
+    while True:
+        try:
+            today = (datetime.now(timezone.utc) + timedelta(hours=5, minutes=30)).date()
+            tom_shadow.run(today)
+        except Exception as exc:  # durable retry on the next tick; never crashes the API
+            print(f"[TOM SHADOW] {type(exc).__name__}: {str(exc)[:160]}", flush=True)
+        time.sleep(6 * 3600)
+
+
+@app.on_event("startup")
+def _tom_shadow_startup() -> None:
+    if os.environ.get("PYTEST_CURRENT_TEST") or os.environ.get("QT_TOM_SHADOW") != "1":
+        return
+    threading.Thread(target=_tom_shadow_worker, name="tom-shadow", daemon=True).start()
+
+
 @app.on_event("startup")
 def _product_startup() -> None:
     """Serve the desk before slow cache/freshness work queues its first data lane."""
@@ -684,6 +709,150 @@ def forward_evidence_board() -> dict[str, Any]:
         return build_forward_evidence_board(book=book)
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"Forward evidence failed: {exc}") from exc
+
+
+def _research_lab_study(name: str, keys: tuple[str, ...]) -> dict[str, Any]:
+    path = runtime_root() / "research" / name / "result.json"
+    if not path.exists():
+        return {"status": "NOT_RUN"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "ERROR", "error": f"{type(exc).__name__}: result file unreadable"}
+    out: dict[str, Any] = {"run_utc": data.get("run_utc"), "evidence_class": data.get("evidence_class")}
+    for k in keys:
+        if k in data:
+            out[k] = data[k]
+    return out
+
+
+@app.get("/api/research-lab")
+def research_lab() -> dict[str, Any]:
+    """Pre-registered studies on permitted data, their verdicts, and the forward shadow ledger."""
+    from research import tom_shadow
+
+    return {
+        "schema_version": 1,
+        "studies": [
+            {"id": "H-TS-01", "title": "Trend-following market exposure (Nifty 500, 100/150/200-session SMA)",
+             "prereg": "docs/research/h_ts_01_preregistration.md",
+             **_research_lab_study("h_ts_01", ("primary_nifty500", "replication_nifty50", "coverage"))},
+            {"id": "H-SR-01", "title": "Sector-index momentum rotation (top 3 of 10, 3/6/12-month)",
+             "prereg": "docs/research/h_sr_01_preregistration.md",
+             **_research_lab_study("h_sr_01", ("variants", "holm_dev", "served", "coverage"))},
+            {"id": "H-TOM-01", "title": "Turn-of-the-month flow effect (Nifty 50)",
+             "prereg": "docs/research/h_tom_01_preregistration.md",
+             **_research_lab_study("h_tom_01", ("primary_nifty50", "replication_nifty500"))},
+            {"id": "H-XS-E3-01", "title": "Stock ranking: momentum, composite, ridge, LightGBM · top 30 vs equal-weight (2018–2021)",
+             "prereg": "docs/research/h_xs_e3_01_preregistration.md", **_xs_study("h_xs_e3_01", "models", "dev")},
+            {"id": "H-XS-E3-02", "title": "Confirmation on untouched 2022–2025: 12-1 and residual momentum top 30",
+             "prereg": "docs/research/h_xs_e3_02_preregistration.md", **_xs_study("h_xs_e3_02", "candidates", "")},
+        ],
+        "shadow": tom_shadow.summary(),
+    }
+
+
+def _xs_study(name: str, block: str, window: str) -> dict[str, Any]:
+    root = os.environ.get("QT_UPSTOX_BULK_ROOT", "").strip()
+    path = Path(root) / name / "result.json" if root else None
+    if path is None or not path.exists():
+        return {"status": "NOT_RUN"}
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError) as exc:
+        return {"status": "ERROR", "error": f"{type(exc).__name__}: result file unreadable"}
+    variants = {}
+    for k, v in (data.get(block) or {}).items():
+        d = v.get(window) or v
+        variants[k] = {"status": v.get("status"), "dev": {
+            "excess_annualised": d.get("excess_annual"), "information_ratio": d.get("ic_mean"),
+            "holm_p": d.get("holm_p"), "top_cagr": d.get("top_cagr"), "ew_cagr": d.get("ew_cagr"),
+            "top_sharpe": d.get("top_sharpe"), "ew_sharpe": d.get("ew_sharpe"), "p": d.get("p"),
+            "first": d.get("first"), "last": d.get("last")}}
+    return {"run_utc": data.get("run_utc"), "evidence_class": data.get("evidence_class"),
+            "coverage": data.get("coverage"), "variants": variants}
+
+
+@app.get("/api/kite/login")
+def kite_login_redirect():
+    """Start the daily Zerodha login. Read-only market data; live orders stay hard-locked."""
+    from fastapi.responses import RedirectResponse
+
+    from data.kite_client import KiteClient, _fresh_env
+
+    from urllib.parse import quote
+
+    from product import kite_login_state
+
+    if not _fresh_env("KITE_API_KEY") or not _fresh_env("KITE_API_SECRET"):
+        raise HTTPException(status_code=409, detail="KITE_API_KEY / KITE_API_SECRET are not configured")
+    state = kite_login_state.issue()
+    # Kite returns redirect_params verbatim on the callback: binds this login to this attempt.
+    url = f"{KiteClient().login_url()}&redirect_params={quote(f'state={state}', safe='')}"
+    resp = RedirectResponse(url, status_code=307)
+    resp.set_cookie("qt_kite_state", state, max_age=kite_login_state.TTL_SECONDS, httponly=True,
+                    secure=True, samesite="lax", path="/api/kite")
+    return resp
+
+
+@app.get("/api/kite/callback")
+def kite_login_callback(request: Request, request_token: str = "", status: str = "", state: str = ""):
+    """Kite redirects here after login; exchange the one-time token and persist the session.
+
+    Requires the single-use, 10-minute ``state`` issued by /api/kite/login, echoed by Kite AND
+    matching the httponly cookie set on the browser that started the login (replay/CSRF safe).
+    """
+    from fastapi.responses import RedirectResponse
+
+    from data.kite_client import KiteClient, parse_request_token, persist_access_token
+    from product import kite_login_state
+
+    token = parse_request_token(request_token)
+    cookie = request.cookies.get("qt_kite_state", "")
+    import hmac
+
+    def _done(where: str):
+        resp = RedirectResponse(where, status_code=303)
+        resp.delete_cookie("qt_kite_state", path="/api/kite")
+        return resp
+
+    if not state or not hmac.compare_digest(state, cookie) or not kite_login_state.consume(state):
+        return _done("/?kite=state_invalid")
+    if status.lower() != "success" or not token:
+        return _done("/?kite=login_failed")
+    try:
+        persist_access_token(KiteClient().generate_session(token))
+    except Exception as exc:
+        print(f"[KITE LOGIN] {type(exc).__name__}", flush=True)       # never log the token
+        return _done("/?kite=exchange_failed")
+    try:
+        from research.autonomy.controls import REFRESH_DATA_NOW, request_control
+
+        request_control(REFRESH_DATA_NOW, reason="new Zerodha session persisted by web login")
+    except Exception:
+        pass
+    return _done("/?kite=connected")
+
+
+@app.get("/api/source-permissions")
+def source_permissions_status() -> dict[str, Any]:
+    """Which data sources may be collected automatically, and what the egress guard refused."""
+    from data import egress_guard
+    from data import source_permissions as SP
+
+    overrides = SP.owner_overrides()
+    return {
+        "schema_version": 1,
+        "guard": egress_guard.status(),
+        "sources": [
+            {"source_id": p.source_id, "status": p.status, "hosts": list(p.hosts),
+             "automation_allowed": p.status in SP.ALLOWED_STATUSES or p.source_id in overrides,
+             "owner_override": p.source_id in overrides, "retention": p.retention, "use": p.use,
+             "evidence": p.evidence}
+            for p in SP.SOURCES
+        ],
+        "capabilities": SP.capability_table(),
+    }
 
 
 @app.get("/api/evolution-lab")

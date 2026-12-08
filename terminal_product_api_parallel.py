@@ -5,7 +5,11 @@ contains no route or runtime implementation; it only preserves older imports.
 """
 from __future__ import annotations
 
-import api.app as _canonical
+from data import egress_guard as _egress_guard
+
+_egress_guard.install()   # launcher process: enforce the source-permission registry
+
+import api.app as _canonical  # noqa: E402
 
 for _name in dir(_canonical):
     if not _name.startswith("__"):
