@@ -42,8 +42,33 @@ class UrllibEgressPermissionBlocked(EgressPermissionBlocked, urllib.error.URLErr
         return str(self.reason)
 
 
+def _local_host(url) -> bool:
+    import ipaddress
+    from urllib.parse import urlsplit
+
+    host = (urlsplit(str(url)).hostname or "").lower()
+    if host in {"", "localhost"}:
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private or ip.is_link_local
+
+
+def strict() -> bool:
+    """QT_EGRESS_STRICT=1: refuse hosts the registry does not know, as data/source_permissions.py
+    describes. Off by default because the desk's news feeds and US universe lists are unregistered
+    (owner decision, 12 Dec). Loopback and private addresses are always allowed."""
+    return os.environ.get("QT_EGRESS_STRICT", "").strip() == "1"
+
+
 def _check(url, exc_type=EgressPermissionBlocked) -> None:
     profile = SP.profile_for(str(url))
+    if profile is None and strict() and not _local_host(url):
+        with _LOCK:
+            BLOCKED["unknown"] = BLOCKED.get("unknown", 0) + 1
+        raise exc_type(f"source permission blocked: host not in the source registry (QT_EGRESS_STRICT=1): {url}")
     if profile is not None:
         ok, sid, status, reason = SP.decision(str(url))
         if not ok:
@@ -126,5 +151,6 @@ def status() -> dict:
         return {"installed": _ORIGINAL is not None, "redirects_guarded": _SEND_ORIGINAL is not None,
                 "urllib_guarded": _URLLIB_ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None,
                 "children_inherit": SITE_DIR in os.environ.get("PYTHONPATH", "").split(os.pathsep),
+                "strict_unknown_hosts": strict(),
                 "blocked_requests": dict(BLOCKED),
                 "owner_overrides": sorted(SP.owner_overrides())}

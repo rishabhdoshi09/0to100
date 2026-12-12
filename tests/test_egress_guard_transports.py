@@ -139,3 +139,45 @@ def test_owner_override_releases_urllib_too():
                        timeout=120)
     assert r.returncode == 0, r.stderr[-1500:]
     assert json.loads(r.stdout.strip().splitlines()[-1]) == {"reached": 1}
+
+
+STRICT_PROBE = """
+    import requests, requests.adapters as A
+    reached = []
+    def spy(self, req, **k):
+        reached.append(req.url); raise requests.exceptions.ConnectionError("stop before network")
+    A.HTTPAdapter.send = spy
+    out = {}
+    for name, url in (("news", "https://www.livemint.com/rss/markets"), ("nse", NSE), ("upstox", "https://api.upstox.com/v2/x"),
+                      ("loopback", "http://127.0.0.1:9/x"), ("private", "http://192.168.1.20/x")):
+        try:
+            requests.get(url, timeout=1)
+        except Exception as e:
+            out[name] = type(e).__name__
+    out["reached"] = sorted(u.split("/")[2] for u in reached)
+    out["strict"] = egress_guard.status()["strict_unknown_hosts"]
+    print(json.dumps(out))
+"""
+
+
+def _strict_run(flag: str | None) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in {"QT_SOURCE_ALLOW", "PYTHONPATH", "QT_EGRESS_STRICT"}}
+    if flag is not None:
+        env["QT_EGRESS_STRICT"] = flag
+    r = subprocess.run([sys.executable, "-c", PRELUDE + textwrap.dedent(STRICT_PROBE), str(ROOT)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-1500:]
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def test_strict_mode_refuses_unregistered_hosts_but_never_local_or_permitted_ones():
+    out = _strict_run("1")
+    assert out["strict"] is True
+    assert out["news"] == "EgressPermissionBlocked" and out["nse"] == "EgressPermissionBlocked"
+    assert out["reached"] == ["127.0.0.1:9", "192.168.1.20", "api.upstox.com"]
+
+
+def test_default_mode_is_unchanged_for_unregistered_hosts():
+    out = _strict_run(None)
+    assert out["strict"] is False and out["nse"] == "EgressPermissionBlocked"
+    assert "www.livemint.com" in out["reached"]
