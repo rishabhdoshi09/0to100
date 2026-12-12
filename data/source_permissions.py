@@ -115,6 +115,20 @@ SOURCES: tuple[SourceProfile, ...] = (
         UNRESOLVED, ("news",), retention="not reviewed", use="not reviewed", cost="varies",
         evidence="terms not reviewed"),
     SourceProfile(
+        # Terms read 12 Dec 2026 (docs/research/cloud_cycle2_research.md). The library page carries only a
+        # citation request; the methodology paper speaks of making the factors available "to academics and
+        # practitioners". Neither states that automated download for private trading research is allowed.
+        "iima_factor_library", ("faculty.iima.ac.in", "web.iima.ac.in"), UNRESOLVED, ("factor_returns",),
+        retention="not stated", use="not stated (citation requested; no licence on the page or FAQ)", cost="free",
+        evidence="library page: 'Please cite the source of the data as follows'; no terms of use or licence",
+        path_prefixes=("/iffm/", "/~iffm/")),
+    SourceProfile(
+        # Terms read 12 Dec 2026: the data library page states a copyright and no licence or permitted use.
+        "french_data_library", ("mba.tuck.dartmouth.edu",), UNRESOLVED, ("factor_returns",),
+        retention="not stated", use="not stated", cost="free",
+        evidence="data_library.html: 'Copyright Eugene F. Fama and Kenneth R. French'; no terms of use or licence",
+        path_prefixes=("/pages/faculty/ken.french/",)),
+    SourceProfile(
         "telegram_bot", ("api.telegram.org",), PERMITTED, ("message_delivery",),
         retention="n/a", use="owner's own bot", cost="free", evidence="owner's bot token; not a data source"),
     SourceProfile(

@@ -72,3 +72,25 @@ def test_route_docs_qualify_permission_and_coverage():
     upstox = (docs / "upstox_integration_2026-11-30.md").read_text()
     assert "**Allowed:** continued private, non-redistributed analysis" not in f1
     assert "back to 2000 for every ISIN" not in upstox
+
+
+# ---------------------------------------------------------------- cloud cycle 2 (12 Dec 2026)
+def test_factor_libraries_are_registered_and_refused_until_permission_is_settled(monkeypatch):
+    """Both public factor libraries publish no licence for automated private use: refused by name."""
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    iima = ("https://faculty.iima.ac.in/iffm/Indian-Fama-French-Momentum/DATA/"
+            "2025-12_FourFactors_and_Market_Returns_Daily_SurvivorshipBiasAdjusted.csv")
+    french = ("https://mba.tuck.dartmouth.edu/pages/faculty/ken.french/ftp/"
+              "F-F_Momentum_Factor_daily_CSV.zip")
+    assert SP.decision(iima)[:3] == (False, "iima_factor_library", SP.UNRESOLVED)
+    assert SP.decision("https://web.iima.ac.in/~iffm/Indian-Fama-French-Momentum/")[:2] == (False, "iima_factor_library")
+    assert SP.decision(french)[:3] == (False, "french_data_library", SP.UNRESOLVED)
+    # Other pages on the same hosts are not these libraries: unknown, still fail closed.
+    assert SP.decision("https://faculty.iima.ac.in/some-other-page")[:2] == (False, "unknown")
+    assert SP.decision("https://mba.tuck.dartmouth.edu/admissions")[:2] == (False, "unknown")
+    # Only an explicit owner override releases one library, never the other.
+    assert SP.decision(iima, allow=frozenset({"iima_factor_library"}))[0] is True
+    assert SP.decision(french, allow=frozenset({"iima_factor_library"}))[0] is False
+    caps = {row["capability"]: row for row in SP.capability_table()}
+    assert caps["factor_returns"]["allowed_sources"] == []
+    assert set(caps["factor_returns"]["paused_sources"]) == {"iima_factor_library", "french_data_library"}

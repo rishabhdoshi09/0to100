@@ -240,6 +240,9 @@ def collect(frames: Mapping[str, pd.DataFrame], *, symbols: int, sample_step: in
         if cur and not cur.get("simulated"):                    # the main trade, not exit variants
             cur["simulated"] = True
             cur["event"]["fate"] = "NO_FILL" if res.outcome == "NO_FILL" else "FILLED"
+            if len(a) >= 3:                                     # the production levels, for paired replays
+                cur["event"].update(entry=float(a[0]), stop=float(a[1]), target=float(a[2]),
+                                    be_pct=k.get("be_pct"))
         return res
 
     def sink(rec):
