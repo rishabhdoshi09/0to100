@@ -132,3 +132,48 @@ ok = bs._download_day(date(2026, 12, 14))   # a Monday not in the fixture
 print(json.dumps({"ok": ok, "calls": len(calls)}))
 """, **CI)
     assert p == {"ok": False, "calls": 0}
+
+
+INDEX = """
+import json
+from data import index_store as I
+built = I.build_from_local()
+nifty = I.get_index_ohlcv_as_of_cached("^NSEI", "2026-12-11")
+vix = I.recent_index_closes("^INDIAVIX", 5)
+print(json.dumps({"built": built, "nifty_rows": 0 if nifty is None else len(nifty), "vix": len(vix)}))
+"""
+
+
+def test_fixture_indices_are_served_only_inside_the_ci_lane(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    inside = _probe(tmp_path, INDEX, **CI)
+    assert inside["built"] == 11 and inside["nifty_rows"] == 80 and inside["vix"] == 5
+    outside = _probe(tmp_path, INDEX)
+    assert outside["nifty_rows"] == 0 and outside["vix"] == 0
+
+
+def test_fixture_runtime_never_downloads_index_archives(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    p = _probe(tmp_path, """
+import json, sys, types
+from datetime import date
+calls = []
+fake = types.ModuleType("requests")
+def get(*a, **k):
+    calls.append(a)
+    raise AssertionError("network")
+fake.get = get
+sys.modules["requests"] = fake
+from data import index_store as I
+print(json.dumps({"ok": I._download_day(date(2026, 12, 14)), "calls": len(calls)}))
+""", **CI)
+    assert p == {"ok": False, "calls": 0}
+
+
+def test_generator_refuses_a_runtime_with_official_index_archives(tmp_path):
+    idx = tmp_path / "logs" / "indices"
+    idx.mkdir(parents=True)
+    (idx / "10122026.csv").write_text("Index Name,Index Date\n")
+    res = _gen(tmp_path, **CI)
+    assert res.returncode != 0 and "never mix" in (res.stdout + res.stderr)
+    assert not (tmp_path / "logs" / "FIXTURE_PROVENANCE.json").exists()

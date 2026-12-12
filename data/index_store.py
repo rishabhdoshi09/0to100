@@ -344,10 +344,26 @@ def _day_path(d: date) -> Path:
     return _DIR / f"{d.strftime('%d%m%Y')}.csv"
 
 
+def _fixture_blocked() -> bool:
+    """Acceptance-fixture index history outside its authorised CI lane (data/fixture_provenance.py)."""
+    from data import fixture_provenance
+    return fixture_provenance.is_fixture_runtime() and not fixture_provenance.authorized()
+
+
+def _store_get(name: str):
+    """Caller holds _lock. No index series is served from a fixture runtime outside CI."""
+    if _fixture_blocked():
+        return None
+    return _store.get(name)
+
+
 def _download_day(d: date, retries: int = 1) -> bool:
     path = _day_path(d)
     if path.exists():
         return True
+    from data import fixture_provenance
+    if fixture_provenance.is_fixture_runtime():
+        return False          # a fixture runtime never mixes in real archives
     import requests
     url = _URL.format(d=d.strftime("%d%m%Y"))
     for attempt in range(retries + 1):
@@ -611,7 +627,7 @@ def recent_index_closes(ticker: str, n: int = 4) -> list[float]:
         return []
     load_index_store_from_cache()
     with _lock:
-        df = _store.get(name)
+        df = _store_get(name)
         if df is None or "Close" not in getattr(df, "columns", []):
             return []
         values = []
@@ -649,7 +665,7 @@ def latest_index_print(ticker: str) -> Optional[dict]:
         return None
     load_index_store_from_cache()
     with _lock:
-        df = _store.get(name)
+        df = _store_get(name)
         if df is None or len(df) < 2 or "Close" not in df.columns:
             return None
         close = float(df["Close"].iloc[-1])
@@ -684,7 +700,7 @@ def get_index_ohlcv_as_of_cached(ticker: str, as_of: str) -> Optional[pd.DataFra
             except Exception:
                 return None
         with _lock:
-            df = _store.get(name)
+            df = _store_get(name)
             frame = df.copy() if df is not None else None
         if frame is None or getattr(frame, "empty", True):
             return None
@@ -710,11 +726,11 @@ def get_index_ohlcv(ticker: str) -> Optional[pd.DataFrame]:
         return None
     for _ in range(2):
         with _lock:
-            df = _store.get(name)
+            df = _store_get(name)
             depth = len(df) if df is not None else 0
         if depth >= _REGIME_BOOTSTRAP_SESSIONS:
             return df.copy()
         build_index_store(days=_REGIME_BOOTSTRAP_SESSIONS)
     with _lock:
-        df = _store.get(name)
+        df = _store_get(name)
     return df.copy() if df is not None else None
