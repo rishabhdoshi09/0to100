@@ -99,9 +99,34 @@ def _urllib_guarded(self, fullurl, *args, **kwargs):
     return _URLLIB_ORIGINAL(self, fullurl, *args, **kwargs)
 
 
+_REDIRECT_CODES = (301, 302, 303, 307, 308)
+
+
 def _curl_guarded(self, method, url, *args, **kwargs):
+    """libcurl follows redirects internally, out of Python's sight, so the guard
+    follows them itself: every hop is checked before it is requested (12 Dec)."""
+    from urllib.parse import urljoin
+
     _check(url)
-    return _CURL_ORIGINAL(self, method, url, *args, **kwargs)
+    follow = kwargs.pop("allow_redirects", True)
+    limit = kwargs.get("max_redirects")
+    limit = 30 if limit in (None, -1) else int(limit)
+    resp = _CURL_ORIGINAL(self, method, url, *args, allow_redirects=False, **kwargs)
+    hops = 0
+    while follow and resp.status_code in _REDIRECT_CODES and resp.headers.get("location"):
+        hops += 1
+        if hops > limit:
+            raise requests.exceptions.TooManyRedirects(f"exceeded {limit} redirects")
+        nxt = urljoin(str(getattr(resp, "url", None) or url), resp.headers.get("location"))
+        _check(nxt)
+        if resp.status_code == 303 or (resp.status_code in (301, 302) and str(method).upper() == "POST"):
+            method = "GET"
+            for body in ("data", "json", "content", "files"):
+                kwargs.pop(body, None)
+            args = ()
+        url = nxt
+        resp = _CURL_ORIGINAL(self, method, url, *args, allow_redirects=False, **kwargs)
+    return resp
 
 
 #: start-up hook that installs the guard in every child interpreter (sitecustomize.py)

@@ -29,8 +29,7 @@ Refresh the lease on every push.
   hosts (next commit). OPEN for the owner: 4 unregistered news RSS hosts in config.py and the US universe
   sources (en.wikipedia.org, www.nasdaqtrader.com) are reachable unless strict mode is on.
 - T5 Next unblocked work for scheduled sessions:
-  a) curl_cffi redirects cannot be hooked per hop (yfinance only; all yahoo hosts UNRESOLVED): consider
-     forcing allow_redirects=False for guarded curl sessions, with tests, if yfinance still works on permitted paths.
+  a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
   d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them.

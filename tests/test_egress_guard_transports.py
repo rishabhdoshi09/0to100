@@ -10,6 +10,7 @@ Every case runs in a fresh interpreter and stops before any real network.
 from __future__ import annotations
 
 import json
+import pytest
 import os
 import subprocess
 import sys
@@ -181,3 +182,36 @@ def test_default_mode_is_unchanged_for_unregistered_hosts():
     out = _strict_run(None)
     assert out["strict"] is False and out["nse"] == "EgressPermissionBlocked"
     assert "www.livemint.com" in out["reached"]
+
+
+CURL_PROBE = """
+    from curl_cffi import requests as curl
+    class Ok(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            if self.path == "/hop":
+                self.send_response(302); self.send_header("Location", "/final"); self.end_headers(); return
+            self.send_response(200); self.end_headers(); self.wfile.write(b"final")
+        def log_message(self, *a):
+            pass
+    s2 = http.server.HTTPServer(("127.0.0.1", 0), Ok)
+    threading.Thread(target=s2.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{s2.server_address[1]}"
+    sess = curl.Session()
+    out = {}
+    try:
+        sess.get(LOCAL, timeout=5)
+        out["to_nse"] = None
+    except Exception as e:
+        out["to_nse"] = type(e).__name__
+    r = sess.get(base + "/hop", timeout=5)
+    out["local_hop"] = [r.status_code, r.text]
+    r = sess.get(base + "/hop", timeout=5, allow_redirects=False)
+    out["no_follow"] = r.status_code
+    print(json.dumps(out))
+"""
+
+
+def test_curl_cffi_redirects_are_checked_hop_by_hop():
+    pytest.importorskip("curl_cffi")
+    out = _run(CURL_PROBE)
+    assert out == {"to_nse": "EgressPermissionBlocked", "local_hop": [200, "final"], "no_follow": 302}
