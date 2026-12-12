@@ -31,9 +31,8 @@ Refresh the lease on every push.
 - T5 Next unblocked work for scheduled sessions:
   a) curl_cffi redirects cannot be hooked per hop (yfinance only; all yahoo hosts UNRESOLVED): consider
      forcing allow_redirects=False for guarded curl sessions, with tests, if yfinance still works on permitted paths.
-  b) Fixture lane evidence: record /api/source-permissions guard counters in the acceptance artifact and assert
-     installed/children_inherit/urllib_guarded/redirects_guarded are true.
-  c) Smoke-run the three shadow research CLIs with --fixture in CI so they stay runnable.
+  b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
+  c) DONE: tests/test_shadow_research_cli_smoke.py.
   d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them.
 
 ## Log
