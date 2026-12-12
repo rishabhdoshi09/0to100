@@ -286,3 +286,33 @@ replace this audit's P1–P6 numbering; the mapping is below. Every claim was re
 | **P4** verification and decisions | old P4, Addendum 1 verifier | Partition-owning verifier; calibrated conservative ranking; an empty result is valid |
 | **P5** portfolio and feedback | old P6 | Existing caps unchanged; the decision ledger including rejections; attribution; decay → replacement across families |
 | **P6** operations and simplicity | old P3 scheduling, Addendum 1 hardware | Supervisor and resource governor; LLM-path isolation proven; one research progress view; no new services |
+
+## Addendum 3 (13 Dec 2026): owner's P0/P1 acceptance additions
+
+**One strategy, the same semantics everywhere.** Native discovery produces a canonical strategy definition: identity,
+version, mathematical rules and data requirements. The historical backtest, independent verifier, forward
+prediction, paper execution, scientific memory and learning all operate on that exact definition and version.
+Every module records which strategy, which version and which information it acted on.
+
+**Information state is a first-class value, never imputed as neutral.** Each feature value carries one of:
+
+| State | Meaning | Treatment |
+| --- | --- | --- |
+| OBSERVED | Measured, as of the decision time (for example, earnings growth = 0%) | Used |
+| UNKNOWN | Not available from any permitted source | Not a number. An optional feature reduces evidence; a required feature refuses |
+| STALE | Available but older than the feature's freshness limit | As UNKNOWN, with the age recorded |
+| UNRELIABLE | Sources contradict, or the value fails validation | As UNKNOWN, with the conflict recorded |
+| NOT_YET_AVAILABLE | Not published by the decision time (for example, results not yet out) | As UNKNOWN. Never back-filled later (look-ahead) |
+
+Acceptance (P0/P1):
+- fixtures in which each state changes the decision path as above;
+- `cs_rank` / `matrix()` no longer place UNKNOWN at the centre or at 0.0;
+- missingness rates are reported per feature and per cohort.
+
+**Prior research handling (P1 ingest):**
+- Preserve experiments run by independent study scripts with their actual limitations: XS8, H-EAR-01, H-INS-01/02,
+  E2, B1, walk-forward, autopsy, learning test.
+- Quarantine, with provenance, any evidence produced by the defective fixed-backtest path.
+- Attribute scanner-generated paper trades to the scanner (`QT_RECO_ENSEMBLE`), not to any researched strategy.
+- Feed strategy-specific learning only from correctly attributed outcomes.
+- Nothing is deleted.
