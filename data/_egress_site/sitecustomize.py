@@ -9,7 +9,8 @@ is guarded before any of its own code runs.
   ``data.egress_guard`` is installed (one guard instance in the process).
 * Otherwise the guard is loaded from this repository under a private package
   name, so a child with its own ``data`` module keeps it; ``sys.path`` is not
-  changed.
+  changed. If that child later imports ``data.egress_guard`` from the repository,
+  the import returns this installed copy (still one guard instance).
 * If the guard cannot be installed, the child exits (status 70). ``site`` would
   otherwise print "Error in sitecustomize" and run the child unguarded.
 

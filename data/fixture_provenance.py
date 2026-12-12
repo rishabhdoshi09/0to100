@@ -58,29 +58,45 @@ def _newest_archive_is_fixture(folder: Path) -> bool:
     hit = _INBAND_CACHE.get(str(folder))
     if hit and hit[0] == key:
         return hit[1]
-    names = sorted(folder.glob("*.csv"), key=lambda q: q.stat().st_mtime)
+    newest, newest_mtime = None, None
+    for q in folder.glob("*.csv"):
+        try:
+            mtime = q.stat().st_mtime
+        except FileNotFoundError:          # listed, then removed by a concurrent writer: not in the store
+            continue
+        if newest_mtime is None or mtime > newest_mtime:
+            newest, newest_mtime = q, mtime
     found = False
-    if names:
-        with names[-1].open("r", encoding="latin-1") as fh:
+    if newest is not None:
+        with newest.open("r", encoding="latin-1") as fh:
             found = INBAND_COLUMN in fh.readline().upper()
     _INBAND_CACHE[str(folder)] = (key, found)
     return found
 
 
+def _fixture_evidence_found() -> bool:
+    if marker_path().exists():
+        return True
+    for sub in ("bhav", "indices"):
+        folder = logs_path(sub)
+        if folder.is_dir() and _newest_archive_is_fixture(folder):
+            return True
+    return False
+
+
 def is_fixture_runtime() -> bool:
     """The marker file, or fixture archives themselves (review 12 Dec: deleting or failing to
     copy the marker must not turn synthetic prices into "official" ones). Fails closed: a
-    runtime whose provenance cannot be read is treated as a fixture runtime."""
-    try:
-        if marker_path().exists():
-            return True
-        for sub in ("bhav", "indices"):
-            folder = logs_path(sub)
-            if folder.is_dir() and _newest_archive_is_fixture(folder):
+    runtime whose provenance cannot be read is treated as a fixture runtime. One OSError is
+    retried first (re-review 12 Dec: the store rotating an archive mid-check blocked that call
+    on an official runtime); a second one still fails closed."""
+    for attempt in (1, 2):
+        try:
+            return _fixture_evidence_found()
+        except OSError:
+            if attempt == 2:
                 return True
-        return False
-    except OSError:
-        return True
+    return True
 
 
 def state(env: Mapping[str, str] | None = None) -> dict[str, Any]:

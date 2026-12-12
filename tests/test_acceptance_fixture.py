@@ -220,3 +220,42 @@ def test_fixture_archives_carry_the_inband_label(tmp_path):
         lines = f.read_text().splitlines()
         assert lines[0].endswith("QT_PROVENANCE")
         assert all(line.endswith("ACCEPTANCE_FIXTURE") for line in lines[1:])
+
+
+RACE = """
+import json, pathlib
+from data import fixture_provenance as fp
+from core.runtime_paths import logs_path
+bhav = logs_path("bhav")
+bhav.mkdir(parents=True, exist_ok=True)
+(bhav / "cm11DEC2026bhav.csv").write_text("SYMBOL,SERIES,OPEN\\nRELIANCE,EQ,1\\n")
+out = {"quiet": fp.is_fixture_runtime()}
+glob, calls = pathlib.Path.glob, []
+def racy(self, pattern, *a, **k):
+    found = list(glob(self, pattern, *a, **k))
+    if self == bhav and not calls:
+        calls.append(1)                                      # listed, then removed by a concurrent writer
+        found.append(self / "cm10DEC2026bhav.csv")
+    return iter(found)
+pathlib.Path.glob = racy
+fp._INBAND_CACHE.clear()
+out["race"] = fp.is_fixture_runtime()
+pathlib.Path.glob = glob
+opener = pathlib.Path.open
+def denied(self, *a, **k):
+    if self.suffix == ".csv":
+        raise PermissionError("unreadable archive")
+    return opener(self, *a, **k)
+pathlib.Path.open = denied
+fp._INBAND_CACHE.clear()
+out["unreadable"] = fp.is_fixture_runtime()
+print(json.dumps(out))
+"""
+
+
+def test_a_listing_race_does_not_mark_an_official_runtime_as_fixture(tmp_path):
+    """Re-review minor (12 Dec): an archive removed between glob() and stat() raised OSError and
+    is_fixture_runtime() failed closed, blocking that call on an official runtime. A vanished
+    file is skipped and the check retried once; a persistent read error still fails closed."""
+    out = _probe(tmp_path, RACE)
+    assert out == {"quiet": False, "race": False, "unreadable": True}

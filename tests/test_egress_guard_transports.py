@@ -245,3 +245,45 @@ def test_curl_cffi_redirects_are_checked_hop_by_hop():
     assert out["no_follow"] == 302 and out["session_no_follow"] == 302 and out["none_means_default"] == 200
     assert out["head_303"] == ["HEAD", "HEAD"]
     assert out["auth"] == ["Bearer t", None]                             # dropped when the host changes
+
+
+CURL_SESSION_AUTH_PROBE = """
+    from curl_cffi import requests as curl
+    seen = []
+    class Srv(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            seen.append((self.server.server_address[1], self.headers.get("Authorization")))
+            if self.path.startswith("/xhost"):
+                self.send_response(302); self.send_header("Location", OTHER + "/final"); self.end_headers(); return
+            if self.path.startswith("/same"):
+                self.send_response(302); self.send_header("Location", "/final"); self.end_headers(); return
+            self.send_response(200); self.end_headers(); self.wfile.write(b"final")
+        def log_message(self, *a):
+            pass
+    s2 = http.server.HTTPServer(("127.0.0.1", 0), Srv)
+    s3 = http.server.HTTPServer(("127.0.0.1", 0), Srv)
+    for srv_ in (s2, s3):
+        threading.Thread(target=srv_.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{s2.server_address[1]}"
+    OTHER = f"http://localhost:{s3.server_address[1]}"
+    out = {}
+    for name, sess in (("session_header", curl.Session(headers={"Authorization": "Bearer s"})),
+                       ("session_auth", curl.Session(auth=("u", "p")))):
+        seen.clear(); r = sess.get(base + "/xhost", timeout=5)
+        out[name] = [r.status_code, [a is not None for _, a in seen]]
+        seen.clear(); sess.get(base + "/same", timeout=5)
+        out[name + "_same_host"] = [a is not None for _, a in seen]
+    print(json.dumps(out))
+"""
+
+
+def test_curl_cffi_cross_host_redirect_drops_session_level_credentials():
+    """Re-review minor (12 Dec): only the per-request Authorization header was dropped on a
+    cross-host hop; Session(headers={"Authorization": ...}) and Session(auth=...) were re-sent
+    to the new host. libcurl itself never forwards credentials to another host."""
+    pytest.importorskip("curl_cffi")
+    out = _run(CURL_SESSION_AUTH_PROBE)
+    assert out["session_header"] == [200, [True, False]]
+    assert out["session_auth"] == [200, [True, False]]
+    assert out["session_header_same_host"] == [True, True]          # same host keeps them
+    assert out["session_auth_same_host"] == [True, True]

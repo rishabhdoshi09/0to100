@@ -169,3 +169,36 @@ def test_the_site_hook_does_not_change_sys_path(tmp_path):
     r = subprocess.run([sys.executable, "-c", f"import sys; print({str(ROOT)!r} in sys.path)"], cwd=tmp_path, env=env,
                        capture_output=True, text=True, timeout=60)
     assert r.returncode == 0 and r.stdout.strip() == "False", r.stderr[-800:]
+
+
+def test_a_child_outside_the_repo_has_one_guard_instance_after_importing_the_canonical_module(tmp_path):
+    """Re-review minor (12 Dec): a child started without the repo on sys.path is guarded by a
+    private copy (_quantterm_egress_data). When its entry point later puts the repo on sys.path
+    and imports data.egress_guard, that module was a second, uninstalled instance: status()
+    said "not installed" while the private copy was refusing requests, its exception class
+    did not match the one actually raised, and install() wrapped the wrappers again."""
+    code = textwrap.dedent(f"""
+        import json, sys, requests
+        private = "_quantterm_egress_data.egress_guard" in sys.modules
+        sys.path.insert(0, {str(ROOT)!r})
+        from data import egress_guard
+        before = egress_guard.status()["installed"]
+        caught = False
+        try:
+            requests.get({NSE!r}, timeout=1)
+        except egress_guard.EgressPermissionBlocked:
+            caught = True
+        counted = egress_guard.status()["blocked_requests"].get("nse_web", 0)
+        wrapper = requests.sessions.Session.request
+        egress_guard.install()
+        print(json.dumps({{"private": private, "installed_before": before, "caught": caught, "counted": counted,
+                          "rewrapped": requests.sessions.Session.request is not wrapper}}))
+    """)
+    script = tmp_path / "entry.py"
+    script.write_text(code)
+    env = _clean_env(PYTHONPATH=str(ROOT / "data" / "_egress_site"))
+    r = subprocess.run([sys.executable, str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, r.stderr[-1500:]
+    import json
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == {
+        "private": True, "installed_before": True, "caught": True, "counted": 1, "rewrapped": False}

@@ -114,9 +114,14 @@ def _curl_full_url(session, url) -> str:
 
 
 def _without_auth(headers):
-    if not headers:
-        return headers
-    return {k: v for k, v in dict(headers).items() if str(k).lower() != "authorization"}
+    """Per-request headers for a cross-host hop: Authorization removed from the caller's own
+    headers and explicitly disabled (curl_cffi sends a None-valued header as ``Authorization:``,
+    which stops libcurl sending the session-level header and the Basic header it builds from
+    ``auth``). Re-review 12 Dec: Session(headers=...)/Session(auth=...) credentials were re-sent
+    to the new host because only the per-request header was dropped."""
+    kept = {k: v for k, v in dict(headers or {}).items() if str(k).lower() != "authorization"}
+    kept["Authorization"] = None
+    return kept
 
 
 def _curl_guarded(self, method, url, *args, **kwargs):
@@ -157,8 +162,7 @@ def _curl_guarded(self, method, url, *args, **kwargs):
             args = ()
         kwargs.pop("params", None)                  # already part of the Location URL
         if (urlsplit(nxt).hostname or "") != (urlsplit(prev).hostname or ""):
-            if "headers" in kwargs:
-                kwargs["headers"] = _without_auth(kwargs["headers"])
+            kwargs["headers"] = _without_auth(kwargs.get("headers"))
             kwargs.pop("auth", None)
         full = nxt
         resp = _CURL_ORIGINAL(self, method, nxt, *args, allow_redirects=False, **kwargs)
@@ -238,3 +242,28 @@ def status() -> dict:
                 "strict_unknown_hosts": strict(),
                 "blocked_requests": dict(BLOCKED),
                 "owner_overrides": sorted(SP.owner_overrides())}
+
+
+#: name under which data/_egress_site/sitecustomize.py loads this file in a child whose ``data``
+#: is not QuantTerm's (or whose sys.path does not yet hold the repository)
+PRIVATE_NAME = "_quantterm_egress_data.egress_guard"
+
+
+def _adopt_private_instance() -> None:
+    """One guard instance per process (re-review 12 Dec).
+
+    A child started without the repository on sys.path is guarded by the private copy. If its
+    entry point later imports ``data.egress_guard``, this module must *be* that installed copy:
+    a second instance reported "not installed", had exception classes that did not match the
+    refusals actually raised, kept its own blocked counts, and wrapped the wrappers on install().
+    The import system returns whatever ``sys.modules`` holds for this name once the module body
+    has run, so every importer receives the installed instance.
+    """
+    import sys
+
+    private = sys.modules.get(PRIVATE_NAME)
+    if __name__ != PRIVATE_NAME and private is not None and private is not sys.modules.get(__name__):
+        sys.modules[__name__] = private
+
+
+_adopt_private_instance()
