@@ -158,6 +158,20 @@ def test_the_diagnosis_runs_the_production_walk_forward_and_writes_nothing(tmp_p
     assert all(t["decision"] and t["decision"] < t["exit_datetime"] for t in out["trades"])
     assert {e["fate"] for e in out["events"]} <= {"FILLED", "NO_FILL", "RISK_SKIP"}
     assert sum(e["fate"] == "FILLED" for e in out["events"]) == len(out["trades"])
+    # Cloud cycle 2: simulated events carry the production levels, and replaying them through
+    # research.entry_timing's buy-stop arm reproduces the production fate and fill exactly.
+    from research import entry_timing as ET
+    sim = [e for e in out["events"] if e["fate"] in ("FILLED", "NO_FILL")]
+    assert sim and all(e["entry"] > e["stop"] > 0 and e["target"] > e["entry"] for e in sim)
+    fills = {(t["symbol"], t["decision"]): float(t["entry_price"]) for t in out["trades"]}
+    for d in ET.detections_from_events(sim):
+        row = ET.compare_one(d, ET.path_after(frames[d.symbol], d.decision))
+        if row is None:
+            continue
+        ev = next(e for e in sim if (e["symbol"], e["decision"]) == (d.symbol, d.decision))
+        assert row[ET.BUY_STOP]["filled"] == (ev["fate"] == "FILLED")
+        if ev["fate"] == "FILLED" and (d.symbol, d.decision) in fills:
+            assert row[ET.BUY_STOP]["fill"] == pytest.approx(fills[(d.symbol, d.decision)], rel=1e-9)
     assert out["provenance"]["eval_spec"] == SB._eval_spec_tag(10)
     # nothing leaked: no report, no production alpha look, every hook restored
     assert SB._OUT.exists() == report_existed
