@@ -234,3 +234,55 @@ and CI work only.
 - this resumes correctly after a restart.
 
 The **independence demonstration** in the owner's 12 Dec list stays the final acceptance test for P1–P6.
+
+## Addendum 2 (13 Dec 2026): independent verification of PR #336, and reconciliation
+
+**PR #336** (`docs/research/native_quantitative_intelligence_blueprint_2026-12-13.md`, draft, documentation only)
+is adopted as the **governing engineering acceptance contract**, as the owner directed. Its phases P0–P6
+replace this audit's P1–P6 numbering; the mapping is below. Every claim was re-checked against the source
+(02778a2e) and, where it matters, against production stores on the host (read-only).
+
+### Verification
+
+| Blueprint claim | Verdict | Evidence |
+| --- | --- | --- |
+| `providers.backtest_evaluator(spec, split)` uses neither argument | **CONFIRMED** | It calls `momentum_breakout.runner.run_evidence(provider)` for every candidate |
+| `providers.signals_for(paper_strategy, date)` ignores the strategy's rules and the date | **CONFIRMED** | It returns every `auto_scan.get_results()` row with entry/stop/target and only copies `max_holding_days`. **Reachability:** only from `AutoResearchBrain._run_paper_day` (`run_once` / daemon). Production activation passes `start_worker=False` and `run_cycle=False` (`research/autonomy/jobs.py:104–112`), and `auto_scan` is not started by the canonical stack. So no canonical PAPER trade came from this path |
+| `discovery.generate()` uses `blocks[:k]` | **CONFIRMED** | It always takes the first k blocks of a family's fixed list |
+| `research_loop` mutates a parent or asks for evidence | **CONFIRMED**, and it is the root cause of 448 cycles with 0 hypotheses | Under 10 forward trades the gap is `insufficient_sample` and `_changes_for` returns `{}`, so the result is EVIDENCE_ACQUISITION. Otherwise only holding, turnover, positions or regime change. There is no path from data to a new mechanism |
+| `learning/features.py` maps missing values to neutral ranks | **CONFIRMED, plus a worse case** | `cs_rank` puts missing values at 0 (the centre), with no missingness indicator. `matrix()` fills `raw`-transform features with `0.0`, which is a real value, not "no information" |
+
+### Additional defects found during verification
+
+1. **The live paper runtime collapses strategies to their family.** `research/intelligence/strategy_runtime.py`
+   is the path the canonical PAPER_CYCLE reaches through `run_intelligence_cycle_day`. Its adapters ignore a
+   spec's entry rules and features:
+   - single-name adapters read only `max_holding_days`;
+   - cross-sectional adapters read only `thresholds.lookback`, with a fixed `top_n = 5` (a forced top-N);
+   - `volatility_contraction` is an alias of the 20-bar breakout adapter.
+
+   Two materially different specs in one family trade identically. This is the deeper form of the
+   research-to-paper mismatch, and it is on the live paper path.
+2. **Paper evidence comes from the scanner ensemble, not from researched strategies.** The production
+   `intel_book.json` holds 1 closed trade, under `QT_RECO_ENSEMBLE`, and 0 open. Paper outcomes used by
+   learning and evolution therefore measure the canonical scanner, not the hypotheses research produces. P0 and
+   P5 must carry one typed strategy definition end to end.
+3. **LLM code exists but is not on the canonical desk path.**
+   - Where it lives: `llm/` (DeepSeek client, `signal_validator`, `devil_advocate`, `dual_engine`), `ai/`
+     (JARVIS), `reports/daily_pulse.py` and `trade_coach.py` (DeepSeek), `news/semantic_index.py` (OpenAI
+     embeddings), and `main.py`'s legacy `backtest --use-llm`.
+   - What was checked: `terminal_product_api*`, `product/`, `operations/` and `research/autonomy` do not
+     import it.
+   - What remains: P6 must prove this with a dependency and call-path audit, plus a network-unavailable test.
+
+### Reconciled phases (one roadmap; the blueprint governs)
+
+| Blueprint phase | Absorbs from this audit | First deliverable |
+| --- | --- | --- |
+| **P0** correctness before intelligence | §6 (the evaluator refuses) | Typed strategy definition with a hash, carried discovery → verifier → shadow → paper. Fail-closed `backtest_evaluator`, `signals_for` and family-collapsed runtime adapters (refuse a spec whose rules an adapter does not implement). Missingness made explicit. Golden fixtures: A ≠ B, a no-trade rule gives 0, unsupported refuses, a wrong split/date/hash refuses |
+| **P1** memory and data truth | old P1 | Idempotent ingest of all past studies and tonight's results into `registry` + `scientific_memory`, with status mapping and negative-evidence scope. Feature clocks and missingness |
+| **P2** knowledge universe | Addendum 1 knowledge layer | The two owner frameworks and the mechanism catalogue as versioned data, each marked AVAILABLE / PARTIAL / UNAVAILABLE / PERMISSION REQUIRED / NEEDS VALIDATION. Nothing becomes a checklist or a BUY |
+| **P3** native discovery | old P2 + P3, Addendum 1 intelligence | Single-field screens, then bounded typed GP, a global trial ledger, a preregistered adaptive error-control procedure calibrated on autocorrelated nulls, and the `DISCOVERY_SEARCH` job |
+| **P4** verification and decisions | old P4, Addendum 1 verifier | Partition-owning verifier; calibrated conservative ranking; an empty result is valid |
+| **P5** portfolio and feedback | old P6 | Existing caps unchanged; the decision ledger including rejections; attribution; decay → replacement across families |
+| **P6** operations and simplicity | old P3 scheduling, Addendum 1 hardware | Supervisor and resource governor; LLM-path isolation proven; one research progress view; no new services |
