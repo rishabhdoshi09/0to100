@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: interactive-20261212
-lease_expires_utc: 2026-12-13T01:00:00Z
+lease_owner: none (released by interactive-20261212)
+lease_expires_utc: 2026-12-12T17:21:43Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -41,7 +41,14 @@ Refresh the lease on every push.
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
-  d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them.
+  d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (report for
+     07c78f8 posted: issuecomment-7656382900).
+  e) Re-review minors (CONFIRMED by the reviewer, low impact): curl session-level Authorization/auth not
+     stripped on cross-host redirects; a child started without the repo on PYTHONPATH holds a private guard
+     copy until its entry point calls install(); is_fixture_runtime() can block one call on an OSError race.
+     Fix each with a failing-first test; keep fail-closed behaviour.
+  f) If D2 or a permitted EOD source is decided: run Product Acceptance (real data) and the three shadow
+     research CLIs on the host store copy; register any study before reading outcomes.
 
 ## Log
 
@@ -51,3 +58,6 @@ Refresh the lease on every push.
   by tracing and fixed; research fork merged. All five required workflows green at d78e104 (CI 48996340084,
   Product Acceptance 48996340725, Terminal UI 48996340057, Host Migration Gate 48996340002, Dependency
   Advisory 48996339970); Product Acceptance (real data) 48996340050 BLOCKED_D2 as designed.
+- 2026-12-12 ~00:30 IST 13 Dec: review fixes at 07c78f8; all five required workflows green (CI 49002178348,
+  Product Acceptance 49002178072, Terminal UI 49002178106, Host Migration Gate 49002178161, Dependency
+  Advisory 49002178139; real data 49002178064 BLOCKED_D2). Report posted on #333. Lease released.
