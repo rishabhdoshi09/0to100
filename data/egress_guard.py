@@ -12,6 +12,8 @@ from __future__ import annotations
 
 import os
 import threading
+import urllib.error
+import urllib.request
 
 import requests
 
@@ -19,6 +21,8 @@ from data import source_permissions as SP
 
 _LOCK = threading.Lock()
 _ORIGINAL = None
+_SEND_ORIGINAL = None
+_URLLIB_ORIGINAL = None
 _CURL_ORIGINAL = None
 BLOCKED: dict[str, int] = {}
 
@@ -27,20 +31,47 @@ class EgressPermissionBlocked(requests.exceptions.ConnectionError):
     """A registered source whose automated use is not permitted was requested."""
 
 
-def _check(url) -> None:
+class UrllibEgressPermissionBlocked(EgressPermissionBlocked, urllib.error.URLError):
+    """The same refusal raised through urllib, so callers that catch URLError see it too."""
+
+    def __init__(self, message: str):
+        EgressPermissionBlocked.__init__(self, message)
+        self.reason = message
+
+    def __str__(self) -> str:
+        return str(self.reason)
+
+
+def _check(url, exc_type=EgressPermissionBlocked) -> None:
     profile = SP.profile_for(str(url))
     if profile is not None:
         ok, sid, status, reason = SP.decision(str(url))
         if not ok:
             with _LOCK:
                 BLOCKED[sid] = BLOCKED.get(sid, 0) + 1
-            raise EgressPermissionBlocked(
+            raise exc_type(
                 f"source permission blocked: {sid} is {status} ({reason}); set QT_SOURCE_ALLOW={sid} only with owner approval")
 
 
 def _guarded(self, method, url, *args, **kwargs):
     _check(url)
     return _ORIGINAL(self, method, url, *args, **kwargs)
+
+
+def _send_guarded(self, request, **kwargs):
+    # Session.send carries every hop, including each redirect resolve_redirects
+    # follows (12 Dec: a redirect to nse_web reached the transport adapter).
+    _check(getattr(request, "url", ""))
+    return _SEND_ORIGINAL(self, request, **kwargs)
+
+
+def _urllib_guarded(self, fullurl, *args, **kwargs):
+    # OpenerDirector.open serves urlopen, feedparser's own fetches and urllib's
+    # redirect handler (12 Dec: the news fetcher's feedparser fallback fetched a
+    # refused feed through urllib).
+    url = fullurl.full_url if isinstance(fullurl, urllib.request.Request) else fullurl
+    _check(url, UrllibEgressPermissionBlocked)
+    return _URLLIB_ORIGINAL(self, fullurl, *args, **kwargs)
 
 
 def _curl_guarded(self, method, url, *args, **kwargs):
@@ -68,12 +99,18 @@ def _export_to_children() -> None:
 
 def install() -> bool:
     """Idempotent. Returns True when the guard is active (here and in child interpreters)."""
-    global _ORIGINAL, _CURL_ORIGINAL
+    global _ORIGINAL, _SEND_ORIGINAL, _URLLIB_ORIGINAL, _CURL_ORIGINAL
     _export_to_children()
     with _LOCK:
         if _ORIGINAL is None:
             _ORIGINAL = requests.sessions.Session.request
             requests.sessions.Session.request = _guarded
+        if _SEND_ORIGINAL is None:
+            _SEND_ORIGINAL = requests.sessions.Session.send
+            requests.sessions.Session.send = _send_guarded
+        if _URLLIB_ORIGINAL is None:
+            _URLLIB_ORIGINAL = urllib.request.OpenerDirector.open
+            urllib.request.OpenerDirector.open = _urllib_guarded
         try:                                   # yfinance transports through curl_cffi, not requests
             from curl_cffi import requests as curl_requests
         except Exception:
@@ -86,7 +123,8 @@ def install() -> bool:
 
 def status() -> dict:
     with _LOCK:
-        return {"installed": _ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None,
+        return {"installed": _ORIGINAL is not None, "redirects_guarded": _SEND_ORIGINAL is not None,
+                "urllib_guarded": _URLLIB_ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None,
                 "children_inherit": SITE_DIR in os.environ.get("PYTHONPATH", "").split(os.pathsep),
                 "blocked_requests": dict(BLOCKED),
                 "owner_overrides": sorted(SP.owner_overrides())}

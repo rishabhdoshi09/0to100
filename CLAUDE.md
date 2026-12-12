@@ -289,7 +289,16 @@ must never be a primary dependency again.
 binding for every launcher process. A registered source that is not PERMITTED (NSE web,
 NSE indices, BSE, Yahoo, Google, Screener, news sites) fails closed as a transport error;
 the owner re-enables one only with `QT_SOURCE_ALLOW=<source_id>` after the D2 decision.
-See `docs/e3/E3_TAKEOVER_REPORT.md`.
+See `docs/e3/E3_TAKEOVER_REPORT.md`. Since 12 Dec the guard is also installed by `api/app.py`
+and `terminal_api.py` (the shell-launched APIs) and follows the process tree: `install()` puts
+`data/_egress_site` (a chaining sitecustomize) on `PYTHONPATH`, so child interpreters are guarded
+too. Hosts outside the registry are still not refused (news sites); that is an open owner decision.
+
+**Product Acceptance lanes:** the `Product Acceptance` workflow runs on labelled synthetic
+history (`scripts/acceptance_fixture_history.py`, provenance FIXTURE, usable only on a CI runner
+with `QT_ACCEPTANCE_FIXTURE=1`; the desk shows a FIXTURE DATA pill). It proves mechanics, not data
+or edge. `Product Acceptance (real data)` stays BLOCKED_D2 until the owner sets
+`QT_D2_DECISION=APPROVED` and `QT_D2_SOURCE_ALLOW` as repository variables.
 
 ## Daily Ops
 

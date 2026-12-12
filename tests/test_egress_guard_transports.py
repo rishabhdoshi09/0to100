@@ -1,0 +1,141 @@
+"""The egress guard covers every transport hop, not only requests' first URL (12 Dec 2026).
+
+Reproduced before the fix, each in a process with the guard installed:
+* requests followed a 302 from a local server to nse_web into the transport adapter
+  (the guard wrapped Session.request, which redirects never pass through);
+* urllib.request.urlopen reached its HTTPS handler for an nse_web URL;
+* news/fetcher.py's feedparser fallback re-fetched a refused news_web feed through urllib.
+Every case runs in a fresh interpreter and stops before any real network.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+
+PRELUDE = textwrap.dedent("""
+    import http.server, json, sys, threading
+    sys.path.insert(0, sys.argv[1])
+    from data import egress_guard
+    egress_guard.install()
+    NSE = "https://nsearchives.nseindia.com/content/indices/ind_close_all_11122026.csv"
+
+    class Redirect(http.server.BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(302); self.send_header("Location", NSE); self.end_headers()
+        def log_message(self, *a):
+            pass
+
+    srv = http.server.HTTPServer(("127.0.0.1", 0), Redirect)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    LOCAL = f"http://127.0.0.1:{srv.server_address[1]}/feed"
+""")
+
+
+def _run(body: str) -> dict:
+    env = {k: v for k, v in os.environ.items() if k not in {"QT_SOURCE_ALLOW", "PYTHONPATH"}}
+    r = subprocess.run([sys.executable, "-c", PRELUDE + textwrap.dedent(body), str(ROOT)], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=120)
+    assert r.returncode == 0, r.stderr[-2000:]
+    return json.loads(r.stdout.strip().splitlines()[-1])
+
+
+def test_requests_redirect_to_a_refused_source_never_reaches_the_transport():
+    out = _run("""
+        import requests, requests.adapters as A
+        seen, orig = [], A.HTTPAdapter.send
+        def spy(self, req, **k):
+            seen.append(req.url)
+            if "127.0.0.1" in req.url:
+                return orig(self, req, **k)
+            raise AssertionError("a non-local request reached the transport")
+        A.HTTPAdapter.send = spy
+        try:
+            requests.get(LOCAL, timeout=5)
+            err = None
+        except Exception as e:
+            err = type(e).__name__
+        print(json.dumps({"err": err, "nse_at_adapter": any("nseindia" in u for u in seen),
+                          "local_at_adapter": any("127.0.0.1" in u for u in seen)}))
+    """)
+    assert out == {"err": "EgressPermissionBlocked", "nse_at_adapter": False, "local_at_adapter": True}
+
+
+def test_urllib_refuses_a_registered_unpermitted_source_and_its_redirects():
+    out = _run("""
+        import urllib.error, urllib.request as U
+        reached = []
+        def spy(self, req):
+            reached.append(req.full_url); raise AssertionError("reached the HTTPS handler")
+        U.HTTPSHandler.https_open = spy
+        res = {}
+        for name, url in (("direct", NSE), ("redirect", LOCAL)):
+            try:
+                U.urlopen(url, timeout=5)
+                res[name] = None
+            except urllib.error.URLError as e:          # urllib callers keep their own except clause
+                res[name] = [type(e).__name__, "nse_web" in str(e)]
+        res["reached"] = reached
+        print(json.dumps(res))
+    """)
+    assert out == {"direct": ["UrllibEgressPermissionBlocked", True],
+                   "redirect": ["UrllibEgressPermissionBlocked", True], "reached": []}
+
+
+def test_news_fetcher_does_not_fall_back_to_feedparser_for_a_refused_feed():
+    out = _run("""
+        import feedparser
+        fetched, original = [], feedparser.parse
+        def spy(arg, *a, **k):
+            if isinstance(arg, str) and arg.startswith("http"):
+                fetched.append(arg)
+            return original(b"<rss></rss>")
+        feedparser.parse = spy
+        from news.fetcher import NewsFetcher
+        rows = NewsFetcher()._fetch_rss("https://news.google.com/rss/search?q=nifty", 24)
+        print(json.dumps({"rows": len(rows), "feedparser_fetched": fetched}))
+    """)
+    assert out == {"rows": 0, "feedparser_fetched": []}
+
+
+def test_permitted_and_unregistered_hosts_still_pass_through_urllib():
+    """Negative control: the urllib hook refuses only registered, unpermitted sources."""
+    out = _run("""
+        import urllib.request as U
+        class Ok(http.server.BaseHTTPRequestHandler):
+            def do_GET(self):
+                self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+            def log_message(self, *a):
+                pass
+        s2 = http.server.HTTPServer(("127.0.0.1", 0), Ok)
+        threading.Thread(target=s2.serve_forever, daemon=True).start()
+        body = U.urlopen(f"http://127.0.0.1:{s2.server_address[1]}/", timeout=5).read().decode()
+        print(json.dumps({"body": body, "status": egress_guard.status()["urllib_guarded"]}))
+    """)
+    assert out == {"body": "ok", "status": True}
+
+
+def test_owner_override_releases_urllib_too():
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env["QT_SOURCE_ALLOW"] = "nse_web"
+    code = PRELUDE + textwrap.dedent("""
+        import urllib.request as U
+        reached = []
+        def spy(self, req):
+            reached.append(req.full_url); raise OSError("stop before network")
+        U.HTTPSHandler.https_open = spy
+        try:
+            U.urlopen(NSE, timeout=5)
+        except Exception as e:
+            pass
+        print(json.dumps({"reached": len(reached)}))
+    """)
+    r = subprocess.run([sys.executable, "-c", code, str(ROOT)], cwd=ROOT, env=env, capture_output=True, text=True,
+                       timeout=120)
+    assert r.returncode == 0, r.stderr[-1500:]
+    assert json.loads(r.stdout.strip().splitlines()[-1]) == {"reached": 1}

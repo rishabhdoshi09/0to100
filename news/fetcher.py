@@ -142,7 +142,12 @@ class NewsFetcher:
                     http_status=status_code,
                     bozo=bool(getattr(feed, "bozo", False)),
                 )
-        except Exception:
+        except Exception as exc:
+            if type(exc).__name__ in {"EgressPermissionBlocked", "UrllibEgressPermissionBlocked"}:
+                # The source is not permitted: no fallback transport may fetch it
+                # (12 Dec: feedparser re-fetched refused feeds through urllib).
+                log.info("rss_source_not_permitted", url=feed_url)
+                return []
             # feedparser does its own HTTP through urllib, which honours no
             # per-call timeout — a hung feed would block the news lane forever.
             # Bound it explicitly, and put the global default back afterwards.
