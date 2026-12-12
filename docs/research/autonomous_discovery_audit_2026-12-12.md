@@ -171,3 +171,66 @@ look budget, the store-repair approval, or the BUY gate.
 - Confirmation of any candidate needs months of forward evidence.
 - The design's value: QuantTerm keeps searching, testing and remembering on its own, closes hypotheses
   cheaply and honestly, and can only promote an idea through the same gates that rejected the setups.
+
+## Addendum 1 (13 Dec 2026): native research intelligence only. Supersedes the LLM parts of §3, §5 and P5
+
+**Owner directive (13 Dec):** no GPT, Astra, Claude, external LLM APIs or embedded LLMs inside QuantTerm.
+QuantTerm must have its own research intelligence. The owner cited an X article as an architectural reference
+(not a blueprint), with these principles:
+- find inefficiencies, not tuned indicators;
+- forced flows, delayed reactions, microstructure, volatility, behavioural and fundamental effects;
+- statistical discovery, symbolic regression, genetic programming and composable primitives;
+- a global registry of every attempt;
+- deterministic verification kept separate from generation;
+- cumulative and adaptive multiple testing;
+- information before execution;
+- alpha-decay detection and replacement;
+- strict separation of research, validation, promotion, execution and risk.
+
+The article itself could not be read: x.com returned HTTP 402, and no mirror was used. Its thresholds,
+trade counts, paper durations, crypto assumptions and Rust architecture are **not** adopted, as directed.
+QuantTerm's own gates stay unchanged.
+
+**Honest trade-off.** Without a language model, QuantTerm cannot read new papers by itself. Its knowledge grows
+two ways:
+- the developer encodes documented mechanisms as **data** (a versioned catalogue, not code);
+- the system adds relationships it discovers and verifies, each with provenance.
+
+"Discover external research" therefore becomes "explore, by statistics, the mechanism families the catalogue
+names, and any relationship the primitives can express".
+
+### Native architecture (reuses existing modules; every arrow is one-way)
+
+| Layer | Role | Existing module(s) reused | Added |
+| --- | --- | --- | --- |
+| **Knowledge** | What QuantTerm believes about the market | `scientific_memory`, `evidence_graph`, `registry`, `learning/features.py` registry, `data/source_permissions.py` | **Mechanism catalogue** (data). Each family lists its primitive fields, an economic rationale, a prior sign and horizon range, the Indian constraints and the data status (AVAILABLE / PERMISSION_PENDING / NEEDS_VENDOR). Families: forced flows (index changes, F&O ban entry and exit, surveillance-list moves, pledge invocations), delayed reaction (results timing, insider disclosures, bulk and block deals), microstructure (delivery %, overnight vs intraday returns, circuit-limit hits, turnover shocks), volatility (low-vol, vol-managed exposure, idiosyncratic vol), behavioural (52-week-high anchoring, lottery/MAX effect, attention shocks), fundamental (only with point-in-time data) |
+| **Intelligence** (generation) | Which new, testable relationships to try | `strategy_studio` (grammar, budget, attempt registry, complexity), `autonomy/hypotheses.py` (gap planner, hash de-duplication) | (1) A **typed primitive grammar**: fields × operators (cross-sectional rank, time-series mean/std/delta over a fixed window set, ratio, decay, event-window, sector-neutral, regime-conditional), depth ≤ 3. (2) **Statistical screening** of single primitives by family. (3) **Genetic programming / symbolic regression** over the grammar, fitness = deflated information on the discovery partition only, with a complexity penalty. (4) **Novelty check**: hash plus behavioural similarity (rank correlation of a candidate's values with every registered candidate) |
+| **Verification** | Deterministic, separate, frozen | `factor_eval`, `harness`, `overlap_inference`, `gauntlet` (validator, freeze, ledger), `alpha_ledger`, `experiment_selection`, `fullpanel.RESERVE_BOUNDARY` | A **verifier** that receives only the candidate's grammar definition, recomputes it from raw data with its own frozen code hash, and owns the data partitions. The generator never sees validation, holdout or forward data |
+| **Multiple testing** | Account for adaptive search | `harness` (DSR, PBO, BH-FDR, Holm), `alpha_ledger` (52 confirmatory looks a year), `discovery.evidence_burden` | **Global trial ledger** across all cycles (every generated, screened or discarded candidate counts). Deflation uses the cumulative count. **Online FDR (alpha-investing / LORD-type)** for the sequential stream of verifier tests. Confirmatory looks still spend `alpha_ledger` budget |
+| **Promotion** | Evidence ladder | `registry` champion/challenger, `autonomy/promotion.py`, `core/evidence_levels.py`, `intelligence/graduation.py` | Promotion reads only verifier records. Order: information (IC or spread) → economics (net of `core.costs`, turnover, capacity, delisting stress, drawdown, vs Nifty 50/500 ETF proxies and EW) → forward shadow (`research/prospective/shadow.py`) → paper (Evolution Engine) → human-only live |
+| **Execution / risk** | Unchanged and separate | `paper_autopilot`, `trade_executor`, `position_sizer`, `portfolio_risk`, the live interlock | Execution design (entry and exit) is studied only for signals that already passed information and economics |
+| **Decay and replacement** | Edges die | `drift.py`, `drift_attribution.py`, `edge_timeline.py`, `live_edge.py`, regime engine | Rolling forward IC per validated signal with a sequential change detector. Below its bound the signal goes to PROBATION, then RETIRED, and a replacement search starts in the same mechanism family |
+
+**Indian-equity constraints built into the grammar and verifier:**
+- costs: STT, stamp, exchange, GST, DP and liquidity-dependent slippage;
+- T+1 settlement;
+- no overnight cash shorts (long-only or benchmark-relative; shorts only through F&O names, paper-only);
+- circuit limits (no fill at an upper circuit);
+- surveillance lists and the F&O ban list;
+- a turnover floor;
+- capacity from the current ₹10k slot upward.
+
+**Hardware.** GP screens on a fixed sub-sample of dates and names first; full verification only for survivors.
+It runs nightly under `resource_governor` (AC power, the approved swap rules, one heavy job). Private NSE data
+never leaves the host: the repo is public and uploads need owner approval. Cloud compute is used for synthetic
+and CI work only.
+
+**Revised P5 (replaces the LLM adapter):** the mechanism catalogue plus mechanism-guided GP. Acceptance:
+- with no human-named setup and no external AI, a nightly run generates candidates from catalogue families and
+  free composition;
+- the verifier rejects or registers them;
+- memory records both;
+- the next night's priorities change in response;
+- this resumes correctly after a restart.
+
+The **independence demonstration** in the owner's 12 Dec list stays the final acceptance test for P1–P6.
