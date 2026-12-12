@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: session_01JGESyR5efsiNaMjG9Ct9Rz (scheduled cycle-2 run)
-lease_expires_utc: 2026-12-12T23:51:29Z
+lease_owner: none (released by session_01JGESyR5efsiNaMjG9Ct9Rz)
+lease_expires_utc: 2026-12-12T21:01:06Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -44,8 +44,8 @@ Refresh the lease on every push.
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
-  d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (report for
-     07c78f8 posted: issuecomment-7656382900).
+  d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (latest report:
+     52220864, issuecomment-7659767203; no relay comment newer than 7486802573).
   e) DONE: the three re-review minors, each with a failing-first test: curl cross-host redirects now
      disable session-level Authorization and Session(auth=...) too; a child guarded by the private copy
      gets that same instance when it imports data.egress_guard (one guard, one exception class, no
@@ -70,3 +70,7 @@ Refresh the lease on every push.
   Product Acceptance 49022902677, Terminal UI 49022902739, Host Migration Gate 49022902645, Dependency
   Advisory 49022902668); real data 49022902696 BLOCKED_D2 as designed. Local: all 620 test files exit 0.
   No new owner relay comments on #333. Next commit: fixture-lane staleness bound test.
+- 2026-12-13 ~02:55 IST: staleness bound test at 52220864; all five required workflows green (CI 49024781454,
+  Product Acceptance 49024781519, Terminal UI 49024781476, Host Migration Gate 49024781478, Dependency
+  Advisory 49024781543; real data 49024781736 BLOCKED_D2). Report posted on #333 (issuecomment-7659767203).
+  Queue: no unblocked task left (T5f and T2 wait on owner decisions). Lease released.
