@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyR5efsiNaMjG9Ct9Rz (scheduled cycle-2 run)
-lease_expires_utc: 2026-12-12T23:32:52Z
+lease_expires_utc: 2026-12-12T23:51:29Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -33,8 +33,11 @@ Refresh the lease on every push.
   served fixture data outside CI; provenance depended on one marker file; sitecustomize failed open and
   hijacked `data`; trailing-dot hosts and curl base_url bypassed; curl redirect semantics; curl exception
   types). Known, not fixed: python -I/-E/-S and empty-env children skip the site hook (entry points
-  install explicitly); authorized() trusts CI env variables; fixture lane can go stale if a run
-  straddles the next session's pre-open deadline (flake risk).
+  install explicitly); authorized() trusts CI env variables.
+  Fixture-lane staleness (was listed as a flake risk): NOT a risk. The scan gate needs usable_for_scan,
+  and history written at any instant stays usable for >= 17.5 h (close 15:30 -> next session's 09:00
+  deadline) vs the 90-min job timeout. Pinned by tests/test_fixture_lane_staleness_bound.py (15-min grid
+  over 7 weeks of the bundled calendar, plus a negative control that it does expire at the deadline).
   Process fix: local regression loops now check pytest exit codes (the repo's pytest config suppresses
   the summary line, so a text match on "failed" missed failures).
 - T5 Next unblocked work for scheduled sessions:
@@ -62,3 +65,8 @@ Refresh the lease on every push.
 - 2026-12-12 ~00:30 IST 13 Dec: review fixes at 07c78f8; all five required workflows green (CI 49002178348,
   Product Acceptance 49002178072, Terminal UI 49002178106, Host Migration Gate 49002178161, Dependency
   Advisory 49002178139; real data 49002178064 BLOCKED_D2). Report posted on #333. Lease released.
+- 2026-12-13 ~02:10 IST (scheduled run, session_01JGESyR5efsiNaMjG9Ct9Rz): T5e done at 7bda6cb (three re-review
+  minors, each with a failing-first test). All five required workflows green at 7bda6cb (CI 49022902699,
+  Product Acceptance 49022902677, Terminal UI 49022902739, Host Migration Gate 49022902645, Dependency
+  Advisory 49022902668); real data 49022902696 BLOCKED_D2 as designed. Local: all 620 test files exit 0.
+  No new owner relay comments on #333. Next commit: fixture-lane staleness bound test.
