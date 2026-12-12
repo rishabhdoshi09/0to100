@@ -398,6 +398,9 @@ def _patch_child_acquire(status_path: Path, symbol: str):
 
 
 def _child_main(request_path: Path, result_path: Path, status_path: Path) -> int:
+    from data import egress_guard
+
+    egress_guard.install()      # this child fetches; never run it unguarded (12 Dec)
     request = _read_json(request_path)
     symbol = str(request.get("symbol") or "").strip().upper()
     timeout_s = max(1.0, float(request.get("timeout_s") or DEFAULT_SYMBOL_TIMEOUT_S))

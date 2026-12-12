@@ -240,6 +240,10 @@ def _child_main() -> int:
     import signal
     import sys
 
+    from data import egress_guard
+
+    egress_guard.install()      # this child acquires history; never run it unguarded (12 Dec)
+
     stop = {"requested": False}
 
     def _request_stop(_signum, _frame) -> None:

@@ -10,6 +10,7 @@ registry are untouched. The owner re-enables a source with ``QT_SOURCE_ALLOW``.
 """
 from __future__ import annotations
 
+import os
 import threading
 
 import requests
@@ -47,9 +48,28 @@ def _curl_guarded(self, method, url, *args, **kwargs):
     return _CURL_ORIGINAL(self, method, url, *args, **kwargs)
 
 
+#: start-up hook that installs the guard in every child interpreter (sitecustomize.py)
+SITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_egress_site")
+
+
+def _export_to_children() -> None:
+    """Make every descendant Python process install the guard at start-up.
+
+    12 Dec: Python children started by guarded processes (the due-diligence
+    acquisition child, the host-bootstrap history child) ran unguarded and
+    reached nse_web/screener. Children inherit this environment unless a caller
+    deliberately builds an empty one.
+    """
+    parts = [p for p in os.environ.get("PYTHONPATH", "").split(os.pathsep) if p]
+    if SITE_DIR not in parts:
+        os.environ["PYTHONPATH"] = os.pathsep.join([SITE_DIR, *parts])
+    os.environ["QT_EGRESS_GUARD"] = "1"
+
+
 def install() -> bool:
-    """Idempotent. Returns True when the guard is active."""
+    """Idempotent. Returns True when the guard is active (here and in child interpreters)."""
     global _ORIGINAL, _CURL_ORIGINAL
+    _export_to_children()
     with _LOCK:
         if _ORIGINAL is None:
             _ORIGINAL = requests.sessions.Session.request
@@ -66,5 +86,7 @@ def install() -> bool:
 
 def status() -> dict:
     with _LOCK:
-        return {"installed": _ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None, "blocked_requests": dict(BLOCKED),
+        return {"installed": _ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None,
+                "children_inherit": SITE_DIR in os.environ.get("PYTHONPATH", "").split(os.pathsep),
+                "blocked_requests": dict(BLOCKED),
                 "owner_overrides": sorted(SP.owner_overrides())}
