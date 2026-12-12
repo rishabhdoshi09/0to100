@@ -389,6 +389,10 @@ def _read_day(d: date) -> Optional[pd.DataFrame]:
     try:
         df = pd.read_csv(path, dtype=str)
         df.columns = [c.strip() for c in df.columns]
+        if "QT_PROVENANCE" in df.columns:
+            from data import fixture_provenance
+            if not fixture_provenance.authorized():
+                return None           # acceptance-fixture archive outside its CI lane
         wanted = set(TICKER_MAP.values())
         df = df[df["Index Name"].str.strip().isin(wanted)]
         out = pd.DataFrame({

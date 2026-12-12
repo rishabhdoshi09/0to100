@@ -312,6 +312,13 @@ def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
         except Exception:
             df = pd.read_csv(path, dtype=str, encoding="latin-1")
         df.columns = [c.strip().upper() for c in df.columns]
+        if "QT_PROVENANCE" in df.columns:
+            # In-band label of acceptance-fixture archives (no official archive has this column):
+            # never parsed outside the authorised CI lane, marker file or not.
+            from data import fixture_provenance
+            if not fixture_provenance.authorized():
+                log.warning("bhav_fixture_archive_refused", day=str(d))
+                return None
         if "DATE1" not in df.columns:
             log.warning("bhav_source_date_missing", day=str(d))
             return None
@@ -895,6 +902,8 @@ def latest_two_eq_sessions():
 
 
 def store_symbols() -> list[str]:
+    if _fixture_blocked():
+        return []
     with _lock:
         return list(_store.keys())
 
@@ -906,6 +915,8 @@ def membership_rows() -> tuple[list[dict], dict]:
     from before the archive. A name missing from the latest stored session is
     marked ``delisted`` the calendar day after its last bar. No invented rows.
     """
+    if _fixture_blocked():
+        return [], {"source": "acceptance_fixture", "blocked": "FIXTURE_OUTSIDE_CI"}
     if not _store:
         _load_pkl()
     with _lock:
@@ -952,5 +963,7 @@ def reset_in_memory_store() -> None:
 
 
 def is_ready() -> bool:
+    if _fixture_blocked():
+        return False
     with _lock:
         return len(_store) > 0

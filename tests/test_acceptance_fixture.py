@@ -177,3 +177,46 @@ def test_generator_refuses_a_runtime_with_official_index_archives(tmp_path):
     res = _gen(tmp_path, **CI)
     assert res.returncode != 0 and "never mix" in (res.stdout + res.stderr)
     assert not (tmp_path / "logs" / "FIXTURE_PROVENANCE.json").exists()
+
+
+def test_deleting_the_marker_does_not_make_fixture_prices_official(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    (tmp_path / "logs" / "FIXTURE_PROVENANCE.json").unlink()
+    outside = _probe(tmp_path, STATUS)
+    assert outside["ready"] is False and outside["provenance"] == "FIXTURE"
+    assert outside["integrity"] == "FIXTURE_OUTSIDE_CI" and outside["ohlcv_rows"] == 0
+    p = _probe(tmp_path, INDEX)
+    assert p["nifty_rows"] == 0
+
+
+def test_every_store_accessor_refuses_fixture_history_outside_ci(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    built = _probe(tmp_path, "import json\nfrom data import bhavcopy_store as bs\nprint(json.dumps({'n': bs.build_from_local()}))", **CI)
+    assert built["n"] == 320                               # a CI-built pickle now sits in the runtime
+    p = _probe(tmp_path, """
+import json
+from data import bhavcopy_store as bs
+bs._load_pkl()
+today, prev, day = bs.latest_two_eq_sessions()
+rows, meta = bs.membership_rows()
+print(json.dumps({"movers": 0 if today is None else len(today), "membership": len(rows), "ready": bs.is_ready(),
+                  "symbols": len(bs.store_symbols()), "ohlcv": bs.get_ohlcv("RELIANCE") is None}))
+""")
+    assert p == {"movers": 0, "membership": 0, "ready": False, "symbols": 0, "ohlcv": True}
+
+
+def test_generator_refuses_a_runtime_with_an_official_store_cache(tmp_path):
+    bhav = tmp_path / "logs" / "bhav"
+    bhav.mkdir(parents=True)
+    (bhav / "store_cache.pkl").write_bytes(b"x")
+    res = _gen(tmp_path, **CI)
+    assert res.returncode != 0 and "never mix" in (res.stdout + res.stderr)
+
+
+def test_fixture_archives_carry_the_inband_label(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    for sub in ("bhav", "indices"):
+        f = sorted((tmp_path / "logs" / sub).glob("*.csv"))[-1]
+        lines = f.read_text().splitlines()
+        assert lines[0].endswith("QT_PROVENANCE")
+        assert all(line.endswith("ACCEPTANCE_FIXTURE") for line in lines[1:])

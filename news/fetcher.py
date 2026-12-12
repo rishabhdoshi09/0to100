@@ -143,7 +143,8 @@ class NewsFetcher:
                     bozo=bool(getattr(feed, "bozo", False)),
                 )
         except Exception as exc:
-            if type(exc).__name__ in {"EgressPermissionBlocked", "UrllibEgressPermissionBlocked"}:
+            # by class name across the MRO: a child may hold a second guard instance (sitecustomize)
+            if any(c.__name__ == "EgressPermissionBlocked" for c in type(exc).__mro__):
                 # The source is not permitted: no fallback transport may fetch it
                 # (12 Dec: feedparser re-fetched refused feeds through urllib).
                 log.info("rss_source_not_permitted", url=feed_url)

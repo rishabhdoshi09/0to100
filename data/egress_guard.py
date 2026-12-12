@@ -17,7 +17,7 @@ import urllib.request
 
 import requests
 
-from data import source_permissions as SP
+from . import source_permissions as SP   # relative: also loadable as a private package (sitecustomize)
 
 _LOCK = threading.Lock()
 _ORIGINAL = None
@@ -100,32 +100,74 @@ def _urllib_guarded(self, fullurl, *args, **kwargs):
 
 
 _REDIRECT_CODES = (301, 302, 303, 307, 308)
+_CURL_BLOCKED = None          # curl_cffi-compatible refusal class, built at install()
+_CURL_TOO_MANY = None
+
+
+def _curl_full_url(session, url) -> str:
+    from urllib.parse import urljoin, urlsplit
+
+    base = getattr(session, "base_url", None)
+    if base and not urlsplit(str(url)).scheme:
+        return urljoin(str(base), str(url))
+    return str(url)
+
+
+def _without_auth(headers):
+    if not headers:
+        return headers
+    return {k: v for k, v in dict(headers).items() if str(k).lower() != "authorization"}
 
 
 def _curl_guarded(self, method, url, *args, **kwargs):
-    """libcurl follows redirects internally, out of Python's sight, so the guard
-    follows them itself: every hop is checked before it is requested (12 Dec)."""
-    from urllib.parse import urljoin
+    """libcurl follows redirects inside C, out of Python's sight, so the guard
+    follows them itself and checks every hop before it is requested (12 Dec).
+    Behaviour kept from libcurl/requests: session defaults for allow_redirects and
+    max_redirects, base_url, params encoded once, 303 (and 301/302 after POST)
+    become GET without a body (HEAD stays HEAD), Authorization dropped when the
+    host changes, response.history and redirect_count filled in."""
+    from urllib.parse import urljoin, urlsplit
 
-    _check(url)
-    follow = kwargs.pop("allow_redirects", True)
+    exc = _CURL_BLOCKED or EgressPermissionBlocked
+    full = _curl_full_url(self, url)
+    _check(full, exc)
+    follow = kwargs.pop("allow_redirects", None)
+    if follow is None:
+        follow = getattr(self, "allow_redirects", True)
     limit = kwargs.get("max_redirects")
+    if limit is None:
+        limit = getattr(self, "max_redirects", 30)
     limit = 30 if limit in (None, -1) else int(limit)
     resp = _CURL_ORIGINAL(self, method, url, *args, allow_redirects=False, **kwargs)
-    hops = 0
-    while follow and resp.status_code in _REDIRECT_CODES and resp.headers.get("location"):
-        hops += 1
-        if hops > limit:
-            raise requests.exceptions.TooManyRedirects(f"exceeded {limit} redirects")
-        nxt = urljoin(str(getattr(resp, "url", None) or url), resp.headers.get("location"))
-        _check(nxt)
-        if resp.status_code == 303 or (resp.status_code in (301, 302) and str(method).upper() == "POST"):
+    if not follow or not isinstance(getattr(resp, "status_code", None), int):
+        return resp
+    history = []
+    while resp.status_code in _REDIRECT_CODES and resp.headers.get("location"):
+        if len(history) >= limit:
+            raise (_CURL_TOO_MANY or requests.exceptions.TooManyRedirects)(f"exceeded {limit} redirects")
+        prev = str(getattr(resp, "url", None) or full)
+        nxt = urljoin(prev, resp.headers.get("location"))
+        _check(nxt, exc)
+        history.append(resp)
+        verb = str(method).upper()
+        if (resp.status_code == 303 and verb != "HEAD") or (resp.status_code in (301, 302) and verb == "POST"):
             method = "GET"
             for body in ("data", "json", "content", "files"):
                 kwargs.pop(body, None)
             args = ()
-        url = nxt
-        resp = _CURL_ORIGINAL(self, method, url, *args, allow_redirects=False, **kwargs)
+        kwargs.pop("params", None)                  # already part of the Location URL
+        if (urlsplit(nxt).hostname or "") != (urlsplit(prev).hostname or ""):
+            if "headers" in kwargs:
+                kwargs["headers"] = _without_auth(kwargs["headers"])
+            kwargs.pop("auth", None)
+        full = nxt
+        resp = _CURL_ORIGINAL(self, method, nxt, *args, allow_redirects=False, **kwargs)
+    if history:
+        for attr, value in (("history", history), ("redirect_count", len(history))):
+            try:
+                setattr(resp, attr, value)
+            except Exception:
+                pass
     return resp
 
 
@@ -147,6 +189,21 @@ def _export_to_children() -> None:
     os.environ["QT_EGRESS_GUARD"] = "1"
 
 
+def _build_curl_exceptions() -> None:
+    """Refusals on the curl path are also curl_cffi's own exceptions, so yfinance's
+    except clauses keep handling them (review 12 Dec)."""
+    global _CURL_BLOCKED, _CURL_TOO_MANY
+    from curl_cffi.requests import exceptions as CE
+
+    class CurlEgressPermissionBlocked(EgressPermissionBlocked, CE.ConnectionError):
+        pass
+
+    class CurlTooManyRedirects(requests.exceptions.TooManyRedirects, CE.TooManyRedirects):
+        pass
+
+    _CURL_BLOCKED, _CURL_TOO_MANY = CurlEgressPermissionBlocked, CurlTooManyRedirects
+
+
 def install() -> bool:
     """Idempotent. Returns True when the guard is active (here and in child interpreters)."""
     global _ORIGINAL, _SEND_ORIGINAL, _URLLIB_ORIGINAL, _CURL_ORIGINAL
@@ -165,6 +222,8 @@ def install() -> bool:
             from curl_cffi import requests as curl_requests
         except Exception:
             curl_requests = None
+        if curl_requests is not None and _CURL_BLOCKED is None:
+            _build_curl_exceptions()
         if curl_requests is not None and _CURL_ORIGINAL is None:
             _CURL_ORIGINAL = curl_requests.Session.request
             curl_requests.Session.request = _curl_guarded

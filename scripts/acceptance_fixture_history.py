@@ -33,10 +33,10 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-GENERATOR = "scripts/acceptance_fixture_history.py v2 (stocks + indices)"
+GENERATOR = "scripts/acceptance_fixture_history.py v3 (stocks + indices, in-band label)"
 DEFAULT_SEED = "quantterm-acceptance-fixture-v1"
 HEADER = ("SYMBOL,SERIES,DATE1,PREV_CLOSE,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,LAST_PRICE,CLOSE_PRICE,"
-          "AVG_PRICE,TTL_TRD_QNTY,TURNOVER_LACS,NO_OF_TRADES,DELIV_QTY,DELIV_PER")
+          "AVG_PRICE,TTL_TRD_QNTY,TURNOVER_LACS,NO_OF_TRADES,DELIV_QTY,DELIV_PER,QT_PROVENANCE")
 
 
 def _rng(seed: str, symbol: str) -> random.Random:
@@ -110,12 +110,12 @@ def render_day(d: date, symbols: list[str], paths: dict, idx: int) -> str:
         trades = max(1, v // 150)
         dq = int(v * dp / 100)
         lines.append(f"{sym},EQ,{stamp},{prev:.2f},{o:.2f},{h:.2f},{l:.2f},{c:.2f},{c:.2f},"
-                     f"{avg:.2f},{v},{turnover:.2f},{trades},{dq},{dp:.2f}")
+                     f"{avg:.2f},{v},{turnover:.2f},{trades},{dq},{dp:.2f},ACCEPTANCE_FIXTURE")
     return "\n".join(lines) + "\n"
 
 
 INDEX_HEADER = ("Index Name,Index Date,Open Index Value,High Index Value,Low Index Value,Closing Index Value,"
-                "Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield")
+                "Points Change,Change(%),Volume,Turnover (Rs. Cr.),P/E,P/B,Div Yield,QT_PROVENANCE")
 #: index -> (beta to the fixture market, idiosyncratic daily vol, starting level)
 INDEX_SPECS = {
     "Nifty 50": (1.0, 0.0, 24000.0),
@@ -175,7 +175,7 @@ def render_index_day(d: date, idx_paths: dict, i: int) -> str:
         change = c - prev
         pct = change / prev * 100 if prev else 0.0
         lines.append(f"{name},{d.strftime('%d-%m-%Y')},{o:.2f},{h:.2f},{l:.2f},{c:.2f},{change:.2f},{pct:.2f},"
-                     f"0,0.00,-,-,-")
+                     f"0,0.00,-,-,-,ACCEPTANCE_FIXTURE")
     return "\n".join(lines) + "\n"
 
 
@@ -201,6 +201,9 @@ def generate(*, sessions: int, seed: str, last: date | None = None, env=None) ->
     bhav.mkdir(parents=True, exist_ok=True)
     marker = fixture_provenance.marker_path()
     existing = [p for p in bhav.glob("*.csv")]
+    if (bhav / "store_cache.pkl").exists() and not marker.exists():
+        raise SystemExit(f"REFUSED: {bhav} already holds an official store cache; fixture and official "
+                         "history never mix")
     if existing and not marker.exists():
         raise SystemExit(f"REFUSED: {bhav} already holds {len(existing)} archives without a fixture marker; "
                          "fixture and official history never mix")

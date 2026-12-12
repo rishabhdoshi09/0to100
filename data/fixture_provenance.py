@@ -42,11 +42,45 @@ def authorized(env: Mapping[str, str] | None = None) -> bool:
         e.get("QT_ACCEPTANCE_FIXTURE", "")).strip() == "1"
 
 
+#: in-band label carried by every fixture archive row (no official NSE archive has this column)
+INBAND_COLUMN = "QT_PROVENANCE"
+INBAND_VALUE = "ACCEPTANCE_FIXTURE"
+_INBAND_CACHE: dict[str, tuple[tuple, bool]] = {}
+
+
+def _newest_archive_is_fixture(folder: Path) -> bool:
+    """True when the newest archive in ``folder`` carries the in-band fixture column.
+
+    Cached on the folder's own (inode, mtime), so a scan's thousands of reads cost one stat each.
+    """
+    st = folder.stat()
+    key = (st.st_ino, st.st_mtime_ns)          # a directory's mtime moves when entries are added or removed
+    hit = _INBAND_CACHE.get(str(folder))
+    if hit and hit[0] == key:
+        return hit[1]
+    names = sorted(folder.glob("*.csv"), key=lambda q: q.stat().st_mtime)
+    found = False
+    if names:
+        with names[-1].open("r", encoding="latin-1") as fh:
+            found = INBAND_COLUMN in fh.readline().upper()
+    _INBAND_CACHE[str(folder)] = (key, found)
+    return found
+
+
 def is_fixture_runtime() -> bool:
+    """The marker file, or fixture archives themselves (review 12 Dec: deleting or failing to
+    copy the marker must not turn synthetic prices into "official" ones). Fails closed: a
+    runtime whose provenance cannot be read is treated as a fixture runtime."""
     try:
-        return marker_path().exists()
-    except OSError:
+        if marker_path().exists():
+            return True
+        for sub in ("bhav", "indices"):
+            folder = logs_path(sub)
+            if folder.is_dir() and _newest_archive_is_fixture(folder):
+                return True
         return False
+    except OSError:
+        return True
 
 
 def state(env: Mapping[str, str] | None = None) -> dict[str, Any]:

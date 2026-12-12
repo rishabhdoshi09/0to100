@@ -21,11 +21,10 @@ NSE = "https://nsearchives.nseindia.com/content/indices/ind_close_all_11122026.c
 #: run inside a child: 0 = the request was refused by the guard, 4 = it was not
 CHILD_REFUSES = textwrap.dedent(f"""
     import sys, requests
-    from data import egress_guard
     try:
         requests.get({NSE!r}, timeout=1)
-    except egress_guard.EgressPermissionBlocked:
-        sys.exit(0 if egress_guard.status()["installed"] else 3)
+    except requests.exceptions.ConnectionError as exc:
+        sys.exit(0 if type(exc).__name__ == "EgressPermissionBlocked" else 3)
     sys.exit(4)
 """)
 
@@ -131,3 +130,42 @@ def test_network_capable_children_install_the_guard_first():
     for path in (ROOT / "product" / "due_diligence" / "isolation.py", ROOT / "product" / "host_bootstrap.py"):
         at = _first_install_index(path, "_child_main")
         assert at is not None and at <= 3, path
+
+
+def test_a_child_that_cannot_install_the_guard_does_not_start(tmp_path):
+    # requests made unimportable: before the fix site.py printed "Error in sitecustomize" and the
+    # child ran unguarded with exit status 0.
+    broken = tmp_path / "broken"
+    broken.mkdir()
+    (broken / "requests.py").write_text("raise ImportError('requests unavailable in this test')\n")
+    env = _clean_env(PYTHONPATH=os.pathsep.join([str(ROOT / "data" / "_egress_site"), str(broken)]))
+    r = subprocess.run([sys.executable, "-c", "print('child ran')"], cwd=tmp_path, env=env, capture_output=True,
+                       text=True, timeout=60)
+    assert r.returncode == 70 and "child ran" not in r.stdout
+    assert "refusing to run unguarded" in r.stderr
+
+
+def test_a_child_with_its_own_data_module_keeps_it_and_is_still_guarded(tmp_path):
+    (tmp_path / "data.py").write_text("OWN = True\n")
+    code = textwrap.dedent(f"""
+        import sys, requests
+        import data
+        assert getattr(data, "OWN", False), data
+        try:
+            requests.get({NSE!r}, timeout=1)
+        except requests.exceptions.ConnectionError as exc:
+            sys.exit(0 if type(exc).__name__ == "EgressPermissionBlocked" else 5)
+        sys.exit(4)
+    """)
+    script = tmp_path / "child.py"
+    script.write_text(code)
+    env = _clean_env(PYTHONPATH=str(ROOT / "data" / "_egress_site"))
+    r = subprocess.run([sys.executable, str(script)], cwd=tmp_path, env=env, capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0, (r.returncode, r.stderr[-1200:])
+
+
+def test_the_site_hook_does_not_change_sys_path(tmp_path):
+    env = _clean_env(PYTHONPATH=str(ROOT / "data" / "_egress_site"))
+    r = subprocess.run([sys.executable, "-c", f"import sys; print({str(ROOT)!r} in sys.path)"], cwd=tmp_path, env=env,
+                       capture_output=True, text=True, timeout=60)
+    assert r.returncode == 0 and r.stdout.strip() == "False", r.stderr[-800:]

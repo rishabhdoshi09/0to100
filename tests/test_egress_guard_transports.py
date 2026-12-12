@@ -186,27 +186,52 @@ def test_default_mode_is_unchanged_for_unregistered_hosts():
 
 CURL_PROBE = """
     from curl_cffi import requests as curl
-    class Ok(http.server.BaseHTTPRequestHandler):
-        def do_GET(self):
-            if self.path == "/hop":
-                self.send_response(302); self.send_header("Location", "/final"); self.end_headers(); return
-            self.send_response(200); self.end_headers(); self.wfile.write(b"final")
+    from curl_cffi.requests import exceptions as CE
+    seen = []
+    class Srv(http.server.BaseHTTPRequestHandler):
+        def _go(self):
+            seen.append((self.command, self.path, self.headers.get("Authorization")))
+            if self.path.startswith("/hop"):
+                self.send_response(302); self.send_header("Location", "/final?q=v"); self.end_headers(); return
+            if self.path.startswith("/see"):
+                self.send_response(303); self.send_header("Location", "/final"); self.end_headers(); return
+            if self.path.startswith("/xhost"):
+                self.send_response(302); self.send_header("Location", OTHER + "/final"); self.end_headers(); return
+            self.send_response(200); self.end_headers()
+            if self.command != "HEAD":
+                self.wfile.write(b"final")
+        do_GET = do_HEAD = do_POST = _go
         def log_message(self, *a):
             pass
-    s2 = http.server.HTTPServer(("127.0.0.1", 0), Ok)
-    threading.Thread(target=s2.serve_forever, daemon=True).start()
+    s2 = http.server.HTTPServer(("127.0.0.1", 0), Srv)
+    s3 = http.server.HTTPServer(("127.0.0.1", 0), Srv)
+    for srv_ in (s2, s3):
+        threading.Thread(target=srv_.serve_forever, daemon=True).start()
     base = f"http://127.0.0.1:{s2.server_address[1]}"
+    OTHER = f"http://localhost:{s3.server_address[1]}"
     sess = curl.Session()
     out = {}
     try:
         sess.get(LOCAL, timeout=5)
-        out["to_nse"] = None
-    except Exception as e:
-        out["to_nse"] = type(e).__name__
-    r = sess.get(base + "/hop", timeout=5)
-    out["local_hop"] = [r.status_code, r.text]
-    r = sess.get(base + "/hop", timeout=5, allow_redirects=False)
-    out["no_follow"] = r.status_code
+    except CE.RequestException as e:                       # yfinance-style except clause
+        out["to_nse"] = [isinstance(e, egress_guard.EgressPermissionBlocked), "nse_web" in str(e)]
+    try:
+        curl.Session(base_url="https://www.nseindia.com").get("/api/quote", timeout=5)
+    except egress_guard.EgressPermissionBlocked:
+        out["base_url"] = "blocked"
+    try:
+        sess.get("https://www.nseindia.com./api/quote", timeout=5)
+    except egress_guard.EgressPermissionBlocked:
+        out["trailing_dot"] = "blocked"
+    seen.clear(); r = sess.get(base + "/hop", params={"x": "1"}, timeout=5)
+    out["local_hop"] = [r.status_code, r.text, seen[-1][1], len(getattr(r, "history", []) or [])]
+    out["no_follow"] = sess.get(base + "/hop", timeout=5, allow_redirects=False).status_code
+    out["session_no_follow"] = curl.Session(allow_redirects=False).get(base + "/hop", timeout=5).status_code
+    out["none_means_default"] = sess.get(base + "/hop", timeout=5, allow_redirects=None).status_code
+    seen.clear(); sess.head(base + "/see", timeout=5)
+    out["head_303"] = [m for m, _, _ in seen]
+    seen.clear(); sess.get(base + "/xhost", headers={"Authorization": "Bearer t"}, timeout=5)
+    out["auth"] = [a for _, _, a in seen]
     print(json.dumps(out))
 """
 
@@ -214,4 +239,9 @@ CURL_PROBE = """
 def test_curl_cffi_redirects_are_checked_hop_by_hop():
     pytest.importorskip("curl_cffi")
     out = _run(CURL_PROBE)
-    assert out == {"to_nse": "EgressPermissionBlocked", "local_hop": [200, "final"], "no_follow": 302}
+    assert out["to_nse"] == [True, True]
+    assert out["base_url"] == "blocked" and out["trailing_dot"] == "blocked"
+    assert out["local_hop"] == [200, "final", "/final?q=v", 1]          # params sent once, history kept
+    assert out["no_follow"] == 302 and out["session_no_follow"] == 302 and out["none_means_default"] == 200
+    assert out["head_303"] == ["HEAD", "HEAD"]
+    assert out["auth"] == ["Bearer t", None]                             # dropped when the host changes

@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: interactive-20261212
-lease_expires_utc: 2026-12-12T22:00:00Z
+lease_expires_utc: 2026-12-13T01:00:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -28,6 +28,15 @@ Refresh the lease on every push.
   urllib and the news fetcher's feedparser fallback (969b5cd); opt-in QT_EGRESS_STRICT for unregistered
   hosts (next commit). OPEN for the owner: 4 unregistered news RSS hosts in config.py and the US universe
   sources (en.wikipedia.org, www.nasdaqtrader.com) are reachable unless strict mode is on.
+- T6 Independent review (fresh agent) of 064753d..706da76: 8 findings, all confirmed ones fixed with tests
+  (curl redirect loop broke tests/test_egress_guard.py at 706da76 = the CI failure; two store accessors
+  served fixture data outside CI; provenance depended on one marker file; sitecustomize failed open and
+  hijacked `data`; trailing-dot hosts and curl base_url bypassed; curl redirect semantics; curl exception
+  types). Known, not fixed: python -I/-E/-S and empty-env children skip the site hook (entry points
+  install explicitly); authorized() trusts CI env variables; fixture lane can go stale if a run
+  straddles the next session's pre-open deadline (flake risk).
+  Process fix: local regression loops now check pytest exit codes (the repo's pytest config suppresses
+  the summary line, so a text match on "failed" missed failures).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).

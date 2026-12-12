@@ -139,7 +139,8 @@ SOURCES: tuple[SourceProfile, ...] = (
 
 def profile_for(url: str) -> SourceProfile | None:
     parts = urlsplit(url)
-    host, path = (parts.hostname or "").lower(), parts.path or "/"
+    # "www.nseindia.com." is the same host as "www.nseindia.com" (review 12 Dec: a trailing dot bypassed the registry)
+    host, path = (parts.hostname or "").lower().rstrip("."), parts.path or "/"
     best, strength = None, 0
     for p in SOURCES:
         s = p.matches(host, path)
