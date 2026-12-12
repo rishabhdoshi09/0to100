@@ -7,7 +7,16 @@ behaviour.
 """
 from __future__ import annotations
 
-from . import runtime as _core
+# Launcher boundary: `uvicorn api.app:app` (scripts/run_quantterm.sh, i.e. every
+# non-launchd start of run_quantterm_complete.sh, CI included) and the Emergent
+# adapter import this module. Install the source-permission egress guard before
+# any acquisition code is imported (12 Dec: it was missing here, so index
+# archives and Yahoo charts were requested while nse_web/yahoo are UNRESOLVED).
+from data import egress_guard as _egress_guard
+
+_egress_guard.install()
+
+from . import runtime as _core  # noqa: E402
 
 for _name in dir(_core):
     if not _name.startswith("__"):

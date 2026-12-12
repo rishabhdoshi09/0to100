@@ -148,3 +148,66 @@ def test_source_permissions_is_read_only(monkeypatch):
     client = TestClient(T.app)
     for method in ("post", "put", "delete"):
         assert getattr(client, method)("/api/source-permissions").status_code in (403, 404, 405)
+
+
+# ── Shell launchers (12 Dec) ────────────────────────────────────────────────────
+# host_supervisor is only the launchd path. On Linux, in CI and for any manual
+# start, run_quantterm_complete.sh -> run_quantterm.sh launches `uvicorn api.app:app`,
+# which installed no guard: a traced fixture run saw index-archive (nse_web) and
+# Yahoo chart requests leave that process. Every uvicorn target a shell launcher
+# starts must install the guard on import.
+
+#: modules a shell launcher may serve, each proven guarded below
+SHELL_GUARDED = {"api.app", "terminal_api", "report_api", "terminal_product_api_parallel"}
+
+
+def _shell_uvicorn_targets() -> set[str]:
+    import re
+
+    targets = set()
+    for path in list((ROOT / "scripts").glob("*.sh")) + [p for p in ROOT.glob("*.sh")]:
+        for m in re.finditer(r"uvicorn\s+([A-Za-z_][\w.]*):app", path.read_text(encoding="utf-8", errors="replace")):
+            targets.add(m.group(1))
+    return targets
+
+
+def test_every_shell_launched_api_module_is_classified():
+    targets = _shell_uvicorn_targets()
+    assert "api.app" in targets, "run_quantterm.sh no longer launches api.app: update this test"
+    assert targets <= SHELL_GUARDED, f"unclassified uvicorn targets: {sorted(targets - SHELL_GUARDED)}"
+
+
+@pytest.mark.parametrize("module", sorted(SHELL_GUARDED))
+def test_shell_launched_modules_install_the_guard_on_import(module):
+    rt = Path(os.environ.get("QT_RUNTIME_ROOT") or ROOT / "logs") / f"egress-guard-shell-{module}"
+    rt.mkdir(parents=True, exist_ok=True)
+    code = ("import sys, importlib; sys.path.insert(0, sys.argv[1])\n"
+            "importlib.import_module(sys.argv[2])\n"
+            "from data import egress_guard\n"
+            "import requests\n"
+            "try:\n"
+            "    requests.get('https://nsearchives.nseindia.com/content/indices/ind_close_all_11122026.csv', timeout=1)\n"
+            "except egress_guard.EgressPermissionBlocked:\n"
+            "    raise SystemExit(0 if egress_guard.status()['installed'] else 3)\n"
+            "raise SystemExit(4)\n")
+    env = {k: v for k, v in os.environ.items() if k != "QT_SOURCE_ALLOW"}
+    r = subprocess.run([sys.executable, "-c", code, str(ROOT), module], capture_output=True, text=True, timeout=300,
+                       env={**env, "QT_RUNTIME_ROOT": str(rt)}, cwd=ROOT)
+    assert r.returncode == 0, (r.returncode, r.stderr[-800:])
+
+
+def test_api_app_installs_the_guard_before_importing_the_runtime():
+    tree = ast.parse((ROOT / "api" / "app.py").read_text(encoding="utf-8"))
+    body = [s for s in tree.body if not (isinstance(s, ast.Expr) and isinstance(s.value, ast.Constant))]
+    at = _calls_install(body)
+    runtime_at = next(i for i, s in enumerate(body) if isinstance(s, ast.ImportFrom)
+                      and (s.module == "runtime" or any(a.name == "runtime" for a in s.names)))
+    assert at is not None and at < runtime_at
+
+
+def test_yahoo_cookie_and_consent_hosts_are_refused():
+    from data import source_permissions as SP
+
+    for url in ("https://fc.yahoo.com/", "https://guce.yahoo.com/consent", "https://consent.yahoo.com/v2/"):
+        ok, sid, status, _ = SP.decision(url)
+        assert (ok, sid) == (False, "yahoo_finance"), url

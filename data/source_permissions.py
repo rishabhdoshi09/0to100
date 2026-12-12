@@ -101,7 +101,9 @@ SOURCES: tuple[SourceProfile, ...] = (
         "google_finance", ("www.google.com", "google.com"), UNRESOLVED, ("intraday_quotes",),
         retention="not reviewed", use="not reviewed", cost="free", evidence="scrape fallback; terms not reviewed"),
     SourceProfile(
-        "yahoo_finance", ("query1.finance.yahoo.com", "query2.finance.yahoo.com", "finance.yahoo.com"),
+        "yahoo_finance", ("query1.finance.yahoo.com", "query2.finance.yahoo.com", "finance.yahoo.com",
+                          # yfinance's cookie/consent endpoints (seen 12 Dec from an unguarded process)
+                          "fc.yahoo.com", "guce.yahoo.com", "consent.yahoo.com"),
         UNRESOLVED, ("historical_prices", "intraday_quotes"),
         retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
     SourceProfile(
