@@ -1,0 +1,173 @@
+# Can QuantTerm discover alpha by itself? Architecture audit (12 Dec 2026)
+
+**Owner directive (12 Dec):** QuantTerm must be the researcher; Claude is the developer. The system should
+discover, formalise, test, remember and evolve hypotheses without recurring Claude sessions or owner prompts.
+It must reuse the existing architecture: no parallel system, no indicator stacking. Every generated strategy
+must pass data-integrity, statistical, out-of-sample and paper validation before it can execute. Protocols,
+the protected holdout and the live lock stay as they are.
+
+**Method:** code reading on `claude/integration-20261208` (02778a2e), plus read-only queries of the
+production stores on the host (12 Dec, 21:30–22:30 IST). Nothing was run or changed.
+
+## 0. Verdict
+
+**No. QuantTerm cannot discover alpha on its own today.** Its validation and safety machinery is
+institutional-grade. Its discovery machinery is a narrow tuner, and in production it is idle.
+
+- **It runs every day and has discovered nothing.**
+  - `research_cycle` has run 448 times: 224 ended EVIDENCE_ACQUISITION and 224 RETEST_WITH_MORE_DATA. It
+    produced 0 hypotheses.
+  - `learning_cycle` has run 442 times; the latest runs report 34 diagnostics and 0 paper trades.
+  - `tournament_cycle` has run 15 times and graded 0 decisions.
+- **Its research memory is empty.**
+  - `experiments.db`: 0 experiments (last written 26 Jul).
+  - `scientific_memory.db`: 0 beliefs (26 Jul).
+  - `auto_research/knowledge.json`: `{"families": {}}`.
+  - The December research (H-EAR-01, H-INS-01/02, E2, B1, 12-1 momentum, LOWVOL, 17 setups, the autopsy)
+    exists only in markdown. The system cannot see it, so it cannot avoid repeating it.
+- **Its vocabulary is closed.** Hypotheses can only be combinations of 35 hand-named blocks in 11 families, or
+  four risk parameters of existing strategies.
+- **One discovery path cannot discriminate (defect).** `auto_research.providers.backtest_evaluator(spec, split)`
+  ignores both arguments and returns the frozen EXP-006 momentum-breakout backtest for every candidate.
+  Every grammar-generated strategy receives identical evidence. The path is dormant in production, so no
+  wrong result has shipped.
+
+The binding gap is not validation. It is **generating hypotheses that carry new information**, and
+**running the generate → test → remember loop as a supervised job**, not as Claude-written scripts.
+
+## 1. Capability audit
+
+| Required capability | What exists | Production state | Gap |
+| --- | --- | --- | --- |
+| Discover unknown methodologies or anomalies | `strategy_studio/discovery.py` (budgeted grammar search; logs every attempt; multiple-testing burden, complexity penalty, simpler-baseline check); `autonomy/discovery_programme.py`, `frontier_discovery.py`, `outcome_discovery.py` (bounded preregistered information tests on an isolated Gauntlet snapshot) | Grammar search dormant, and its evaluator is defective (§0). Programme is hard-coded to 4 hypotheses with `BUDGET = 3`. Discovery is off on the desk (`QT_OUTCOME_DISCOVERY_CHECKPOINT` unset) | No open-ended search; no evaluator that scores what a candidate actually says |
+| Expand the vocabulary without supplied names | `strategy_studio/grammar.py`: 15 price, 8 participation, 6 context and 6 fundamentals blocks, 11 families. `generate()` takes the **first k** blocks of a family, not combinations | Static | No typed composition (operators over primitive fields); no way to admit new data fields |
+| Generate economically justified, testable hypotheses | `autonomy/hypotheses.py`: gap planner, hash de-duplication against scientific memory, version bump, "no LLM writes code". `research_loop._changes_for` | Mutates only `max_holding_days`, `turnover_cap`, `max_positions` and `regime_conditions` of existing paper strategies. Starved: under 10 forward trades means "acquire evidence" | Hypotheses come from paper P&L of strategies with no edge, never from economic mechanisms or new data. This is tuning, not discovery |
+| Identify missing data and information | `autonomy/evidence_acquisition.py`, `acquisition_planner.py`, `data/source_permissions.py` (source registry), `learning/features.py` (each feature declares source, permission and when it is knowable) | Evidence acquisition asks only for more paper samples. Data-gap reasoning (B1 needs acceptance data, PEAD needs first-release fundamentals, market-cap history is missing) lives in docs | No machine-readable data-needs ledger linking a blocked hypothesis to the dataset that would unblock it |
+| Translate methods into reproducible rules | `strategy_studio/spec.py` (`StrategySpec`, versioned, complexity), `core/evaluation_spec.py` (one rulebook), `research/preregistered/*.json` with frozen hashes, `feature_schema.py`, `feature_store.py` (immutable snapshots) | Works for hand-registered studies (XS8, H-INS) | Specs can only express grammar blocks. Cross-sectional scores (XS8, H-INS) are written by hand in Python |
+| Backtest and independently validate | `research/harness.py` (DSR, PSR, White's Reality Check, BH-FDR, Holm, PBO, purged/embargoed CV, block bootstrap, power, alpha/beta); `factor_eval.py` (overlap-robust primary test, quantile spreads, net portfolio, delisting stress); `overlap_inference.py`; `gauntlet/` (validator, ledger, freeze, registry); `alpha_ledger.py` (52 family-wise looks a year); `experiment_selection.py` (value of information); `research/prospective/shadow.py` (forward prediction ledger); `fullpanel.RESERVE_BOUNDARY` (holdout) | Strong and tested; used for every December study | **Keep as is.** Missing: one global trial counter that every generated candidate increments, so deflation (DSR, PBO) reflects the true search size |
+| Persistent memory, including negative results | `research/registry.py` (preregistration, champion/challenger), `scientific_memory.py` (beliefs, failed hypotheses, retirements), `evidence_graph.py` (provenance), `auto_research/knowledge.py` (family trust), `market_memory.py` | All empty in production | Nothing writes to them: the runners write JSON reports and markdown. No ingest of past results |
+| Evolve strategies on verified evidence | `product/evolution/*` (champion vs challenger PAPER tournament, immutable policy versions, promotion ladder); `product/challenger_learning.py` (L2 logistic, ordering-only, OBSERVING → SHADOW → PAPER_ACTIVE); `research/learning/models.py` and `evaluation.py` (registered models, bootstrap ensembles, conformal intervals, PBO) | 5 seeded equity challengers, unchanged since 9 Nov. All are re-weightings of the scanner score, whose inputs the autopsy shows carry no selection information. The learner influences 0 decisions | It evolves weights over a zero-information feature set. Evolution must operate over **validated** signals |
+| Run without Claude or the owner | `autonomy/supervisor.py` + `job_store.py` (durable, idempotent, restart-safe), `resource_governor.py`, schedules, Telegram | Desk operations are autonomous. **Research is not:** every heavy study runs from Claude-written launchd scripts | No supervised, resource-guarded, budgeted research job that runs search → validate → remember |
+
+## 2. Why nothing has been discovered (root causes)
+
+1. **Wrong hypothesis source.** The loop mines the forward paper P&L of strategies that have no edge, and changes
+   their holding period or turnover. That is "repeated optimisation of failed hypotheses" by construction.
+2. **Closed, technical vocabulary.** 35 named blocks, mostly chart-derived: the same information the autopsy
+   found empty (selection excess within ±0.1% of zero at 1–60 sessions against four benchmarks).
+3. **No discriminating evaluator.** The grammar path scores every candidate with the same backtest. The
+   discriminating engine (`factor_eval` and the harness) is used only by hand-written studies.
+4. **No memory.** The system cannot know that dividend-announcement drift FAILED (E2-D), that 12-1 momentum
+   was not significant, or that the 17 setups lose. A naive discovery engine would rediscover and re-spend
+   looks on all of them.
+5. **Research is outside the scheduler.** The supervisor owns desk jobs. Studies need a human-supervised
+   script, so research stops whenever Claude or the owner stops.
+
+## 3. Three engines and how they fit together
+
+The three are complementary. None should run alone.
+
+| Engine | What it is good at | What it must never do | Where it lives in QuantTerm |
+| --- | --- | --- | --- |
+| **Conventional ML** (regularised regression, gradient boosting, conformal) | Combining several features that are each validated; estimating expected excess return with honest uncertainty | Discover information from features that have none (E3: Ridge and LightGBM hurt); see untouched data during fitting | `research/learning/models.py` and `evaluation.py`; `product/challenger_learning.py` as the paper-ordering consumer |
+| **Evolutionary search** (mutation and recombination of typed rule expressions under a complexity cap) | Exploring a large, structured hypothesis space cheaply on a discovery partition | Run unbounded (every trial must be counted and deflated); validate its own output on the data it searched | `strategy_studio/discovery.py` (budget, attempt registry, complexity), extended to a typed expression grammar; fitness from `factor_eval` |
+| **LLM-assisted knowledge discovery** | Turning literature and economic reasoning into *mechanisms*: what information, why it should predict, with what sign and horizon, which dataset is needed; explaining and filing negative results | Write executable code, choose thresholds after seeing results, read outcome data or the holdout, approve anything | New thin adapter feeding `autonomy/hypotheses.py`: schema-validated hypothesis cards only. Optional: the loop works without it |
+
+**Composition.** The LLM proposes *where to look* and *why*. Evolutionary search explores *what exact rule*
+inside that neighbourhood. `factor_eval` and the harness decide *whether it is real*. ML only *combines*
+survivors. The Evolution Engine decides *which validated combination runs in paper*. The human decides
+*live*.
+
+## 4. The data reality
+
+| Sample | Status |
+| --- | --- |
+| 2010–2013 raw bhavcopy (`history-legacy-2010-2019`) | Held, **not admitted** as a panel (corporate-action quality must pass the validator) |
+| 2014–2017 outcomes | Being used tonight by XS8 stage A |
+| 2018 – Oct 2025 | **Consumed** by E3's stock studies, the walk-forward and the autopsy |
+| Nov 2025 – Nov 2026 | **Protected holdout**, reserved for XS8 stage C (one look) |
+| Dec 2026 onward | Fresh, forward only: prospective collector plus shadow ledger (Q5 failed on host outages; must restart) |
+
+**What this means:**
+- Almost all history is already consumed. Searching it can only **nominate** candidates.
+- Confirmation must come from:
+  - (a) 2010–2013, if it passes the validator;
+  - (b) forward shadow predictions, which accumulate at the market's pace;
+  - (c) the holdout, by frozen protocol only.
+- For a monthly-rebalanced signal with IC ≈ 0.03, two years of forward data give only about 27% power. The
+  search must therefore favour **large, economically motivated effects** and information the market prices
+  slowly. It cannot rely on mining marginal price patterns.
+- **Information available now (D2 confirmed):**
+  - delivery %;
+  - corporate actions;
+  - results dissemination timestamps;
+  - insider (PIT) disclosures, 2015–2019 plus the successor feed;
+  - bulk and block deals;
+  - price-band hits and index events;
+  - FII/DII context.
+- **Most valuable missing data:** point-in-time fundamentals and market-cap history. This needs a vendor; only
+  the owner can buy one.
+
+## 5. Target loop: every step reuses an existing module
+
+```
+hypothesis cards (LLM adapter, optional) ──┐
+scientific memory: what failed, what holds ─┼─> autonomy/hypotheses.py (gap planner, dedupe, versioning)
+data-needs ledger (source_permissions)  ────┘                 │
+                                                              v
+             typed expression grammar (strategy_studio/grammar.py + learning/features.py registry)
+                                                              │  evolutionary search, budgeted,
+                                                              v  every trial counted
+   discovery partition ── factor_eval information test, neutralised to simple baselines
+                          (market, size/liquidity, 12-1 momentum, sector, short-term reversal)
+                                                              │ survivors (deflated by total trials)
+                                                              v
+   economic gate ── factor_eval portfolio net of core.costs, turnover, capacity, delisting
+                    stress, drawdown, vs investable benchmarks (Nifty 50/500 ETF proxies, EW)
+                                                              │ experiment_selection: is a look worth it?
+                                                              v alpha_ledger: spend one look
+   confirmation ── 2010–2013 (if admitted) or prospective shadow ledger (forward, frozen spec hash)
+                                                              │
+                                                              v
+   registry + scientific_memory + evidence_graph (PASS and FAIL both written)
+                                                              │ validated signals only
+                                                              v
+   learning/models.py combines them → Evolution Engine paper tournament → graduation (human-only live)
+```
+
+Scheduled by the supervisor as one new job type (off-hours, guarded by `resource_governor` for AC power,
+swap, one heavy job at a time and a stop deadline before the session). This replaces Claude-written launchd
+queues.
+
+## 6. Simplify: what to stop doing
+
+- `research_loop._changes_for` parameter mutation of edgeless strategies: replace with the loop above.
+- The `backtest_evaluator` that returns EXP-006 for any spec: make it refuse (INVALID) until a real per-spec
+  evaluator exists.
+- Seeded evolution challengers that re-weight the scanner score: retire after tonight's learning result; re-seed
+  only from validated signals.
+- Chart setups stay as context features, not alpha sources (autopsy, 8 Dec).
+
+## 7. Phased plan (each phase ends with a test; no phase changes a gate)
+
+| Phase | Work | Acceptance |
+| --- | --- | --- |
+| P1 | Make memory real: ingest the December results register, the walk-forward, the autopsy, tonight's results and XS8 into `registry` + `scientific_memory` with hypothesis hashes; every runner writes there. Fix the evaluator defect (refuse) | Re-proposing E2-D or 12-1 momentum is refused as a duplicate; the evaluator returns INVALID for an arbitrary spec |
+| P2 | Typed expression grammar over panel primitives (fixed operator set, depth ≤ 3, PIT availability from the feature registry); global trial ledger; baseline neutralisation in `factor_eval` | Synthetic panels: planted signal PASS, noise FAIL at the deflated threshold, a baseline clone (12-1 momentum) rejected as non-incremental |
+| P3 | `DISCOVERY_SEARCH` supervisor job: budgeted nightly search on the discovery partition; survivors written to memory | Runs a full night on the host with no Claude session; resumes after restart; never runs in market hours |
+| P4 | Survivors auto-registered to the prospective shadow ledger (frozen spec hash); 2010–2013 admission through the validator | Shadow predictions are frozen before 09:15 on 5 consecutive sessions (Q5 restart) |
+| P5 | LLM hypothesis-card adapter (provider and cost: owner decision); schema-only output; no access to outcomes | A card with a mechanism, fields, sign and horizon maps onto the grammar or is filed as DATA_NEEDED |
+| P6 | ML combiner over validated features only; Evolution Engine policies re-seeded from validated signals | A policy can become CHAMPION only from forward paper evidence; graduation stays human-only |
+
+**Not built:** no new data source without permission, no live path, no change to any frozen protocol, holdout,
+look budget, the store-repair approval, or the BUY gate.
+
+## 8. Honest expectations
+
+- In its first months, the system's realistic output is a **machine-readable map of what does not work**, plus a
+  small number of forward-registered candidates.
+- With price, volume and event data only, the base rate of genuine net-of-cost edges in Indian cash equities is
+  low. Point-in-time fundamentals would raise it the most.
+- Confirmation of any candidate needs months of forward evidence.
+- The design's value: QuantTerm keeps searching, testing and remembering on its own, closes hypotheses
+  cheaply and honestly, and can only promote an idea through the same gates that rejected the setups.
