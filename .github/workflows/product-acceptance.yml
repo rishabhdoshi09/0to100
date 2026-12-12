@@ -359,6 +359,23 @@ jobs:
               assert not disallowed, f'Data refresh has non-F&O degradation: {disallowed}: {reason}'
           PY
 
+      - name: Prove the egress guard is fully active in the running stack
+        shell: bash
+        run: |
+          set -euo pipefail
+          curl -fsS --max-time 20 http://127.0.0.1:8765/api/source-permissions > logs/product/source_permissions.json
+          venv/bin/python - <<'PY'
+          import json, os
+          from pathlib import Path
+          p = json.loads(Path('logs/product/source_permissions.json').read_text(encoding='utf-8'))
+          g = p['guard']
+          for key in ('installed', 'redirects_guarded', 'urllib_guarded', 'children_inherit'):
+              assert g.get(key) is True, (key, g)
+          if os.environ['QT_ACCEPTANCE_LANE'] == 'fixture':
+              assert g.get('owner_overrides') == [], g
+          print(json.dumps(g, indent=2))
+          PY
+
       - name: Restart complete stack and prove durable recovery
         shell: bash
         run: |
@@ -493,6 +510,7 @@ jobs:
             frontend/test-results/
             logs/product/frontend_burnin.json
             logs/product/fixture_history.json
+            logs/product/source_permissions.json
 
 
   macos-runtime-smoke:
