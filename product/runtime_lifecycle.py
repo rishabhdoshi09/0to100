@@ -438,6 +438,9 @@ def inspect_runtime(*, api_serving: bool = True) -> dict[str, Any]:
             "available_session": history.get("available_session") or history.get("latest_date") or "",
             "expected_session": history.get("expected_latest_completed_session") or "",
             "reason_code": history.get("reason_code") or "",
+            # OFFICIAL, or FIXTURE in the CI acceptance lane (data/fixture_provenance.py)
+            "provenance": history.get("provenance") or "UNKNOWN",
+            "provenance_label": history.get("provenance_label") or "",
         },
         "resources": resources,
         **live_safety,

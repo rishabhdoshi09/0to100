@@ -248,6 +248,9 @@ def _download_day(d: date, retries: int = 2, *, verified_special: bool = False) 
             return True
         log.warning("bhav_existing_archive_invalid", day=str(d), path=str(path))
         return False
+    from data import fixture_provenance
+    if fixture_provenance.is_fixture_runtime():
+        return False          # a fixture runtime never mixes in real archives
     import requests
     url = _URL.format(d=d.strftime("%d%m%Y"))
     for attempt in range(retries + 1):
@@ -608,6 +611,8 @@ def build_store(days: int = DEFAULT_DAYS, progress=None, should_stop=None) -> in
     dropped and HistoryAcquisitionCancelled is raised; whatever reached disk
     stays there, because a partial history is still a real history.
     """
+    if _fixture_blocked():
+        return 0
     candidates = _trading_days_back(days)
 
     # Download whatever is missing on disk, bounded concurrency
@@ -802,10 +807,18 @@ def build_from_local() -> int:
     Historical Data Setup page), with NO network. Reuses the canonical parser/builder
     (`_full_build`) — this is a local-load entry point for the SAME store, not a parallel
     database. Returns the symbol count (0 if no usable files on disk)."""
+    if _fixture_blocked():
+        return 0
     available = _dates_on_disk()
     if not available:
         return 0
     return _full_build(available)
+
+
+def _fixture_blocked() -> bool:
+    """A runtime holding acceptance-fixture history, outside the authorised CI lane."""
+    from data import fixture_provenance
+    return fixture_provenance.is_fixture_runtime() and not fixture_provenance.authorized()
 
 
 # ── Corporate-action adjustment, applied ON READ ─────────────────────────────
@@ -848,6 +861,8 @@ def get_ohlcv(symbol: str, *, tradable_only: bool = True) -> Optional[pd.DataFra
     # lock could race that in-place write mid-copy — a torn read of
     # today's live-overlaid bar (e.g. new close, stale volume).
     sym = symbol.upper()
+    if _fixture_blocked():
+        return None              # synthetic acceptance history outside its CI lane
     with _lock:
         df = _store.get(sym)
         df = df.copy() if df is not None else None

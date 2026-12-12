@@ -91,9 +91,18 @@ def _snapshot(store) -> dict[str, Any]:
             or not dates
             or latest > dates[-1]
         )
+    from data import fixture_provenance
+    prov = fixture_provenance.state()
+    integrity = "INVALID" if invalid_session else "OK"
+    if prov["blocked"]:
+        # Synthetic acceptance history outside its authorised CI lane is never
+        # usable: not ready, whatever its size or dates.
+        integrity = fixture_provenance.OUTSIDE_CI
     return {
-        "ready": symbols > 0 and not invalid_session,
-        "session_integrity": "INVALID" if invalid_session else "OK",
+        "ready": symbols > 0 and not invalid_session and not prov["blocked"],
+        "session_integrity": integrity,
+        "provenance": prov["provenance"],
+        "provenance_label": prov.get("label", ""),
         "symbols": symbols,
         "sessions": sessions,
         "latest_date": latest.isoformat() if isinstance(latest, date) else str(latest or ""),
@@ -103,7 +112,7 @@ def _snapshot(store) -> dict[str, Any]:
         "cache_path": str(store._PKL),
         "bhavcopy_dir": str(store._BHAV_DIR),
         "minimum_sessions": int(store._MIN_DAYS),
-        "source": "official_nse_bhavcopy",
+        "source": "acceptance_fixture" if prov["fixture"] else "official_nse_bhavcopy",
     }
 
 

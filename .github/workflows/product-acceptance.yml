@@ -1,21 +1,42 @@
 name: Product Acceptance
 
+# Two lanes (D2, 12 Dec 2026):
+# * push / pull_request / dispatch run the FIXTURE lane: the full product on
+#   deterministic synthetic history (scripts/acceptance_fixture_history.py,
+#   labelled FIXTURE, unusable outside this CI lane). It proves mechanics only:
+#   bootstrap, scan, paper cycle, restart, live lock. It says nothing about
+#   market data or edge.
+# * Product Acceptance (real data) calls this file with lane=real. That lane
+#   stays BLOCKED until the owner decides D2 (see product-acceptance-real-data.yml).
 on:
   push:
     branches: ["**"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+    inputs:
+      lane:
+        type: string
+        required: true
+      source_allow:
+        type: string
+        required: false
+        default: ""
 
 concurrency:
-  group: product-acceptance-${{ github.workflow }}-${{ github.ref }}
+  group: product-acceptance-${{ github.workflow }}-${{ inputs.lane || 'fixture' }}-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:
   product-acceptance:
+    name: product-acceptance-${{ inputs.lane || 'fixture' }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
     env:
       EXPECTED_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+      QT_ACCEPTANCE_LANE: ${{ inputs.lane || 'fixture' }}
+      QT_ACCEPTANCE_FIXTURE: ${{ inputs.lane == 'real' && '0' || '1' }}
+      QT_SOURCE_ALLOW: ${{ inputs.lane == 'real' && inputs.source_allow || '' }}
       QT_NONINTERACTIVE: "1"
       QT_NO_BROWSER: "1"
       KITE_ACCESS_TOKEN: ""
@@ -60,6 +81,14 @@ jobs:
 
       - name: Prepare evidence directory
         run: mkdir -p logs/product
+
+      - name: Write labelled ACCEPTANCE FIXTURE history (fixture lane only)
+        if: env.QT_ACCEPTANCE_LANE == 'fixture'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python -m pip install --quiet -r requirements.txt
+          python scripts/acceptance_fixture_history.py --sessions 520 | tee logs/product/fixture_history.json
 
       - name: Start complete QuantTerm virtual environment
         shell: bash
@@ -301,6 +330,9 @@ jobs:
           payload=json.loads(path.read_text(encoding='utf-8'))
           assert payload.get('code_sha') == os.environ['EXPECTED_SHA'], (payload.get('code_sha'), os.environ['EXPECTED_SHA'])
           assert payload.get('verdict') == 'PRODUCT ACCEPTANCE PASS', payload.get('verdict_reason')
+          lane=os.environ['QT_ACCEPTANCE_LANE']
+          expected_provenance='FIXTURE' if lane=='fixture' else 'OFFICIAL'
+          assert payload.get('data_provenance') == expected_provenance, (lane, payload.get('data_provenance'))
           assert payload.get('live_lock_verified') is True
           assert payload.get('live_locked') is True
           assert payload.get('live_execution_authorized') is False
@@ -437,7 +469,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: product-acceptance-${{ github.run_id }}-${{ github.run_attempt }}
+          name: product-acceptance-${{ inputs.lane || 'fixture' }}-${{ github.run_id }}-${{ github.run_attempt }}
           if-no-files-found: warn
           retention-days: 30
           path: |
@@ -460,10 +492,12 @@ jobs:
             logs/product/restart_stack.log
             frontend/test-results/
             logs/product/frontend_burnin.json
+            logs/product/fixture_history.json
 
 
   macos-runtime-smoke:
     name: macos-intel-runtime-smoke
+    if: inputs.lane != 'real'
     runs-on: macos-15-intel
     timeout-minutes: 35
     env:

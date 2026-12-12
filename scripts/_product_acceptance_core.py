@@ -300,6 +300,13 @@ def product_acceptance_verdict(
     }
 
 
+def data_provenance(health: Mapping[str, Any] | None) -> str:
+    """FIXTURE, OFFICIAL or UNKNOWN, from the canonical health payload's history block."""
+    history = _as_dict(_as_dict(health).get("history"))
+    value = str(history.get("provenance") or "").strip().upper()
+    return value if value in {"FIXTURE", "OFFICIAL"} else "UNKNOWN"
+
+
 def _request_json(
     url: str,
     *,
@@ -1103,11 +1110,17 @@ def run(args: argparse.Namespace) -> int:
     ))
 
     verdict = product_acceptance_verdict(rows, live_locked=live_locked, live_lock_verified=live_lock_verified)
+    provenance = data_provenance(health)
     out = {
         "schema_version": 3,
         "generated_at": _now(),
         "code_sha": sha,
         "api": api,
+        "data_provenance": provenance,
+        "data_label": (
+            "ACCEPTANCE FIXTURE: synthetic history; proves product mechanics only, not market data or edge"
+            if provenance == "FIXTURE" else ""
+        ),
         "live_locked": live_locked,
         "live_lock_verified": live_lock_verified,
         "live_execution_authorized": live_execution_authorized,
@@ -1121,6 +1134,8 @@ def run(args: argparse.Namespace) -> int:
     print(f"\nWrote {dest}")
     for row in rows:
         print(f"  {row['status']:9} {row['feature']}: {row.get('blocker_reason') or row.get('freshness') or ''}")
+    if provenance == "FIXTURE":
+        print("\nDATA: ACCEPTANCE FIXTURE (synthetic history; mechanics only, not market data)")
     print(f"\n{verdict['verdict']}")
     print(verdict["reason"])
     return int(verdict["exit_code"])

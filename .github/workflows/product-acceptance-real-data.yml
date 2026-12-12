@@ -1,0 +1,61 @@
+name: Product Acceptance (real data)
+
+# Real-data acceptance: the full product on genuine, current NSE history that
+# the product acquires itself. It needs an EOD source the owner has permitted.
+# Until the owner records the D2 decision, this workflow FAILS with
+# BLOCKED_D2 on every push, so a green Product Acceptance (fixture lane) is
+# never mistaken for real-data acceptance.
+#
+# Only the owner can unblock it, with a repository variable:
+#   QT_D2_DECISION = APPROVED       (D2 decided: the held NSE archives / nse_web may be used)
+#   QT_D2_SOURCE_ALLOW = nse_web    (exact QT_SOURCE_ALLOW value for the CI job)
+# Setting these is the owner's D2 decision, not an engineering change.
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: product-acceptance-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  d2-gate:
+    name: d2-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      approved: ${{ steps.gate.outputs.approved }}
+    steps:
+      - id: gate
+        shell: bash
+        env:
+          DECISION: ${{ vars.QT_D2_DECISION }}
+          SOURCE_ALLOW: ${{ vars.QT_D2_SOURCE_ALLOW }}
+        run: |
+          set -euo pipefail
+          if [[ "${DECISION:-}" == "APPROVED" && -n "${SOURCE_ALLOW:-}" ]]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+            echo "D2 recorded APPROVED by the owner; running real-data acceptance with QT_SOURCE_ALLOW=${SOURCE_ALLOW}"
+          else
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Product Acceptance (real data): BLOCKED_D2"
+              echo
+              echo "No permitted EOD source. \`nse_web\` is UNRESOLVED in data/source_permissions.py and the"
+              echo "egress guard refuses it, so a clean runner cannot acquire official history."
+              echo "The fixture lane (workflow 'Product Acceptance') proves mechanics only, on labelled synthetic data."
+              echo "Unblock: the owner decides D2 and sets repository variables QT_D2_DECISION=APPROVED and QT_D2_SOURCE_ALLOW."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=BLOCKED_D2::Real-data acceptance is blocked until the owner decides D2 (no permitted EOD source)."
+            exit 1
+          fi
+
+  real-data:
+    needs: d2-gate
+    if: needs.d2-gate.outputs.approved == 'true'
+    uses: ./.github/workflows/product-acceptance.yml
+    with:
+      lane: real
+      source_allow: ${{ vars.QT_D2_SOURCE_ALLOW }}

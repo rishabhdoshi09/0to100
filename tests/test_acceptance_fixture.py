@@ -1,0 +1,134 @@
+"""Product Acceptance fixture lane: synthetic history is usable only in its CI lane.
+
+Every case runs in a fresh interpreter with its own QT_RUNTIME_ROOT, because the
+store resolves its paths at import time.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+GEN = ROOT / "scripts" / "acceptance_fixture_history.py"
+LAST = "2026-12-11"
+
+
+def _env(runtime: Path, **extra: str) -> dict:
+    env = {k: v for k, v in os.environ.items()
+           if k not in {"GITHUB_ACTIONS", "QT_ACCEPTANCE_FIXTURE", "QT_FIXTURE_LOCAL_TEST", "QT_RUNTIME_ROOT"}}
+    env["QT_RUNTIME_ROOT"] = str(runtime)
+    env["PYTHONPATH"] = str(ROOT)
+    env.update(extra)
+    return env
+
+
+def _gen(runtime: Path, *, sessions: int = 80, seed: str | None = None, **extra: str):
+    args = [sys.executable, str(GEN), "--sessions", str(sessions), "--last", LAST]
+    if seed:
+        args += ["--seed", seed]
+    return subprocess.run(args, cwd=ROOT, env=_env(runtime, **extra), capture_output=True, text=True, timeout=120)
+
+
+def _probe(runtime: Path, code: str, **extra: str) -> dict:
+    out = subprocess.run([sys.executable, "-c", code], cwd=ROOT, env=_env(runtime, **extra),
+                         capture_output=True, text=True, timeout=120)
+    assert out.returncode == 0, out.stderr[-2000:]
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+STATUS = """
+import json
+from data import bhavcopy_runtime as br, bhavcopy_store as bs
+built = bs.build_from_local()
+st = br.status()
+df = bs.get_ohlcv("RELIANCE")
+print(json.dumps({"built": built, "ready": st["ready"], "integrity": st["session_integrity"],
+                  "provenance": st["provenance"], "source": st["source"], "latest": st["latest_date"],
+                  "sessions": st["sessions"], "ohlcv_rows": 0 if df is None else len(df)}))
+"""
+
+CI = {"GITHUB_ACTIONS": "true", "QT_ACCEPTANCE_FIXTURE": "1"}
+
+
+def test_generator_refuses_outside_ci(tmp_path):
+    res = _gen(tmp_path)
+    assert res.returncode != 0
+    assert "REFUSED" in (res.stdout + res.stderr)
+    assert not (tmp_path / "logs" / "bhav").exists() or not list((tmp_path / "logs" / "bhav").glob("*.csv"))
+    # opting in on one variable is not enough
+    assert _gen(tmp_path, GITHUB_ACTIONS="true").returncode != 0
+    assert _gen(tmp_path, QT_ACCEPTANCE_FIXTURE="1").returncode != 0
+
+
+def test_generator_is_deterministic_and_labelled(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    ra, rb = _gen(a, **CI), _gen(b, **CI)
+    assert ra.returncode == 0 and rb.returncode == 0, ra.stderr
+    ja, jb = json.loads(ra.stdout), json.loads(rb.stdout)
+    assert ja["sha256"] == jb["sha256"]
+    assert ja["sessions"] == 80 and ja["last"] == LAST
+    assert "not market data" in ja["label"]
+    other = _gen(tmp_path / "c", seed="another-seed", **CI)
+    assert json.loads(other.stdout)["sha256"] != ja["sha256"]
+    marker = json.loads((a / "logs" / "FIXTURE_PROVENANCE.json").read_text())
+    assert marker["provenance"] == "FIXTURE" and "not market data" in marker["label"]
+
+
+def test_generator_never_mixes_with_official_archives(tmp_path):
+    bhav = tmp_path / "logs" / "bhav"
+    bhav.mkdir(parents=True)
+    (bhav / "10122026.csv").write_text("SYMBOL,SERIES,DATE1,CLOSE_PRICE,TTL_TRD_QNTY\n")
+    res = _gen(tmp_path, **CI)
+    assert res.returncode != 0 and "never mix" in (res.stdout + res.stderr)
+    assert not (tmp_path / "logs" / "FIXTURE_PROVENANCE.json").exists()
+
+
+def test_fixture_history_is_unusable_outside_the_ci_lane(tmp_path):
+    assert _gen(tmp_path, QT_FIXTURE_LOCAL_TEST="1").returncode == 0
+    p = _probe(tmp_path, STATUS)
+    assert p["ready"] is False
+    assert p["integrity"] == "FIXTURE_OUTSIDE_CI"
+    assert p["provenance"] == "FIXTURE" and p["source"] == "acceptance_fixture"
+    assert p["built"] == 0 and p["ohlcv_rows"] == 0
+
+
+def test_fixture_history_is_current_and_labelled_inside_the_ci_lane(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    p = _probe(tmp_path, STATUS, **CI)
+    assert p["ready"] is True and p["integrity"] == "OK"
+    assert p["provenance"] == "FIXTURE" and p["source"] == "acceptance_fixture"
+    assert p["latest"] == LAST and p["sessions"] == 80 and p["ohlcv_rows"] == 80
+
+
+def test_official_runtime_is_unchanged(tmp_path):
+    p = _probe(tmp_path, """
+import json
+from data import bhavcopy_runtime as br
+st = br.status()
+print(json.dumps({"provenance": st["provenance"], "source": st["source"], "ready": st["ready"]}))
+""", **CI)
+    assert p == {"provenance": "OFFICIAL", "source": "official_nse_bhavcopy", "ready": False}
+
+
+def test_fixture_runtime_never_downloads(tmp_path):
+    assert _gen(tmp_path, **CI).returncode == 0
+    p = _probe(tmp_path, """
+import json, sys, types
+from datetime import date
+calls = []
+fake = types.ModuleType("requests")
+def get(*a, **k):
+    calls.append(a)
+    raise AssertionError("network")
+fake.get = get
+sys.modules["requests"] = fake
+from data import bhavcopy_store as bs
+ok = bs._download_day(date(2026, 12, 14))   # a Monday not in the fixture
+print(json.dumps({"ok": ok, "calls": len(calls)}))
+""", **CI)
+    assert p == {"ok": False, "calls": 0}
