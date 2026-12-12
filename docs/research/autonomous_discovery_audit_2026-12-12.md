@@ -299,13 +299,13 @@ Every module records which strategy, which version and which information it acte
 | State | Meaning | Treatment |
 | --- | --- | --- |
 | OBSERVED | Measured, as of the decision time (for example, earnings growth = 0%) | Used |
-| UNKNOWN | Not available from any permitted source | Not a number. An optional feature reduces evidence; a required feature refuses |
+| UNKNOWN | Not available from any permitted source | Not a number. **Required** feature: the decision refuses. **Optional** feature: no fixed penalty. Its effect on confidence is estimated from historical evidence and model calibration (missingness is an explicit input and conditional performance is measured) |
 | STALE | Available but older than the feature's freshness limit | As UNKNOWN, with the age recorded |
 | UNRELIABLE | Sources contradict, or the value fails validation | As UNKNOWN, with the conflict recorded |
 | NOT_YET_AVAILABLE | Not published by the decision time (for example, results not yet out) | As UNKNOWN. Never back-filled later (look-ahead) |
 
 Acceptance (P0/P1):
-- fixtures in which each state changes the decision path as above;
+- fixtures in which each state changes the decision path as above (owner 13 Dec: a required feature that is unavailable blocks; an optional one carries no fixed confidence rule);
 - `cs_rank` / `matrix()` no longer place UNKNOWN at the centre or at 0.0;
 - missingness rates are reported per feature and per cohort.
 
