@@ -37,6 +37,7 @@ logs/
 *.json
 !docs/issue92_live_dod_proof.json
 !tests/fixtures/opportunities/*.json
+!docs/research/knowledge_catalogue/catalogue_v1.json
 .quantterm_runtime_root
 
 # ── IDE ───────────────────────────────────────────────────────────────────────
