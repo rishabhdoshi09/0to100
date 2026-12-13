@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyQvCf1asgF4fcHsiew
-lease_expires_utc: 2026-12-13T15:25:00Z
+lease_expires_utc: 2026-12-13T16:05:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -105,6 +105,20 @@ Refresh the lease on every push.
   child without the exported site hook (as ops_supervisor runs the ledger: PYTHONPATH = frozen checkout only). Under opt-in QT_EGRESS_STRICT=1 the RSS-fallback hermeticity test
   is refused earlier (expected; CI does not set strict). Every commit touching these files changes the shadow
   ledger's code identity for future checkouts; frozen ledgers are unaffected.
+- T11 httpx-family transports unguarded (found 13 Dec by listing third-party imports and the network clients they
+  bring): httpx is installed with every desk (anthropic, qdrant) and recent openai releases transport through httpx2,
+  pydantic's fork. With the guard installed, httpx.get of an nsearchives.nseindia.com URL reached the connection pool
+  (FIXTURE stub, no network), as did an unregistered host under QT_EGRESS_STRICT=1. Fixed: the guard wraps
+  HTTPTransport.handle_request and AsyncHTTPTransport.handle_async_request of httpx and httpx2 (every hop, redirects
+  included); refusals are EgressPermissionBlocked and that module's ConnectError; status() reports httpx_guarded.
+  Pinned by tests/test_egress_guard_httpx.py (both modules, sync/async/redirect/strict/override/children via the site
+  hook, openai SDK path, negative control without the guard); 13 of its cases failed before the fix. Cost: `import
+  data` now imports httpx (~33 ms). Disclosure: while writing the openai test, its first version stubbed httpcore only;
+  two runs each sent one connection attempt for www.nseindia.com (openai used httpcore2), which the sandbox egress
+  proxy refused (HTTP 403 connect_rejected; nothing reached NSE, no data). Checked and already covered: cloudscraper
+  (fundamentals/screener_deep.py) goes through requests.Session (refused, negative control reaches the adapter);
+  nsepython (options/analytics.py, not in requirements) uses curl_cffi. Not covered, no QuantTerm caller: direct
+  urllib3/http.client/socket use and websockets (KiteTicker: kite_api, permitted).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).

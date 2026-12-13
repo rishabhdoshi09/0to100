@@ -3,7 +3,8 @@
 ``data.source_permissions`` records which providers may be collected automatically,
 but 30+ acquisition modules call ``requests`` directly, so the registry was advisory:
 an Emergent preview pod downloaded NSE bhavcopies while ``nse_web`` was UNRESOLVED
-(owner decision D2 pending). Installing this guard makes every ``requests`` call to a
+(owner decision D2 pending). Installing this guard makes every
+``requests``, urllib, curl_cffi and httpx/httpx2 request (each redirect hop included) to a
 registered, not-permitted source fail closed as a transport error, which existing
 callers already treat as "data unavailable" (never fabricated). Hosts outside the
 registry are untouched. The owner re-enables a source with ``QT_SOURCE_ALLOW``.
@@ -24,6 +25,7 @@ _ORIGINAL = None
 _SEND_ORIGINAL = None
 _URLLIB_ORIGINAL = None
 _CURL_ORIGINAL = None
+_HTTPX_GUARDED: dict = {}     # httpx-family module name -> its refusal class, filled at install()
 BLOCKED: dict[str, int] = {}
 
 
@@ -175,6 +177,56 @@ def _curl_guarded(self, method, url, *args, **kwargs):
     return resp
 
 
+#: httpx-family clients: httpx (anthropic, qdrant) and httpx2, pydantic's fork that openai's SDK transports through
+_HTTPX_MODULES = ("httpx", "httpx2")
+
+
+def _httpx_wrappers(original, async_original, blocked):
+    """Wrappers for one httpx-family module's network transports, which carry every hop, redirects included
+    (13 Dec: httpx and httpx2 reached their connection pools for an nse_web URL with the guard installed)."""
+
+    def handle_request(self, request):
+        _check(getattr(request, "url", ""), blocked)
+        return original(self, request)
+
+    async def handle_async_request(self, request):
+        _check(getattr(request, "url", ""), blocked)
+        return await async_original(self, request)
+
+    return handle_request, handle_async_request
+
+
+def _httpx_blocked_class(mod):
+    """Refusals on an httpx-family path are also that module's ``ConnectError``, so its callers (and the
+    SDKs that map it to their own connection errors) keep handling them."""
+
+    class HttpxEgressPermissionBlocked(EgressPermissionBlocked, mod.ConnectError):
+        def __init__(self, message, *args, **kwargs):
+            EgressPermissionBlocked.__init__(self, message, *args, **kwargs)
+            self._request = None
+
+    HttpxEgressPermissionBlocked.__module__ = __name__
+    return HttpxEgressPermissionBlocked
+
+
+def _install_httpx() -> None:
+    """Called under _LOCK. Idempotent per module: each transport method is wrapped once."""
+    import importlib
+
+    for name in _HTTPX_MODULES:
+        if name in _HTTPX_GUARDED:
+            continue
+        try:
+            mod = importlib.import_module(name)
+            sync_t, async_t = mod.HTTPTransport, mod.AsyncHTTPTransport
+            blocked = _httpx_blocked_class(mod)
+        except Exception:
+            continue                           # not installed (or not httpx-shaped): nothing to guard
+        sync_w, async_w = _httpx_wrappers(sync_t.handle_request, async_t.handle_async_request, blocked)
+        sync_t.handle_request, async_t.handle_async_request = sync_w, async_w
+        _HTTPX_GUARDED[name] = blocked
+
+
 #: start-up hook that installs the guard in every child interpreter (sitecustomize.py)
 SITE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_egress_site")
 
@@ -231,6 +283,7 @@ def install() -> bool:
         if curl_requests is not None and _CURL_ORIGINAL is None:
             _CURL_ORIGINAL = curl_requests.Session.request
             curl_requests.Session.request = _curl_guarded
+        _install_httpx()                       # openai/anthropic/qdrant SDKs transport through httpx/httpx2
     return True
 
 
@@ -238,6 +291,7 @@ def status() -> dict:
     with _LOCK:
         return {"installed": _ORIGINAL is not None, "redirects_guarded": _SEND_ORIGINAL is not None,
                 "urllib_guarded": _URLLIB_ORIGINAL is not None, "curl_cffi_guarded": _CURL_ORIGINAL is not None,
+                "httpx_guarded": sorted(_HTTPX_GUARDED),
                 "children_inherit": SITE_DIR in os.environ.get("PYTHONPATH", "").split(os.pathsep),
                 "strict_unknown_hosts": strict(),
                 "blocked_requests": dict(BLOCKED),
