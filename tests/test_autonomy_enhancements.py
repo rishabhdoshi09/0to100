@@ -13,6 +13,7 @@ from research.auto_research.scheduler import AutoResearchBrain
 from research.auto_research.knowledge import Knowledge
 from research.strategy_studio import discovery as DISC
 from research.strategy_studio import spec as S
+from research.strategy_studio.semantics import SEMANTICS_VERSION
 
 
 GREEN = {"color": "green", "can_run": True}
@@ -131,8 +132,10 @@ class TestPersistence:
     def test_manager_save_load_journal_and_book(self, tmp_path):
         m = PaperAutonomyManager(engaged=True, realistic=False)
         m.deploy(_spec("STR-P"), _eval(None, None), GREEN, cycle=1)
+        spec = m.strategies["STR-P"].spec
         m.trade_day([{"strategy_id": "STR-P", "symbol": "A", "entry": 100, "stop": 90,
-                      "target": 120, "max_hold": 5}], {"A": (121, 101, 120)}, "d1")
+                      "target": 120, "max_hold": 5, "strategy_hash": spec.config_hash(),
+                      "semantics_version": SEMANTICS_VERSION}], {"A": (121, 101, 120)}, "d1")
         p = tmp_path / "paper.json"
         m.save(p)
         m2 = PaperAutonomyManager(realistic=False)
@@ -144,7 +147,9 @@ class TestPersistence:
         p = tmp_path / "paper.json"
         b1 = AutoResearchBrain(evaluate_fn=_eval, dataset_status_fn=lambda: GREEN,
                                signal_fn=lambda ps, d: [{"symbol": "A", "entry": 100,
-                                   "stop": 90, "target": 120, "max_hold": 5}],
+                                   "stop": 90, "target": 120, "max_hold": 5,
+                                   "strategy_hash": ps.spec.config_hash(),
+                                   "semantics_version": SEMANTICS_VERSION}],
                                bars_fn=lambda d: {"A": (121, 101, 120)},
                                knowledge=Knowledge(tmp_path / "k.json"), paper_state_path=p)
         b1.engage_paper_autonomy()

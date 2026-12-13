@@ -73,16 +73,116 @@ def ensure_production_paper_pipeline() -> bool:
 
 # ── backtest (in-sample evidence from real history) ──────────────────────────────
 
-def backtest_evaluator(spec, split: str) -> EvidenceReport:
-    """FAIL CLOSED (P0, 13 Dec 2026). The former body ran the frozen EXP-006 momentum backtest for
-    EVERY candidate, ignoring both `spec` and `split`, so every grammar candidate received identical
-    evidence. Until a per-spec evaluator built on the canonical semantics replaces it, this returns
-    an invalid report: no candidate can pass, and nothing is presented as evidence."""
+_PROVIDER_CACHE: dict = {}
+VALIDATION_CRITERIA = {"n_trades": {">=": 30}, "net_expectancy_R": {">": 0},
+                       "p_value": {"<": 0.05}, "verified": {"==": 1}}
+
+
+def research_provider():
+    """The pinned, verified research snapshot (SnapshotBarProvider) or None. Cached per snapshot."""
+    try:
+        from research.intelligence.data.provider import SnapshotBarProvider
+        from research.intelligence.data.snapshot_store import SnapshotStore
+        from core.runtime_paths import logs_path
+        store = SnapshotStore(logs_path("snapshots"))
+        sid = store.get_active_snapshot()
+        if not sid:
+            return None
+        if sid not in _PROVIDER_CACHE:
+            snap = store.open_snapshot(sid)                # verifies before opening
+            if snap is None:
+                return None
+            _PROVIDER_CACHE.clear()
+            _PROVIDER_CACHE[sid] = SnapshotBarProvider(snap)
+        return _PROVIDER_CACHE[sid]
+    except Exception:
+        return None
+
+
+def _invalid_report(reason: str) -> EvidenceReport:
     import logging
-    logging.getLogger(__name__).warning(
-        "backtest_evaluator refused: no per-spec evaluator (spec=%s split=%s)",
-        getattr(spec, "strategy_id", "?"), split)
+    logging.getLogger(__name__).warning("backtest_evaluator refused: %s", reason)
     return EvidenceReport(invalid_data=True, is_synthetic=False, verdict="INCONCLUSIVE")
+
+
+def backtest_evaluator(spec, split: str, *, provider=None, registry=None) -> EvidenceReport:
+    """Canonical per-spec evidence (P0 gap 1): the spec's OWN rules on a REGISTERED split, gated,
+    pre-registered, evaluated and independently verified before anything counts as evidence.
+
+    1. split: development or validation only; the untouched test (reserved holdout) and unknown
+       splits are refused by the canonical evaluator;
+    2. settled-hypothesis gate: the idea, its dataset lineage and period must not already be
+       settled, and a validation (CONFIRMATORY) look needs data its idea never consumed;
+    3. a validation look is pre-registered in the Experiment Registry BEFORE it is computed, and
+       spent once: a second look at the same definition is refused;
+    4. evaluate (canonical semantics + realistic PaperBook) → verify (independent recomputation);
+       an unverified evaluation is invalid evidence, and the registered look records the failure.
+    Without a pinned research snapshot it returns invalid (no data), never a fabricated report."""
+    from research.auto_research import canonical_evaluator as CE
+    from research.auto_research import evidence_verifier as VER
+    from research.knowledge_ledger import gate as GATE
+    if split not in CE.SPLITS:
+        return CE.evaluate(spec, split, None).report          # refusal: unknown / protected split
+    ok, why = CE.SEM.check_spec(spec)
+    if not ok:
+        return _invalid_report(f"{getattr(spec, 'strategy_id', '?')} not executable: {why}")
+    prov = provider if provider is not None else research_provider()
+    if prov is None:
+        return _invalid_report("no pinned research snapshot")
+    proposal = GATE.spec_proposal(spec, split=split, snapshot_id=str(getattr(prov, "snapshot_id", "")))
+    decision = GATE.check(proposal)
+    if not decision.allowed:
+        return _invalid_report(f"{spec.strategy_id} on {split}: {decision.code}: "
+                               + "; ".join(decision.reasons))
+    reg = registry
+    if reg is None:
+        from research import registry as reg
+    hid = None
+    if proposal.stage == GATE.CONFIRMATORY:
+        window = {"stage": "CONFIRMATORY", "gate": proposal.as_dict(), "split": split,
+                  "splits_hash": CE.splits_hash(), "evaluator_version": CE.EVALUATOR_VERSION,
+                  "semantics_version": CE.SEM.SEMANTICS_VERSION}
+        try:
+            hid = reg.register_hypothesis(f"Validation · {spec.strategy_id}", VALIDATION_CRITERIA,
+                                          window, description=str(getattr(spec, "name", "")),
+                                          code_hash=spec.config_hash())
+        except GATE.SettledHypothesis as exc:
+            return _invalid_report(str(exc))
+        row = reg.get_experiment(hid) or {}
+        if row.get("result"):
+            return _invalid_report(f"validation look for {spec.strategy_id} already spent ({hid})")
+    evaluation = CE.evaluate(spec, split, prov)
+    verification = VER.verify(spec, evaluation, prov)
+    report = evaluation.report
+    if not verification.ok:
+        report = _invalid_report(f"{spec.strategy_id} on {split} failed verification: "
+                                 + "; ".join(verification.mismatches[:3]))
+    if hid is not None:
+        metrics = {"n_trades": evaluation.report.n_trades,
+                   "net_expectancy_R": evaluation.report.net_expectancy_R,
+                   "p_value": evaluation.report.p_value,
+                   "verified": 1 if verification.ok else 0,
+                   "provenance": evaluation.provenance(),
+                   "verification": verification.as_dict()}
+        reg.record_result(hid, metrics)
+    _archive(spec, split, evaluation, verification)
+    return report
+
+
+def _archive(spec, split, evaluation, verification) -> None:
+    """Keep the full ledger of every evaluation (private runtime store), best-effort."""
+    try:
+        import json
+        d = logs_dir() / "research" / "evaluations"
+        d.mkdir(parents=True, exist_ok=True)
+        prov = evaluation.provenance()
+        name = f"{spec.strategy_id}_{split}_{prov['ledger_sha256'][:12]}.json"
+        (d / name).write_text(json.dumps({
+            "provenance": prov, "report": evaluation.report.as_dict(),
+            "verification": verification.as_dict(), "signals": evaluation.signals,
+            "trades": evaluation.trades}, sort_keys=True, default=str))
+    except Exception:
+        pass
 
 
 def _universe(provider) -> list:
@@ -162,13 +262,40 @@ def current_regime() -> str:
     return "RISK_ON"
 
 
-def signals_for(paper_strategy, date: str) -> list:
-    """FAIL CLOSED (P0, 13 Dec 2026). The former body returned EVERY scanner result for ANY paper
-    strategy, ignoring its rules and the requested date. Paper entries for a researched strategy
-    come only from the canonical semantics (research/intelligence/strategy_runtime.py), so this
-    legacy hook emits nothing rather than trade the scanner under a strategy's name."""
+def signals_for(paper_strategy, date: str, *, provider=None) -> list:
+    """Paper entries for a researched strategy on `date`, from its OWN rules (P0 gap 1).
+
+    Canonical semantics on the pinned research snapshot, point-in-time: only symbols with a bar ON
+    `date` are in the universe, and a snapshot whose latest session is not `date` is stale, so it
+    returns nothing rather than trade yesterday's setup. Every signal is verified against the spec
+    (hash + semantics version) before it leaves. A refused spec returns nothing, with the reason
+    logged. Never reads scanner results."""
     import logging
-    logging.getLogger(__name__).warning(
-        "signals_for refused: legacy scanner hook disabled (strategy=%s date=%s)",
-        getattr(getattr(paper_strategy, "spec", None), "strategy_id", "?"), date)
-    return []
+    log = logging.getLogger(__name__)
+    from research.intelligence import strategy_runtime as RT
+    spec = getattr(paper_strategy, "spec", paper_strategy)
+    prov = provider if provider is not None else research_provider()
+    if prov is None:
+        return []
+    day = str(date)[:10]
+    latest = prov.latest_available_date()
+    if latest != day:
+        log.warning("signals_for %s: snapshot latest session %s is not %s (stale) - no entries",
+                    getattr(spec, "strategy_id", "?"), latest, day)
+        return []
+    universe = {s: prov.bars(s, day) for s in prov.universe(day)}
+    if not universe:
+        return []
+    try:
+        bench = prov.benchmark(day)
+    except Exception:
+        bench = None
+    try:
+        fired = RT.signals(spec, day, universe, benchmark=bench)
+        for sig in fired:
+            RT.verify_signal(spec, sig)
+    except RT.UnsupportedStrategy as exc:
+        log.warning("signals_for %s refused (%s): %s", getattr(spec, "strategy_id", "?"),
+                    exc.code, exc)
+        return []
+    return fired

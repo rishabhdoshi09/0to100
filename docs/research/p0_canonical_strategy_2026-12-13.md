@@ -24,7 +24,7 @@ old code until the owner decides on a deploy.
 | `runtime/autonomous_loop.py` | Executability is decided by the rules. A refusal is recorded with its reason (`STRATEGY_RUNTIME_UNSUPPORTED`), never swallowed. Every signal is verified against its spec before use |
 | `runtime/context_builder.py`, `registry.py`, `data/snapshot.py` | Readiness, registration and snapshot support follow the spec's rules (warm-up from `required_history`) |
 | `auto_research/scheduler.py` | The in-sample backtest uses the spec's own rules. The cache key includes the semantics version, so evidence made by the retired adapters is never reused (it stays on disk) |
-| `auto_research/providers.py` | `backtest_evaluator` and `signals_for` **fail closed** (invalid report / no entries) until a per-spec evaluator exists |
+| `auto_research/providers.py` | First **failed closed** (`fa80d4e3`). Now replaced by the canonical per-spec evaluator on registered splits, with independent verification and canonical `signals_for`: see `p0_p1_acceptance_gaps_2026-12-13.md` (gap 1) |
 | `strategy_studio/discovery.py` | `generate()` samples which blocks, instead of a fixed prefix |
 
 ## Acceptance evidence
@@ -78,6 +78,16 @@ Under P0 these records cannot be reused:
 
 `signals_for` was never reachable in the canonical stack (`start_worker=False`). `backtest_evaluator` produced no
 production evidence (`auto_research/knowledge.json` and `experiments.db` are empty).
+
+## Acceptance gaps closed after review
+
+The independent review of `fa80d4e3` and `e918d005` named five gaps. Their closure is in
+`p0_p1_acceptance_gaps_2026-12-13.md`:
+- the canonical evaluator, verifier and `signals_for`;
+- the settled-hypothesis gate;
+- write-once historical verdicts;
+- the semantics-epoch guard on persisted state and forward evidence;
+- CI.
 
 ## Not in P0 (assigned to P1 by Addendum 3)
 

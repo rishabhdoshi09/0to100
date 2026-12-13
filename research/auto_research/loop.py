@@ -148,7 +148,9 @@ def run_cycle(cycle_no: int, thread: ResearchThread, *,
             registry.record(spec, S.UNDER_REVIEW,
                             ("no backtest evaluator wired — cannot produce evidence",))
             continue
-        ev = evaluate_fn(spec, budget.test_period)
+        # Screen on the DEVELOPMENT split. The untouched test (the reserved holdout) is never
+        # evaluated here: opening it is an owner decision, and the canonical evaluator refuses it.
+        ev = evaluate_fn(spec, budget.train_period)
 
         # 5 ── REASON: evidence validity (sample / concentration / cost / dd) -------
         ereasons = DISC.evidence_reasons(ev, budget)
@@ -158,6 +160,21 @@ def run_cycle(cycle_no: int, thread: ResearchThread, *,
             thread.decide(cycle_no, f"Reject {spec.strategy_id} on evidence — "
                           f"{ereasons[0]}.", {"strategy_id": spec.strategy_id,
                                               "reasons": ereasons})
+            continue
+
+        # 5b ── one registered VALIDATION look for development survivors (the production
+        # evaluator pre-registers it, gates it on fresh data and verifies it independently).
+        ev = evaluate_fn(spec, budget.validation_period)
+        vreasons = DISC.evidence_reasons(ev, budget)
+        if not vreasons and ev.verdict in ("FAIL", "REJECT"):
+            vreasons = [f"validation verdict {ev.verdict}"]
+        if vreasons:
+            report.rejected_evidence += 1
+            vreasons = [f"validation: {r}" for r in vreasons]
+            registry.record(spec, S.REJECTED, vreasons)
+            thread.decide(cycle_no, f"Reject {spec.strategy_id} on validation — "
+                          f"{vreasons[0]}.", {"strategy_id": spec.strategy_id,
+                                              "reasons": vreasons})
             continue
 
         # survivor of both gates
@@ -206,7 +223,7 @@ def run_cycle(cycle_no: int, thread: ResearchThread, *,
                         n_trades=ev.n_trades, recommendation=reco, lifecycle_state=state,
                         is_market_evidence=True,
                         reasons=(f"{ev.net_expectancy_R:+.2f}R/trade over {ev.n_trades} "
-                                 f"trades after costs on {budget.test_period}.",))
+                                 f"trades after costs on {budget.validation_period}.",))
         report.proposals.append(prop)
         report.survivors_for_paper.append((spec, ev))
         thread.propose(cycle_no,

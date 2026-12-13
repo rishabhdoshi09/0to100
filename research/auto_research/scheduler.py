@@ -416,7 +416,7 @@ class AutoResearchBrain:
                 if ps.state != S.PAPER_EVALUATION:
                     continue
                 fR, n = self.paper.forward_R(ps.spec.strategy_id)
-                rs = self.paper.book.r_stats(ps.spec.strategy_id)
+                rs = self.paper.book.r_stats(ps.spec.strategy_id, spec=ps.spec)
                 cal = calibrate(ps.spec.strategy_id, ps.spec.family, ps.backtest_R, fR, n,
                                 forward_lower_R=rs["lower_R"])   # noise-aware
                 calibrations.append(cal.as_dict())

@@ -500,6 +500,8 @@ def evaluate_single(spec, history: Sequence[Any], i: int, *, symbol: str | None 
 
 def bars_through(history, as_of):
     """history[:k+1] where history[k].date == as_of, else (None, None) (not trading that day)."""
+    if history and getattr(history[-1], "date", None) == as_of:   # already truncated: O(1)
+        return history, len(history) - 1
     for idx, b in enumerate(history):
         if b.date == as_of:
             return history[:idx + 1], idx

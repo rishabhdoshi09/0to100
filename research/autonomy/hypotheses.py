@@ -87,6 +87,7 @@ class HypothesisProposal:
     created_before_results: bool = True
     child_version: int = 0
     child_strategy_id: str = ""
+    gate_decision: dict = field(default_factory=dict)   # settled-hypothesis gate (P1 gap 2)
 
 
 def _normalise(value):
@@ -154,9 +155,14 @@ class ResearchMemory:
 def propose_hypothesis(parent_spec, gap: EvidenceGap, changes: dict, *, memory: ResearchMemory,
                        expected_improvement: str = "", failure_condition: str = "",
                        target_regime: str = "any", dataset_requirements=(),
-                       research_budget: int = 1) -> tuple:
+                       research_budget: int = 1, gate_split: str | None = None,
+                       gate_records=None) -> tuple:
     """Build a preregistered hypothesis (successor spec via bump_version) if it touches only allowed
-    dimensions and is not a known-dead idea. Returns (proposal, child_spec) or (None, reason)."""
+    dimensions and is not a known-dead idea. Returns (proposal, child_spec) or (None, reason).
+
+    `gate_split` names the registered evaluator split the child will be tested on; the
+    settled-hypothesis gate then refuses an idea already settled on that data, a confirmatory look
+    at a variant on a consumed period, or a window touching the reserved holdout (P1 gap 2)."""
     raw_changes = dict(changes or {})
     causal = str(raw_changes.pop("_why", ""))
     bad = set(raw_changes) - ALLOWED_DIMENSIONS
@@ -171,6 +177,16 @@ def propose_hypothesis(parent_spec, gap: EvidenceGap, changes: dict, *, memory: 
         return None, f"invalid strategy-grammar change: {exc}"
     if child.config_hash() == parent_spec.config_hash():
         return None, "non-material hypothesis: result identity did not change"
+    gate_decision = {}
+    if gate_split is not None:
+        from research.knowledge_ledger import gate as GATE
+        try:
+            decision = GATE.check(GATE.spec_proposal(child, split=gate_split), gate_records)
+        except Exception as exc:                       # unknown split / unexecutable rules
+            return None, f"settled-hypothesis gate cannot place this test: {exc}"
+        if not decision.allowed:
+            return None, f"settled: {decision.code}: " + "; ".join(decision.reasons)
+        gate_decision = decision.as_dict()
     memory.register(h)
     proposal = HypothesisProposal(
         hypothesis_id=h, parent_strategy_id=parent_spec.strategy_id, parent_version=parent_spec.version,
@@ -178,5 +194,6 @@ def propose_hypothesis(parent_spec, gap: EvidenceGap, changes: dict, *, memory: 
         expected_improvement=expected_improvement, failure_condition=failure_condition,
         target_regime=target_regime, dataset_requirements=tuple(dataset_requirements),
         research_budget=int(research_budget), semantic_hash=h,
-        child_version=child.version, child_strategy_id=child.strategy_id)
+        child_version=child.version, child_strategy_id=child.strategy_id,
+        gate_decision=gate_decision)
     return proposal, child

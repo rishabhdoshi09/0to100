@@ -51,8 +51,8 @@ def derive_diagnostics(brain) -> list[dict]:
     book = brain.intel_book
     diagnostics = []
     for spec in _registered_specs(brain):
-        rs = book.r_stats(spec.strategy_id)
-        st = book.stats(spec.strategy_id)
+        rs = book.r_stats(spec.strategy_id, spec=spec)      # current-semantics evidence only
+        st = book.stats(spec.strategy_id, spec=spec)
         n = int(rs.get("n", 0))
         mean = float(rs.get("mean_R", 0.0))
         lower = float(rs.get("lower_R", 0.0))
@@ -87,7 +87,7 @@ def derive_diagnostics(brain) -> list[dict]:
             state = runtime_st.get(spec.strategy_id, spec.family)
             if state.unsupported_runtime:
                 diagnostics.append({**base, "kind": "unsupported_runtime_family",
-                    "diagnosis": f"Family {spec.family} has no supported runtime adapter.",
+                    "diagnosis": f"Rules of {spec.strategy_id} were refused by the canonical semantics at the last cycle.",
                     "economic_impact": 0.9, "confidence": 1.0, "data_mining_risk": 0.0,
                     "data_available": False})
     return diagnostics
@@ -274,8 +274,10 @@ def execute_pipeline(brain, *, gap: HYP.EvidenceGap, parent, session_date: str,
         expected_improvement="improve forward risk-adjusted expectancy without relaxing safety",
         failure_condition="net expectancy non-positive or required evidence incomplete",
         target_regime="diagnosed", dataset_requirements=("point_in_time_ohlcv", "benchmark"),
-        research_budget=1)
+        research_budget=1, gate_split="validation")
     if proposal is None:
+        if str(child_or_reason).startswith("settled"):
+            return {"decision": "SETTLED", "reason": child_or_reason}
         return {"decision": "DUPLICATE_OR_INVALID", "reason": child_or_reason}
     child = child_or_reason
     hrec = _append(dialogue, Record(

@@ -107,3 +107,63 @@ def test_historical_verdict_writer_refuses_unknown_status_and_unregistered(store
     assert REG.record_historical_verdict(hid, {}, "MAYBE") == {"error": "bad_status"}
     assert REG.record_historical_verdict(hid, {"a": 1}, "REJECTED")["changed"] is True
     assert REG.record_historical_verdict(hid, {"a": 1}, "REJECTED")["changed"] is False
+
+
+# ── P1 acceptance gap 3: historical ingestion never overwrites independent verdicts ─────────────
+
+def test_historical_writer_never_touches_an_independent_experiment(stores):
+    hid = REG.register_hypothesis("independent", {"net": {">": 0}}, {"w": 9})
+    REG.record_result(hid, {"net": 0.4})
+    before = REG.get_experiment(hid)
+    assert before["status"] == "PROMOTED"
+    assert REG.record_historical_verdict(hid, {"class": "REJECTED"}, "REJECTED")["error"] == "not_historical"
+    assert REG.get_experiment(hid) == before
+
+
+def test_a_decided_historical_verdict_is_write_once(stores):
+    hid = REG.register_hypothesis("H", {"rule": "r"}, {"stage": "HISTORICAL_INGEST"})
+    assert REG.record_historical_verdict(hid, {"a": 1}, "REJECTED")["changed"] is True
+    before = REG.get_experiment(hid)
+    out = REG.record_historical_verdict(hid, {"a": 2}, "PROMOTED")
+    assert out["error"] == "verdict_exists" and out["status"] == "REJECTED"
+    assert REG.get_experiment(hid) == before
+    assert REG.record_result(hid, {"a": 9}) == {"error": "historical_verdict_immutable"}
+    assert REG.get_experiment(hid) == before
+
+
+def test_ingest_leaves_an_independent_belief_untouched_and_reports_it(stores):
+    rec = next(r for r in ING.load()["records"] if r["key"] == "SETUPS-SELECTION-17")
+    bid = SM.record_belief(rec["statement"], rec["signature"], status=SM.WATCH, evidence_n=412,
+                           confidence="MEDIUM", ev_r=0.03, hypothesis_id="EXP-INDEPENDENT",
+                           notes="independent re-test")
+    before = SM.get_belief(bid)
+    out = ING.ingest()
+    assert out["conflicts"] == ["SETUPS-SELECTION-17"]
+    assert SM.get_belief(bid) == before                       # status, evidence, links, timestamps
+
+
+def test_second_ingest_does_not_rewrite_beliefs(stores):
+    ING.ingest()
+    stamps = {b["belief_id"]: (b["last_validated_at"], b["notes"], b["hypothesis_id"])
+              for b in SM.list_beliefs()}
+    events = {b["belief_id"]: len(SM.belief_history(b["belief_id"])) for b in SM.list_beliefs()}
+    ING.ingest()
+    assert {b["belief_id"]: (b["last_validated_at"], b["notes"], b["hypothesis_id"])
+            for b in SM.list_beliefs()} == stamps
+    assert {b["belief_id"]: len(SM.belief_history(b["belief_id"])) for b in SM.list_beliefs()} == events
+    assert all(h for (_t, _n, h) in stamps.values())          # every ingested belief links its row
+
+
+def test_a_changed_verdict_under_the_same_ledger_id_is_refused(stores, tmp_path):
+    ING.ingest()
+    good = ING.load()
+    rows_before = {r["hypothesis_id"]: (r["status"], r["result"]) for r in REG.list_experiments()}
+    edited = json.loads(json.dumps({k: v for k, v in good.items() if k != "_sha256"}))
+    rec = next(r for r in edited["records"] if r["key"] == "SETUPS-SELECTION-17")
+    rec["metrics"] = dict(rec["metrics"], holm_survivors=3)
+    p = tmp_path / "edited.json"
+    p.write_text(json.dumps(edited))
+    with pytest.raises(RuntimeError, match="verdict_exists"):
+        ING.ingest(p)
+    after = {r["hypothesis_id"]: (r["status"], r["result"]) for r in REG.list_experiments()}
+    assert all(after[h] == v for h, v in rows_before.items())

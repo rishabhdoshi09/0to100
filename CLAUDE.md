@@ -186,6 +186,19 @@ terminal_product_api.py   # FastAPI :8765
 │                         #   beats-benchmark + correlation-adjusted CI), never belief
 │
 ├── research/             # 🔬 Anti-overfitting harness (pure stats over R-streams)
+│   ├── strategy_studio/semantics.py # P0: the ONE meaning of a spec's rules (backtest =
+│   │                     #   verifier = paper). Reason-coded refusals; SEMANTICS_VERSION
+│   ├── auto_research/canonical_evaluator.py # per-spec evidence on REGISTERED splits
+│   │                     #   (development ≤2024-10-31, validation 2024-11..2025-10);
+│   │                     #   untouched_test (≥2025-11-01 holdout) always refused
+│   ├── auto_research/evidence_verifier.py # independent recomputation; unverified ⇒
+│   │                     #   not evidence (providers.backtest_evaluator enforces)
+│   ├── knowledge_ledger/ # results ledger → registry + scientific memory (write-once);
+│   │                     #   gate.py = settled-hypothesis gate (dataset lineage, consumed
+│   │                     #   periods, fresh data, material variants, holdout) enforced in
+│   │                     #   registry.register_hypothesis + hypotheses.propose_hypothesis
+│   ├── learning/features.py # five information states: only OBSERVED is a number;
+│   │                     #   required ⇒ refuse, optional ⇒ NaN + <f>__known (no neutral fill)
 │   └── harness.py        # DSR · PSR · White's Reality Check · Benjamini-Hochberg
 │                         #   FDR · purged/embargoed CV · power analysis · effective
 │                         #   sample size + block-bootstrap CI (trades aren't i.i.d.)

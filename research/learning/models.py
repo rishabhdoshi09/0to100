@@ -18,6 +18,14 @@ refit of the old one.
   on the same target.
 - ``rank_average``: a fixed signed average of feature ranks. No fit; the
   frozen-rule reference.
+
+**Information states (P1).** A feature that is not OBSERVED arrives as NaN, never as a neutral
+number (``features.matrix``). Each kind treats it explicitly, with no fixed penalty:
+- ``ridge``: missing-indicator method. A NaN value is admissible only when the spec also uses
+  ``<feature>__known``. The value then contributes nothing and the indicator's fitted coefficient
+  carries whatever the absence means. A NaN without its indicator refuses (ValueError).
+- ``hgb``: NaN passes through; the trees learn the missing branch.
+- ``rank_average``: the signed average over the features that ARE observed for that name.
 """
 from __future__ import annotations
 
@@ -57,13 +65,35 @@ def _target(y: pd.Series) -> pd.Series:
     return y.rank(pct=True) - 0.5
 
 
+KNOWN_SUFFIX = "__known"
+
+
+def _design(spec: ModelSpec, X: pd.DataFrame) -> np.ndarray:
+    """The model's input array under the information-state rules (see the module docstring)."""
+    cols = list(spec.features)
+    A = X.reindex(columns=cols).astype(float)              # an absent column is unknown, not 0.0
+    for c in cols:
+        if c.endswith(KNOWN_SUFFIX) and c not in X.columns:
+            base = c[:-len(KNOWN_SUFFIX)]
+            A[c] = X[base].notna().astype(float) if base in X.columns else 0.0
+    if spec.kind == "ridge":
+        for c in cols:
+            if c.endswith(KNOWN_SUFFIX) or not A[c].isna().any():
+                continue
+            if c + KNOWN_SUFFIX not in cols:
+                raise ValueError(f"feature {c} has unknown values but the model has no {c}{KNOWN_SUFFIX} "
+                                 "indicator: declare it required, or model its absence")
+            A[c] = A[c].fillna(0.0)                     # the indicator coefficient carries the absence
+    return A.to_numpy(dtype=float)
+
+
 def _stack(spec: ModelSpec, train: list[Formation]) -> tuple[np.ndarray, np.ndarray]:
     xs, ys = [], []
     for f in train:
         ok = f.y.notna()
         if ok.sum() < 10:
             continue
-        xs.append(f.X.loc[ok, list(spec.features)].to_numpy(dtype=float))
+        xs.append(_design(spec, f.X.loc[ok]))
         ys.append(_target(f.y[ok]).to_numpy(dtype=float))
     if not xs:
         return np.zeros((0, len(spec.features))), np.zeros(0)
@@ -79,10 +109,13 @@ class Fitted:
     slope: float = 0.0                       # expected excess per unit of centred score rank (training)
 
     def score(self, X: pd.DataFrame) -> pd.Series:
-        A = X.reindex(columns=list(self.spec.features), fill_value=0.0).to_numpy(dtype=float)
+        A = _design(self.spec, X)
         if self.spec.kind == "rank_average":
             signs = np.array(self.spec.param("signs", tuple(1.0 for _ in self.spec.features)), dtype=float)
-            s = A @ signs / max(1, len(signs))
+            known = ~np.isnan(A)
+            n = known.sum(axis=1)
+            total = np.where(known, A, 0.0) @ signs
+            s = np.where(n > 0, total / np.maximum(n, 1), np.nan)   # observed features only
         elif self.spec.kind == "ridge":
             s = A @ self.coef
         else:
@@ -120,8 +153,10 @@ def fit(spec: ModelSpec, train: list[Formation]) -> Fitted:
         if ok.sum() < 10:
             continue
         r = (fitted.score(f.X).rank(pct=True) - 0.5)[ok].to_numpy()
-        num += float(r @ f.y[ok].to_numpy(dtype=float))
-        den += float(r @ r)
+        yv = f.y[ok].to_numpy(dtype=float)
+        m = np.isfinite(r)                         # a name with no observed feature has no score
+        num += float(r[m] @ yv[m])
+        den += float(r[m] @ r[m])
     fitted.slope = num / den if den else 0.0
     return fitted
 

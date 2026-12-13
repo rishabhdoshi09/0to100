@@ -210,6 +210,8 @@ def test_scanner_hook_no_longer_trades_scanner_results_under_a_strategy_name(mon
                         lambda: ([{"symbol": "AAA", "entry": 10, "stop": 9, "target": 12}], 1, "t", "ok"),
                         raising=False)
 
+    monkeypatch.setattr(P, "research_provider", lambda: None)     # no pinned research snapshot
+
     class PS:
         spec = _spec("PS")
     assert P.signals_for(PS(), "2026-12-11") == []

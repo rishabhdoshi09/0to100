@@ -310,12 +310,14 @@ def sync_from_registry(min_n: int = 30) -> dict:
 
 
 def record_negative(statement: str, signal: str | None = None, *,
-                    evidence_n: int = 0, notes: str = "") -> str:
+                    evidence_n: int = 0, notes: str = "",
+                    hypothesis_id: str | None = None) -> str:
     """Preserve NEGATIVE knowledge — a claim the evidence rejected. Kept so the
     system (and a future hypothesis generator) never wastes a cycle re-testing
     what's already been disproven."""
     return record_belief(statement, signal, status=REJECTED, evidence_n=evidence_n,
-                         confidence="LOW", drift_status="", notes=notes)
+                         confidence="LOW", drift_status="", notes=notes,
+                         hypothesis_id=hypothesis_id)
 
 
 def is_known_dead(statement: str, signal: str | None = None) -> bool:

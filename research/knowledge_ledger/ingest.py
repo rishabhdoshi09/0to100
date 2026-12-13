@@ -15,6 +15,13 @@ Idempotent and restart-safe: every write is keyed by content (hypothesis id / be
 second run, or a run after a crash part-way, converges to the same rows. `settled(signature)` lets
 a hypothesis generator refuse to re-propose an idea that the ledger already settled, however it is
 worded.
+
+Never overwrites independent evidence (P1 acceptance gap 3):
+- registry verdicts are write-once and only on HISTORICAL_INGEST rows (`record_historical_verdict`);
+  a changed verdict for the same ledger id stops the ingest instead of replacing the old one;
+- a belief that already exists and was not written by this ledger record (another hypothesis id,
+  e.g. an independent experiment) is left exactly as it is and reported under `conflicts`;
+- a belief this ingest already wrote is not re-written (no metadata or timestamp churn).
 """
 from __future__ import annotations
 
@@ -46,7 +53,27 @@ def load(path: str | Path = LEDGER) -> dict:
         if r["signature"] in seen:
             raise ValueError(f"duplicate signature {r['signature']!r}")
         seen.add(r["signature"])
+        _check_window(r)
     return ledger
+
+
+_USES = {"consumed", "spent", "development", "holdout_used", "reserved", "exposed", "none"}
+
+
+def _check_window(r: dict) -> None:
+    """Structured identity the settled-hypothesis gate needs (ledger schema 2)."""
+    import re
+    w = r["window"]
+    missing = [k for k in ("dataset_id", "lineage", "start", "end", "use") if k not in w]
+    if missing:
+        raise ValueError(f"ledger record {r['key']!r} window lacks {missing}")
+    if w["use"] not in _USES:
+        raise ValueError(f"ledger record {r['key']!r} has unknown window use {w['use']!r}")
+    for k in ("start", "end"):
+        if w[k] is not None and not re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(w[k])):
+            raise ValueError(f"ledger record {r['key']!r} {k} must be YYYY-MM-DD or null")
+    if w["start"] and w["end"] and w["start"] > w["end"]:
+        raise ValueError(f"ledger record {r['key']!r} window ends before it starts")
 
 
 def _window(r: dict, ledger_id: str) -> dict:
@@ -60,7 +87,8 @@ def ingest(path: str | Path = LEDGER) -> dict:
     """Write every ledger record. Returns counts; a second run returns the same counts."""
     ledger = load(path)
     lid = ledger["ledger_id"]
-    counts = {"records": 0, "registry": 0, "beliefs": 0, "negative": 0, "watch": 0, "active": 0}
+    counts = {"records": 0, "registry": 0, "beliefs": 0, "negative": 0, "watch": 0, "active": 0,
+              "conflicts": []}
     for r in ledger["records"]:
         hid = REG.register_hypothesis(name=r["key"], success_criteria={"rule": r["rule"]},
                                       data_window=_window(r, lid), description=r["scope"],
@@ -73,20 +101,46 @@ def ingest(path: str | Path = LEDGER) -> dict:
         counts["records"] += 1
         counts["registry"] += 1
         notes = f"{r['class']}; scope: {r['scope']}; refs: {', '.join(r.get('refs', []))}"
-        if r["class"] == "REJECTED":
-            SM.record_negative(r["statement"], r["signature"], notes=notes)
-            counts["beliefs"] += 1; counts["negative"] += 1
-        elif r["class"] in ("INCONCLUSIVE", "PASSED_DECAYED"):
-            SM.record_belief(r["statement"], r["signature"], status=SM.WATCH, confidence="LOW",
-                             drift_status="DECAYING" if r["class"] == "PASSED_DECAYED" else "",
-                             hypothesis_id=hid, notes=notes + "; look spent - not reusable on the same data")
-            counts["beliefs"] += 1; counts["watch"] += 1
-        elif r["class"] == "EXPLORATORY" and r.get("belief") in (SM.ACTIVE, SM.WATCH):
-            SM.record_belief(r["statement"], r["signature"], status=r["belief"],
-                             confidence=r.get("confidence", "LOW"), hypothesis_id=hid, notes=notes)
-            counts["beliefs"] += 1
-            counts["active" if r["belief"] == SM.ACTIVE else "watch"] += 1
+        kind = _belief_kind(r)
+        if kind is None:
+            continue
+        owner = _belief_owner(r, hid)
+        if owner == "independent":
+            counts["conflicts"].append(r["key"])        # never touch another experiment's belief
+            continue
+        if owner == "new":
+            if kind == SM.REJECTED:
+                SM.record_negative(r["statement"], r["signature"], notes=notes, hypothesis_id=hid)
+            elif r["class"] in ("INCONCLUSIVE", "PASSED_DECAYED"):
+                SM.record_belief(r["statement"], r["signature"], status=SM.WATCH, confidence="LOW",
+                                 drift_status="DECAYING" if r["class"] == "PASSED_DECAYED" else "",
+                                 hypothesis_id=hid,
+                                 notes=notes + "; look spent - not reusable on the same data")
+            else:
+                SM.record_belief(r["statement"], r["signature"], status=kind,
+                                 confidence=r.get("confidence", "LOW"), hypothesis_id=hid, notes=notes)
+        counts["beliefs"] += 1
+        counts[{SM.REJECTED: "negative", SM.WATCH: "watch", SM.ACTIVE: "active"}[kind]] += 1
     return counts
+
+
+def _belief_kind(r: dict) -> str | None:
+    """The memory status a ledger record writes, or None (blocked, prediction, exposure)."""
+    if r["class"] == "REJECTED":
+        return SM.REJECTED
+    if r["class"] in ("INCONCLUSIVE", "PASSED_DECAYED"):
+        return SM.WATCH
+    if r["class"] == "EXPLORATORY" and r.get("belief") in (SM.ACTIVE, SM.WATCH):
+        return r["belief"]
+    return None
+
+
+def _belief_owner(r: dict, hid: str) -> str:
+    """'new' (no belief yet), 'ours' (written by this ledger record) or 'independent'."""
+    existing = SM.get_belief(SM.belief_id(r["statement"], r["signature"]))
+    if existing is None:
+        return "new"
+    return "ours" if existing.get("hypothesis_id") == hid else "independent"
 
 
 def settled(signature: str) -> dict | None:

@@ -81,7 +81,9 @@ def test_feature_registry_refuses_unregistered_and_unpermitted(monkeypatch):
         F.require(["nse_delivery"])
     rows = [{"isin": f"I{i}", "eligible": True, "features": {"ret_5": float(i) if i else None}} for i in range(5)]
     m = F.matrix(rows, ["ret_5"])
-    assert m.loc["I0", "ret_5"] == 0.0 and m.loc["I4", "ret_5"] > m.loc["I1", "ret_5"]
+    # P1 information states: an unknown is not the centre (0.0); it is NaN with an explicit indicator
+    assert np.isnan(m.loc["I0", "ret_5"]) and m.loc["I0", "ret_5__known"] == 0.0
+    assert m.loc["I4", "ret_5"] > m.loc["I1", "ret_5"]
 
 
 def test_as_observed_fundamentals_are_invisible_before_observation(tmp_path):

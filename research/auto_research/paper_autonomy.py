@@ -128,9 +128,17 @@ class PaperAutonomyManager:
                 continue
             if ps.trades_today >= self.max_trades_per_day:
                 continue
+            try:                                  # P0: only signals THIS spec produced under THIS semantics
+                from research.intelligence import strategy_runtime as RT
+                RT.verify_signal(ps.spec, sig)
+            except Exception as exc:
+                self.book.refusals.append((sig.get("symbol"), f"unverified signal refused: {exc}"))
+                continue
             pos = self.book.open_position(sid, sig["symbol"], float(sig["entry"]),
                                           float(sig["stop"]), float(sig["target"]), date,
-                                          int(sig.get("max_hold", ps.spec.max_holding_days)))
+                                          int(sig.get("max_hold", ps.spec.max_holding_days)),
+                                          semantics_version=int(sig.get("semantics_version", 0) or 0),
+                                          strategy_hash=str(sig.get("strategy_hash", "") or ""))
             if pos is not None:
                 ps.trades_today += 1
                 opened += 1
@@ -153,8 +161,15 @@ class PaperAutonomyManager:
         for sid, ps in list(self.strategies.items()):
             if ps.state != S.PAPER_EVALUATION:      # already retired/decayed — skip
                 continue
-            st = self.book.stats(sid)
-            if st["n_trades"] < min_trades:
+            # Retiring only restricts, so a proven loss under EITHER view retires: this rule set's
+            # own current-semantics trades, or every trade booked under this id (legacy included).
+            # Nothing that keeps, confirms or allocates ever reads the legacy view.
+            st = None
+            for view in (self.book.stats(sid, spec=ps.spec), self.book.stats(sid)):
+                if view["n_trades"] >= min_trades and view["expectancy_R"] < 0:
+                    st = view
+                    break
+            if st is None:
                 continue
             if st["expectancy_R"] < 0:
                 if self.retire(sid, f"proven paper loser ({st['expectancy_R']:+.2f}R over "
@@ -180,7 +195,8 @@ class PaperAutonomyManager:
 
     def forward_R(self, strategy_id: str) -> tuple[float, int]:
         """(expectancy_R, n_trades) of a strategy's REAL paper (out-of-sample) trades."""
-        st = self.book.stats(strategy_id)
+        ps = self.strategies.get(strategy_id)
+        st = self.book.stats(strategy_id, spec=ps.spec if ps is not None else None)
         return st["expectancy_R"], st["n_trades"]
 
     # ── reporting ────────────────────────────────────────────────────────────────
