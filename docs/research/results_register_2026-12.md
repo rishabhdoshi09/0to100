@@ -395,7 +395,7 @@ the parse defect and answers the delisted-coverage question (asked 7 Dec).
 | H-XS-E3-01 stock ranking (M1 momentum, M2 composite, M3 ridge, M4 LightGBM), dev 2018–2021 | **FAIL** (M1 Holm p 0.051); ML worse than frozen momentum | `e3_research_cycle_2_2026-12-07.md` |
 | H-XS-E3-02 momentum / residual momentum, confirmatory 2022–2025 (window spent) | **FAIL** (+7.6/+8.1%/yr, p 0.155/0.125; Sharpe ≤ equal-weight) | same |
 
-## V3: DalalOS Pro as QuantTerm's fundamental and corporate-data provider (registered 13 Dec 2026, ~11:05 IST, before any V3 test call)
+## V3: DalalOS Pro as QuantTerm's fundamental and corporate-data provider (registered 13 Dec 2026, 11:42:59 IST in commit 4afc72e7, before any V3 test call; heading time corrected in the next commit)
 
 **Context.**
 - V2 (7 Dec, free plan) was UNSUITABLE. R1 scored 96.3% (one L&T FY2025 parse defect). S2 found 4 of 20 delisted
