@@ -303,6 +303,9 @@ def _ingest(http, artifacts, db, symbol, period, url, entry, metadata_url, metad
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()   # names nse_web (UNRESOLVED; D2): the registry decides before any request (13 Dec)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path)
     parser.add_argument("frontier", type=Path)

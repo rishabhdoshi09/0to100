@@ -992,4 +992,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()   # names nse_web (UNRESOLVED; D2): the registry decides before any request (13 Dec)
     raise SystemExit(main())
