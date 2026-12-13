@@ -329,6 +329,14 @@
       "class": "ACADEMIC_PEER_REVIEWED",
       "verification": "SEARCH_SUMMARY",
       "note": "Momentum profits accrue overnight, reversal-type profits intraday, with opposite signs; no Indian cash-equity replication found"
+    },
+    {
+      "id": "S-DALALOS-V3",
+      "ref": "QuantTerm V3 evaluation of DalalOS Pro (results_register_2026-12, dalalos_v3_acceptance_2026-12-13)",
+      "url": null,
+      "class": "QUANTTERM_TESTED",
+      "verification": "READ",
+      "note": "Fundamentals: R1b 88.9% vs Upstox (gate 98%), R2 78.6% (gate 95%), delisted 0/40, all history backfill from Sep 2026, reconstruction PASS. Other datasets: index events from Feb 2022, market cap from Mar 2024 (no delisted), price-band hits from Nov 2023, F&O ban list current only, pledge from Dec 2022, shareholding from Dec 2021, bulk/block BSE partial from ~2024, security history 2016+ incl. delisted"
     }
   ],
   "mechanisms": [
@@ -339,7 +347,8 @@
       "mechanism": "Index funds and benchmarked investors must trade on the effective date regardless of value; liquidity providers demand a premium; prices overshoot then partly revert.",
       "refs": [
         "S-INDIA-INDEX",
-        "Chen, Noronha, Singal (2004) Journal of Finance 59(4)"
+        "Chen, Noronha, Singal (2004) Journal of Finance 59(4)",
+        "S-DALALOS-V3"
       ],
       "definition_disclosed": "Event: announcement date (A) and effective date (E) of Nifty 50/Next 50/Midcap/500 changes. Abnormal return over A..E and E..E+k versus matched non-events.",
       "primitives": [
@@ -367,7 +376,7 @@
       "quantterm_prior_tests": [],
       "new_information": true,
       "grammar_expressible": "PARTIAL: needs an event primitive and index-membership history",
-      "status": "BLOCKED_ON_DATA"
+      "status": "PARTIAL_DATA (DalalOS index events from Feb 2022; then forward)"
     },
     {
       "id": "M-FF-FOBAN",
@@ -375,7 +384,8 @@
       "name": "F&O ban entry and exit (MWPL 95%/80%)",
       "mechanism": "When open interest crosses 95% of the market-wide position limit, only position reduction is allowed: derivative positions must unwind, hedges in cash change, and liquidity drops until OI falls below 80%.",
       "refs": [
-        "S-INDIA-FOBAN"
+        "S-INDIA-FOBAN",
+        "S-DALALOS-V3"
       ],
       "definition_disclosed": "Exchange rule: ban when OI >= 95% of MWPL; lifted below 80%.",
       "primitives": [
@@ -403,7 +413,7 @@
       "quantterm_prior_tests": [],
       "new_information": true,
       "grammar_expressible": "PARTIAL: needs event primitives and OI fields",
-      "status": "BLOCKED_ON_PERMISSION"
+      "status": "PROSPECTIVE_DATA_AVAILABLE (DalalOS daily list from Dec 2026)"
     },
     {
       "id": "M-FF-SURV",
@@ -473,7 +483,8 @@
       "name": "Promoter pledge risk",
       "mechanism": "Pledged promoter shares can be sold by lenders on price falls (margin calls), amplifying crashes; high pledge signals financing stress.",
       "refs": [
-        "S-INDIA-PLEDGE"
+        "S-INDIA-PLEDGE",
+        "S-DALALOS-V3"
       ],
       "definition_disclosed": "Pledged shares / promoter holding (or / total shares), from SAST disclosures.",
       "primitives": [
@@ -496,7 +507,7 @@
       "quantterm_prior_tests": [],
       "new_information": true,
       "grammar_expressible": "YES once the field exists",
-      "status": "BLOCKED_ON_PERMISSION"
+      "status": "PARTIAL_DATA (DalalOS pledge from Dec 2022; then forward)"
     },
     {
       "id": "M-DR-PEAD",
@@ -579,7 +590,8 @@
       "name": "Bulk and block deals",
       "mechanism": "Large disclosed trades by identifiable institutions may carry information or signal supply overhang.",
       "refs": [
-        "PRACTITIONER_HEURISTIC: no academic India study read in this survey"
+        "PRACTITIONER_HEURISTIC: no academic India study read in this survey",
+        "S-DALALOS-V3"
       ],
       "definition_disclosed": null,
       "primitives": [
@@ -602,7 +614,7 @@
       "quantterm_prior_tests": [],
       "new_information": true,
       "grammar_expressible": "PARTIAL",
-      "status": "BLOCKED_ON_PERMISSION"
+      "status": "PROSPECTIVE_DATA_AVAILABLE (DalalOS, BSE partial from ~2024)"
     },
     {
       "id": "M-DR-TIMING",
@@ -1318,7 +1330,8 @@
       "name": "Price-band (circuit) hits and delayed price discovery",
       "mechanism": "Daily price limits stop trading at the band; unexecuted demand carries into the next session, so prices may continue after an upper-band hit (and fall after a lower-band hit).",
       "refs": [
-        "S-INDIA-CIRCUIT"
+        "S-INDIA-CIRCUIT",
+        "S-DALALOS-V3"
       ],
       "definition_disclosed": "Event: close at the stock's upper (lower) price band; abnormal return from the NEXT session's open over k sessions (no fill is possible at a locked band).",
       "primitives": [
@@ -1345,7 +1358,7 @@
       "quantterm_prior_tests": [],
       "new_information": true,
       "grammar_expressible": "PARTIAL (needs band field or approximation)",
-      "status": "FEASIBLE_APPROXIMATE"
+      "status": "FEASIBLE (exact hits Nov 2023 - Oct 2025 via DalalOS; then forward)"
     },
     {
       "id": "M-BEH-RETAIL",
@@ -1711,28 +1724,28 @@
       "id": "D-PIT-FUNDAMENTALS",
       "name": "First-release fundamentals with filing dates",
       "status": "NEEDS_VENDOR",
-      "note": "XBRL pilot parser v3 on 878 filings; bulk NSE collection barred by NSE terms; vendor quotes (LSEG Worldscope PIT, CMIE, S&P) pending",
+      "note": "DalalOS Pro failed V3 (accuracy 88.9%, clocks 78.6%, delisted 0/40, backfill): not a PIT foundation; prospective two-vendor capture possible from Dec 2026",
       "value": "HIGHEST: unlocks quality, value, accruals, true SUE"
     },
     {
       "id": "D-MCAP-HISTORY",
       "name": "Market-cap / shares-outstanding history",
       "status": "NEEDS_VENDOR",
-      "note": "Partly derivable from filings x price; not held",
+      "note": "DalalOS daily market cap only from 2024-03-02 and excludes delisted names; history still needs a vendor",
       "value": "Size control, index-inclusion prediction, value"
     },
     {
       "id": "D-INDEX-CHANGES",
       "name": "Index constituent changes with announcement dates",
-      "status": "PERMISSION_REQUIRED",
-      "note": "NSE circulars; automated NSE collection not permitted",
+      "status": "PARTIAL",
+      "note": "DalalOS index events (announced + effective dates, documents) from Feb 2022 for Nifty 50; prospective collection permitted under DalalOS terms (internal use)",
       "value": "Forced-flow events"
     },
     {
       "id": "D-FO-BAN",
       "name": "Daily F&O ban list history",
-      "status": "PERMISSION_REQUIRED",
-      "note": "NSE; not held",
+      "status": "PROSPECTIVE",
+      "note": "DalalOS serves the current day's list only: collect daily from now",
       "value": "India-specific forced-flow events"
     },
     {
@@ -1752,15 +1765,15 @@
     {
       "id": "D-BULK-BLOCK",
       "name": "Bulk and block deals history",
-      "status": "PERMISSION_REQUIRED",
-      "note": "NSE/BSE",
+      "status": "PARTIAL",
+      "note": "DalalOS: BSE partial from ~2024, NSE unavailable",
       "value": "Large-trader events"
     },
     {
       "id": "D-SHAREHOLDING",
       "name": "Shareholding pattern and pledges (SAST)",
-      "status": "PERMISSION_REQUIRED",
-      "note": "Exchange filings",
+      "status": "PARTIAL",
+      "note": "DalalOS shareholding from at least Dec 2021 and pledge trend from Dec 2022 (internal use)",
       "value": "Pledge risk, ownership changes"
     },
     {
@@ -1808,8 +1821,8 @@
     {
       "id": "D-PRICE-BANDS",
       "name": "Per-stock price-band history",
-      "status": "NOT_HELD",
-      "note": "Band changes are exchange circulars; approximate band hits from prices meanwhile",
+      "status": "PARTIAL",
+      "note": "DalalOS price-band hits (all series) from 2023-11-12: exact circuit-hit events; admissible discovery window Nov 2023 - Oct 2025 (Nov 2025 - Nov 2026 is the XS8 holdout)",
       "value": "Exact circuit-hit events"
     }
   ],
@@ -1856,7 +1869,7 @@
       "novelty": "HIGH",
       "feasibility": "NEEDS_VENDOR (owner approval)",
       "info_value": "HIGHEST among mechanisms",
-      "next_step": "owner decision; no purchase without approval"
+      "next_step": "DalalOS failed V3; owner decision on a PIT, survivorship-complete vendor"
     },
     {
       "rank": 5,
@@ -1887,9 +1900,9 @@
       "kind": "HYPOTHESIS",
       "evidence": "mixed India studies",
       "novelty": "HIGH (India-specific)",
-      "feasibility": "MEDIUM (approximate bands)",
+      "feasibility": "HIGH (exact hits Nov 2023 - Oct 2025 via DalalOS)",
       "info_value": "MEDIUM",
-      "next_step": "approximate-band event screen; liquidity floor"
+      "next_step": "discovery screen on the admissible window; forward confirmation"
     },
     {
       "rank": 8,
@@ -1909,9 +1922,9 @@
       "kind": "HYPOTHESIS",
       "evidence": "India: temporary pressure",
       "novelty": "HIGH",
-      "feasibility": "BLOCKED (data/permission)",
+      "feasibility": "PARTIAL (DalalOS events from Feb 2022)",
       "info_value": "MEDIUM",
-      "next_step": "permission decision"
+      "next_step": "short-window discovery + forward"
     },
     {
       "rank": 10,
@@ -1920,9 +1933,9 @@
       "kind": "HYPOTHESIS",
       "evidence": "liquidity effect only",
       "novelty": "HIGH",
-      "feasibility": "BLOCKED (F&O files not held)",
+      "feasibility": "PROSPECTIVE (DalalOS daily ban list from Dec 2026)",
       "info_value": "MEDIUM-HIGH",
-      "next_step": "permission or vendor decision"
+      "next_step": "P1 collector; study after enough events accrue"
     },
     {
       "rank": 11,
@@ -1958,7 +1971,7 @@
       "next_step": "screen only with full costs and band-aware fills"
     }
   ],
-  "revision": 2,
+  "revision": 3,
   "changelog": [
     {
       "revision": 1,
@@ -1969,6 +1982,11 @@
       "revision": 2,
       "date": "2026-12-13",
       "note": "Full-text method details for AlphaGen, AlphaCFG, AutoAlpha; India evidence on MAX/lottery (conflicting), ML in India, anomaly decay, circuit limits, retail losses; JKP licence; F&O files not held; backlog re-ranked"
+    },
+    {
+      "revision": 3,
+      "date": "2026-12-13",
+      "note": "DalalOS Pro V3 evaluation: fundamentals UNSUITABLE historically; per-dataset depth and prospective usability recorded"
     }
   ]
 }
