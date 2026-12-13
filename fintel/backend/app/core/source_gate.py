@@ -58,6 +58,7 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str, tuple[str, ...], tuple[str, ...]
     ("nse_indices", ("www.niftyindices.com", "niftyindices.com"), UNRESOLVED, (), ("niftyindices.com",)),
     ("bse_web", ("www.bseindia.com", "api.bseindia.com", "bseindia.com"), UNRESOLVED, (), ("bseindia.com",)),
     ("upstox_api", ("api.upstox.com", "api-v2.upstox.com", "assets.upstox.com"), PERMITTED, (), ()),
+    ("dalalos_api", ("mcp.dalalos.in",), PERMITTED, (), ()),
     ("kite_api", ("api.kite.trade",), PERMITTED, (), ()),
     ("google_finance", ("www.google.com", "google.com"), UNRESOLVED, (), ()),
     ("yahoo_finance", ("query1.finance.yahoo.com", "query2.finance.yahoo.com", "finance.yahoo.com",
