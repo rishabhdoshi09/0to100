@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: none (released by session_01JGESyQ3GXKARVvwiMCqKq3)
-lease_expires_utc: 2026-12-13T10:44:02Z
+lease_owner: session_01JGESyQvCf1asgF4fcHsiew
+lease_expires_utc: 2026-12-13T15:25:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
