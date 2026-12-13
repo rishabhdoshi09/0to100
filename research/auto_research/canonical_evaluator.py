@@ -47,6 +47,12 @@ PROTECTED_SPLITS = {
                        "reason": "reserved holdout (≥ 2025-11-01); opening it is an owner decision"},
 }
 
+# Registered execution configuration (the paper book's house limits). Part of the evaluation's identity:
+# the verifier replays with these values and refuses an evaluation that used others.
+EXECUTION = {"capital": 1_000_000.0, "slippage_bps": 3.0, "risk_per_trade_pct": 0.01,
+             "max_position_pct": 0.10, "max_total_risk_pct": 0.05, "max_positions": 5,
+             "cost_model": "india_cash_costs"}
+
 # refusal codes (EvidenceReport stays invalid; the reason travels in CanonicalEvaluation.refusal)
 UNKNOWN_SPLIT = "UNKNOWN_SPLIT"
 HOLDOUT_PROTECTED = "HOLDOUT_PROTECTED"
@@ -55,8 +61,8 @@ NOT_EXECUTABLE = "NOT_EXECUTABLE"
 
 
 def splits_hash() -> str:
-    blob = json.dumps({"splits": SPLITS, "protected": PROTECTED_SPLITS, "v": EVALUATOR_VERSION},
-                      sort_keys=True).encode()
+    blob = json.dumps({"splits": SPLITS, "protected": PROTECTED_SPLITS, "v": EVALUATOR_VERSION,
+                       "execution": EXECUTION}, sort_keys=True).encode()
     return hashlib.sha256(blob).hexdigest()[:16]
 
 
@@ -74,6 +80,7 @@ class CanonicalEvaluation:
     sessions: list = field(default_factory=list)       # entry-eligible decision dates evaluated
     signals: list = field(default_factory=list)        # every signal fired: taken / refused(reason)
     trades: list = field(default_factory=list)         # closed trades (dicts), chronological
+    execution: dict = field(default_factory=dict)      # the house limits this run used
     refusal: str = ""
 
     def ledger_hash(self) -> str:
@@ -86,7 +93,7 @@ class CanonicalEvaluation:
                 "strategy_id": self.strategy_id, "strategy_hash": self.strategy_hash,
                 "semantics_version": self.semantics_version, "splits_hash": self.splits_hash,
                 "snapshot_id": self.snapshot_id, "start": self.start, "end": self.end,
-                "ledger_sha256": self.ledger_hash(), "refusal": self.refusal}
+                "execution": self.execution, "ledger_sha256": self.ledger_hash(), "refusal": self.refusal}
 
 
 def _invalid(spec, split, code, detail="") -> CanonicalEvaluation:
@@ -181,8 +188,8 @@ def _summarise(trades: list, sessions: int, max_dd: float, synthetic: bool,
         invalid_data=False, is_synthetic=synthetic, verdict=verdict)
 
 
-def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: float = 3.0,
-             capital: float = 1_000_000.0) -> CanonicalEvaluation:
+def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: float | None = None,
+             capital: float | None = None) -> CanonicalEvaluation:
     """Evaluate `spec` by its own rules on a registered split of `provider`'s point-in-time data."""
     from research.auto_research.paper_book import PaperBook
     from research.intelligence import strategy_runtime as RT
@@ -197,9 +204,16 @@ def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: 
         return _invalid(spec, split, NOT_EXECUTABLE, why)
     if provider is None:
         return _invalid(spec, split, NO_DATA, "no pinned research snapshot")
+    execution = dict(EXECUTION)
+    if slippage_bps is not None:
+        execution["slippage_bps"] = float(slippage_bps)
+    if capital is not None:
+        execution["capital"] = float(capital)
     if cost_model == "default":
         from research.auto_research.costs import india_cash_costs
         cost_model = india_cash_costs
+    else:
+        execution["cost_model"] = getattr(cost_model, "__name__", str(cost_model))
     hist, bench, dates = load_panel(provider, end)
     in_split = [d for d in dates if (start is None or d >= start) and d <= end]
     if not hist or not in_split:
@@ -211,11 +225,15 @@ def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: 
     index = {sym: {b.date: i for i, b in enumerate(bars)} for sym, bars in hist.items()}
     bench_index = {b.date: i for i, b in enumerate(bench)}
     hold = int(getattr(spec, "max_holding_days", 10) or 10)
-    book = PaperBook(capital=capital, slippage_bps=slippage_bps, cost_model=cost_model)
+    book = PaperBook(capital=execution["capital"], risk_per_trade_pct=execution["risk_per_trade_pct"],
+                     max_position_pct=execution["max_position_pct"],
+                     max_total_risk_pct=execution["max_total_risk_pct"],
+                     max_positions=execution["max_positions"], slippage_bps=execution["slippage_bps"],
+                     cost_model=cost_model)
     ev = CanonicalEvaluation(report=EvidenceReport(), split=split, strategy_id=spec.strategy_id,
                              strategy_hash=spec.config_hash(),
                              snapshot_id=str(getattr(provider, "snapshot_id", "") or ""),
-                             start=in_split[0], end=in_split[-1])
+                             start=in_split[0], end=in_split[-1], execution=execution)
     sig_by_key: dict = {}
     for k, d in enumerate(in_split):
         bars = {}
@@ -268,6 +286,7 @@ def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: 
             "signal_entry": sig.get("entry"), "stop": t.stop_price, "target": sig.get("target"),
             "exit_date": t.exit_date, "exit_price": round(t.exit_price, 6),
             "exit_reason": t.exit_reason, "qty": t.qty,
+            "cost": round((t.exit_price - t.entry_price) * t.qty - t.pnl, 6), "pnl": round(t.pnl, 6),
             "net_R": round(t.realized_R, 6),
             "gross_R": round((t.exit_price - t.entry_price) / r_unit, 6),
             "strategy_hash": t.strategy_hash, "semantics_version": t.semantics_version})

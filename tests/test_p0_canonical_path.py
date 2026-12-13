@@ -187,7 +187,7 @@ def test_verifier_detects_an_invented_signal(panel, dev_breakout):
     logged = {(s["date"], s["symbol"]) for s in bad.signals}
     quiet = next(d for d in bad.sessions if (d, "S0") not in logged)    # the spec did not fire
     bad.signals.append(dict(bad.signals[0], symbol="S0", date=quiet, status="REFUSED", reason="x"))
-    _mismatch(panel, bad, "not produced by the spec")
+    _mismatch(panel, bad, "ledger has 1, replay has 0")
 
 
 def test_verifier_detects_a_dropped_losing_trade(panel, dev_breakout):
@@ -196,22 +196,22 @@ def test_verifier_detects_a_dropped_losing_trade(panel, dev_breakout):
     key = (loser["signal_date"], loser["symbol"])
     bad.trades = [t for t in bad.trades if (t["signal_date"], t["symbol"]) != key]
     bad.signals = [s for s in bad.signals if (s["date"], s["symbol"]) != key]
-    _mismatch(panel, bad, "missing from the ledger")
+    _mismatch(panel, bad, "ledger has 0, replay has 1")
 
 
 def test_verifier_detects_tampered_results(panel, dev_breakout):
     bad = _copy(dev_breakout)
     bad.report.net_expectancy_R += 0.5
-    _mismatch(panel, bad, "expectancy differs")
+    _mismatch(panel, bad, "report net_expectancy_R")
     bad2 = _copy(dev_breakout)
     bad2.trades[0]["exit_price"] = float(bad2.trades[0]["exit_price"]) * 3
-    _mismatch(panel, bad2, "outside the bar's range")
+    _mismatch(panel, bad2, "exit_price")
 
 
 def test_verifier_detects_holdout_and_foreign_evidence(panel, dev_breakout):
     bad = _copy(dev_breakout)
     bad.trades[0]["exit_date"] = "2025-11-03"
-    _mismatch(panel, bad, "outside the split")
+    _mismatch(panel, bad, "inside the protected holdout")
     _mismatch(panel, dev_breakout, "another spec", spec=PULLBACK)
     bad3 = _copy(dev_breakout)
     bad3.splits_hash = "0" * 16
