@@ -691,6 +691,9 @@ class HostSupervisor:
 
 
 def main() -> int:
+    from data import egress_guard
+
+    egress_guard.install()   # this process probes market routes itself; children install their own (13 Dec)
     supervisor = HostSupervisor()
 
     def _stop(_signum, _frame):
