@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyQ3GXKARVvwiMCqKq3
-lease_expires_utc: 2026-12-13T13:45:00Z
+lease_expires_utc: 2026-12-13T14:25:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -99,9 +99,10 @@ Refresh the lease on every push.
   This also closes the T6 known gap (python -I/-E/-S and empty-env children are guarded once they import `data`).
   Pinned by tests/test_egress_guard_on_import.py (python -I child, owner override, both reproduced mains under
   QT_EGRESS_STRICT=1 with a loopback positive control, static rule + negative control); failing-first verified.
-  Two tests adjusted for the in-process guard: test_acceptance_fixture's fake `requests` is installed after
+  Three tests adjusted for the in-process guard (CI 49095579479 shard 8 caught the third): test_acceptance_fixture's fake `requests` is installed after
   `import data`; test_network_hermeticity's harness-stub tests use a PERMITTED host (api.upstox.com) because
-  nse_web is now refused before the test stub. Under opt-in QT_EGRESS_STRICT=1 the RSS-fallback hermeticity test
+  nse_web is now refused before the test stub; test_prospective_shadow_research's loaded-modules check runs its
+  child without the exported site hook (as ops_supervisor runs the ledger: PYTHONPATH = frozen checkout only). Under opt-in QT_EGRESS_STRICT=1 the RSS-fallback hermeticity test
   is refused earlier (expected; CI does not set strict). Every commit touching these files changes the shadow
   ledger's code identity for future checkouts; frozen ledgers are unaffected.
 - T5 Next unblocked work for scheduled sessions:
