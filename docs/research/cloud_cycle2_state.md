@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: session_01JGESyTEV3xecrCr3D9iqg2
-lease_expires_utc: 2026-12-13T07:49:11Z
+lease_owner: none (released by session_01JGESyTEV3xecrCr3D9iqg2)
+lease_expires_utc: 2026-12-13T05:06:16Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -85,7 +85,7 @@ Refresh the lease on every push.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
   d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (latest report:
-     8ef3450f, issuecomment-7663245978; no relay comment newer than 7486802573).
+     5cf43de4, issuecomment-7666435714; no relay comment newer than 7486802573).
   e) DONE: the three re-review minors, each with a failing-first test: curl cross-host redirects now
      disable session-level Authorization and Session(auth=...) too; a child guarded by the private copy
      gets that same instance when it imports data.egress_guard (one guard, one exception class, no
@@ -123,3 +123,11 @@ Refresh the lease on every push.
   Product Acceptance 49047820744, Terminal UI 49047820756, Host Migration Gate 49047820795, Dependency Advisory
   49047820779; real data 49047820745 BLOCKED_D2). Report posted on #333 (issuecomment-7663245978). Queue: no
   unblocked task left (T5f, T2 and the T4 owner items wait on owner decisions). Lease released.
+- 2026-12-13 ~10:00-11:00 IST (scheduled run, session_01JGESyTEV3xecrCr3D9iqg2): no new owner relay comments on #333.
+  T8 (FinTel scrapers gated by the source registry) at 23ed2fa, review fixes at 5cf43de4. All five required
+  workflows green at 5cf43de4 (CI 49068507061, Product Acceptance 49068507001, Terminal UI 49068507022, Host
+  Migration Gate 49068506953, Dependency Advisory 49068506946); real data 49068506952 BLOCKED_D2 as designed.
+  (CI 49067746907 at 23ed2fa was cancelled by the newer push; its other four were green.) Local: the 78 test
+  files touching the registry/guard/repo walks exit 0. Disclosure: the pre-fix reproduction opened one connection
+  attempt for www.nseindia.com from FinTel's browser; the sandbox egress proxy closed it (no response, no data).
+  Report posted on #333 (issuecomment-7666435714). Queue: no unblocked task left. Lease released.
