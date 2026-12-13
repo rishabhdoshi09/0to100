@@ -1,7 +1,7 @@
 """
 NSE Bhavcopy Store — official whole-market OHLCV, no Yahoo.
 
-One daily CSV from NSE covers EVERY listed stock. We keep ~260 trading
+One daily CSV from NSE covers EVERY listed stock. We keep ~500 trading (DEFAULT_DAYS)
 days of these on disk (logs/bhav/) and build per-symbol OHLCV frames
 in memory. First build downloads history once; after that only the
 newest day is fetched.

@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyTEV3xecrCr3D9iqg2 (interactive, owner-directed)
-lease_expires_utc: 2026-12-13T08:24:16Z
+lease_expires_utc: 2026-12-13T08:42:19Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -80,6 +80,16 @@ Refresh the lease on every push.
   Known, documented, not fixed: in strict mode the browser refuses unknown hosts on first hops only (no
   redirect/WebSocket check); WebSockets to path-scoped hosts; exact-host registry (bare nseindia.com or other
   subdomains count as unknown, a registry design shared with QuantTerm, for the owner).
+- T9 Owner-directed reconciliation (13 Dec, interactive): docs/research/source_permission_reconciliation_2026-12-13.md.
+  D2 split into (a) held-archive host research (CONFIRMED per host records 57a4d22; no owner-authored record),
+  (b) automated NSE collection (NOT APPROVED) and (c) cloud CI (NOT APPROVED); the real-data workflow no longer
+  accepts QT_D2_DECISION and reports BLOCKED_NO_PERMITTED_EOD_SOURCE. Registry domain_suffixes for refused
+  sources (bare/unlisted subdomains refused, never for allowed sources). FinTel allowlist-only (unknown hosts,
+  redirect hops, WebSockets, subdomains, proxies). New workflow FinTel Source Gate (browser) runs the browser tests
+  with skips forbidden. P6 LLM isolation: risk.position_sizer no longer imports the DeepSeek client (TradingSignal
+  -> core/trading_signal.py); the stock-workspace XGBoost news lookup no longer uses OpenAI embeddings
+  (news/keyword_match.py); tests/test_no_llm_native_path.py. Decision table and Upstox/Kite EOD verification
+  recorded (proposals only; no source newly permitted).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
