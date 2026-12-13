@@ -75,12 +75,7 @@ jobs:
         run: |
           set -euo pipefail
           ready=0
-          # A clean runner downloads ~540 official NSE bhavcopy sessions before history is
-          # current. Since mid-December that took longer than the old 450-poll (~15 min)
-          # window on every run of this branch (failed at 315/538 and at 538/538), while
-          # nothing was wrong with the stack. The readiness criteria below are unchanged;
-          # only the patience is longer (~45 min, well inside the 90-min job limit).
-          for _ in $(seq 1 1350); do
+          for _ in $(seq 1 450); do
             api=0; ui=0; reports=0; health=0
             if curl -fsS --max-time 5 http://127.0.0.1:8765/api/health > logs/product/pre_acceptance_health.json 2>/dev/null; then api=1; fi
             if curl -fsS --max-time 5 http://127.0.0.1:5173/ >/dev/null 2>&1; then ui=1; fi
