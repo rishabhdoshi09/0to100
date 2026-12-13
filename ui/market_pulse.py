@@ -8,6 +8,7 @@ from __future__ import annotations
 import streamlit as st
 from datetime import datetime
 import pytz
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 
 def _is_market_open() -> bool:

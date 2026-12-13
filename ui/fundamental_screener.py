@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Any, Dict, List, Optional
 
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # ── Colour palette (matches DevBloom theme) ───────────────────────────────────
 _CYAN   = "#00d4ff"

@@ -7,6 +7,8 @@ from dataclasses import dataclass, field
 from typing import Any
 from playwright.async_api import Browser, BrowserContext, Page, async_playwright
 
+from app.core import source_gate
+
 _STEALTH_SCRIPT = """
 Object.defineProperty(navigator, 'webdriver', { get: () => undefined });
 Object.defineProperty(navigator, 'plugins', { get: () => [1, 2, 3, 4, 5] });
@@ -41,13 +43,17 @@ class BrowserPool:
 
     async def start(self) -> None:
         self._playwright = await async_playwright().start()
+        # Refused sources (QuantTerm registry, D2) are unresolvable in this browser, on every hop;
+        # no launch proxy: a proxy would resolve them instead (see app/core/source_gate.py).
         self._browser = await self._playwright.chromium.launch(
             headless=True,
             args=[
                 "--no-sandbox",
                 "--disable-blink-features=AutomationControlled",
                 "--disable-dev-shm-usage",
+                *source_gate.chromium_args(),
             ],
+            env=source_gate.browser_env(),
         )
 
     async def stop(self) -> None:
@@ -68,7 +74,9 @@ class BrowserPool:
             ),
             locale="en-IN",
             timezone_id="Asia/Kolkata",
+            service_workers="block",      # a service worker's fetches would skip the context route
         )
+        await ctx.route("**/*", source_gate.playwright_route)
         await ctx.add_init_script(_STEALTH_SCRIPT)
         return ctx
 
@@ -105,6 +113,7 @@ class BaseScraper:
     async def _navigate_with_retry(
         self, page: Page, url: str, wait_for: str = "networkidle", max_retries: int = 3
     ) -> None:
+        source_gate.check(url)            # refused sources fail at once, without retries
         for attempt in range(max_retries):
             try:
                 await page.goto(url, wait_until=wait_for, timeout=30000)

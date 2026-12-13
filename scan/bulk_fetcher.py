@@ -25,6 +25,7 @@ from datetime import datetime, timedelta
 from typing import Any, Callable, Optional
 
 import pandas as pd
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 _yf_cache: dict[str, pd.DataFrame] = {}
 _kite_cache: dict[str, pd.DataFrame] = {}

@@ -15,6 +15,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 import yfinance as yf
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # ---------------------------------------------------------------------------
 # Default NSE universe to sample when signal_tracker.db is unavailable

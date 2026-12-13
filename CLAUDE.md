@@ -12,7 +12,8 @@ branches such as `overhaul/evidence-lab` are not the current product path.
 ```
 app.py                    # unused stub — prints the desk start command
 frontend/                 # Vite/React desk (the product UI)
-terminal_product_api.py   # FastAPI :8765
+terminal_product_api.py   # FastAPI :8765 (the host supervisor's market_api child runs
+                          #   terminal_product_api_parallel:app, i.e. api/app.py)
 
 ├── data/                 # Market data layer
 │   ├── bhavcopy_store.py # PRIMARY history: NSE official bhavcopy, ~500
@@ -302,7 +303,26 @@ must never be a primary dependency again.
 binding for every launcher process. A registered source that is not PERMITTED (NSE web,
 NSE indices, BSE, Yahoo, Google, Screener, news sites) fails closed as a transport error;
 the owner re-enables one only with `QT_SOURCE_ALLOW=<source_id>` after the D2 decision.
-See `docs/e3/E3_TAKEOVER_REPORT.md`.
+See `docs/e3/E3_TAKEOVER_REPORT.md`. Since 12 Dec the guard is also installed by `api/app.py`
+and `terminal_api.py` (the shell-launched APIs) and follows the process tree: `install()` puts
+`data/_egress_site` (a chaining sitecustomize) on `PYTHONPATH`, so child interpreters are guarded
+too. Hosts outside the registry are still not refused (news sites); that is an open owner decision.
+Since 13 Dec a refused source's registrable domain is refused too (`domain_suffixes`: bare
+`nseindia.com`, any unlisted `*.nseindia.com`/`*.bseindia.com`/`*.screener.in`/... host), never for an
+allowed source. The FinTel sub-app (`fintel/`, own containers) enforces a pinned copy of the registry
+allowlist-only (`fintel/backend/app/core/source_gate.py`; unknown hosts refused on every hop). D2 scope
+and the source decision table: `docs/research/source_permission_reconciliation_2026-12-13.md`.
+No LLM in the native path (P6): `tests/test_no_llm_native_path.py` proves the canonical stack imports
+no LLM client; DeepSeek stays an optional owner-facing feature (JARVIS, coach polish).
+
+**Product Acceptance lanes:** the `Product Acceptance` workflow runs on labelled synthetic
+history (`scripts/acceptance_fixture_history.py`, provenance FIXTURE, usable only on a CI runner
+with `QT_ACCEPTANCE_FIXTURE=1`; the desk shows a FIXTURE DATA pill). It proves mechanics, not data
+or edge. `Product Acceptance (real data)` stays BLOCKED_NO_PERMITTED_EOD_SOURCE until the owner
+permits automated acquisition in CI (`QT_REALDATA_SOURCE_DECISION=APPROVED_FOR_AUTOMATED_CI_ACQUISITION`,
+`QT_REALDATA_SOURCE_ALLOW`, plus `QT_NSE_AUTOMATED_COLLECTION=OWNER_APPROVED` if it names an NSE web
+source). D2 (held-archive research on the host) does not unblock it. The `FinTel Source Gate (browser)`
+workflow runs the FinTel gate tests with real Chromium and fails on any skip.
 
 ## Daily Ops
 

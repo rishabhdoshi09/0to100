@@ -1,6 +1,7 @@
 from __future__ import annotations
 import structlog
 from app.scrapers.base import BaseScraper, BrowserPool, ScrapeResult
+from app.core import source_gate
 from app.core.config import settings
 
 log = structlog.get_logger(__name__)
@@ -29,6 +30,7 @@ class BSEScraper(BaseScraper):
             for key, url_tpl in _ENDPOINTS.items():
                 try:
                     url = url_tpl.format(scrip_code=scrip_code, from_date="20240101")
+                    source_gate.check(url)
                     resp = await page.evaluate(
                         f"""async () => {{
                             const r = await fetch('{url}', {{ headers: {{ 'Accept': 'application/json' }} }});

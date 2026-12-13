@@ -45,6 +45,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from core.atomic_io import atomic_write_text
 from research.panel import fullpanel as fp
 

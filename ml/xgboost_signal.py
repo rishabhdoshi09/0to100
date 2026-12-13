@@ -113,9 +113,10 @@ class XGBoostSignalGenerator:
         # ── Inject live news sentiment into the inference row ─────────────────
         news_sentiment = 0.0
         try:
-            from news.semantic_index import SemanticNewsIndex
+            # native keyword match, never the OpenAI-embedding index (P6 LLM-path isolation, 13 Dec 2026)
+            from news.keyword_match import articles_for_symbol
             from news.vader_scorer import batch_score
-            articles = SemanticNewsIndex().search(symbol, top_k=5)
+            articles = articles_for_symbol(symbol, top_k=5)
             if articles:
                 scored = batch_score(articles)
                 news_sentiment = sum(a.get("vader_score", 0.0) for a in scored) / len(scored)

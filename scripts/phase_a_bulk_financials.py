@@ -14,6 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from core.atomic_io import atomic_write_text
 from core.live_volume import on_live_volume
 from core.runtime_paths import runtime_root
@@ -303,6 +304,9 @@ def _ingest(http, artifacts, db, symbol, period, url, entry, metadata_url, metad
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()   # names nse_web (UNRESOLVED; D2): the registry decides before any request (13 Dec)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("base", type=Path)
     parser.add_argument("frontier", type=Path)

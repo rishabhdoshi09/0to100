@@ -248,6 +248,8 @@ function App() {
   const healthGate = useRef(createPollGate())
   const healthFailures = useRef(0)
   const [startupState, setStartupState] = useState<DeskStartupState>('PREPARING_DATA')
+  // CI acceptance runs on labelled synthetic history; never let it pass for market prices.
+  const [fixtureLabel, setFixtureLabel] = useState('')
   const [healthReason, setHealthReason] = useState('')
   const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
   const istClock = useIstClock()
@@ -396,6 +398,9 @@ function App() {
           hasSavedData,
         })
         setStartupState(next)
+        setFixtureLabel(payload.history?.provenance === 'FIXTURE'
+          ? String(payload.history?.provenance_label || 'ACCEPTANCE FIXTURE: synthetic prices, not market data')
+          : '')
         setHealthReason(String(payload.resources?.reason || payload.reason || deskStartupRecovery(next)))
       } catch {
         healthGate.current.fail(1500, 30_000)
@@ -746,6 +751,11 @@ function App() {
             >
               <i /> {deskStartupLabel(startupState)}
             </span>
+            {fixtureLabel && (
+              <span className="offline-pill" title={fixtureLabel} data-testid="fixture-data-pill">
+                <i /> FIXTURE DATA · NOT MARKET PRICES
+              </span>
+            )}
             {brokerView.label === 'ZERODHA OK' ? (
               <span className={brokerView.tone} title={brokerView.title} data-testid="zerodha-status-pill">
                 <i /> {brokerView.label}

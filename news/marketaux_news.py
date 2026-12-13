@@ -17,6 +17,7 @@ from typing import Any, Dict, List, Optional
 
 import requests
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from news.fetcher import RawArticle
 from logger import get_logger
 

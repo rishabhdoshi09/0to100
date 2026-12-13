@@ -217,7 +217,14 @@ def test_code_identity_covers_every_module_actually_loaded():
             "files = sorted({str(pathlib.Path(m.__file__).resolve().relative_to(root)) for m in list(sys.modules.values())\n"
             "    if getattr(m, '__file__', None) and pathlib.Path(m.__file__).resolve().is_relative_to(root)})\n"
             "print(json.dumps(files))\n")
-    out = subprocess.run([sys.executable, "-c", code], cwd=R._REPO, capture_output=True, text=True, check=True)
+    # The ledger's own imports, as the research supervisor runs it (research/prospective/ops_supervisor.py
+    # _clean_env: PYTHONPATH = the frozen checkout only). This test process may have installed the egress
+    # guard (importing `data` does, 13 Dec 2026), which exports its start-up hook (data/_egress_site) to
+    # children on PYTHONPATH; that hook is environment, not something the ledger imports.
+    import os
+    env = {k: v for k, v in os.environ.items() if k not in {"PYTHONPATH", "QT_EGRESS_GUARD"}}
+    out = subprocess.run([sys.executable, "-c", code], cwd=R._REPO, capture_output=True, text=True, check=True,
+                         env=env)
     loaded = set(json.loads(out.stdout.strip().splitlines()[-1]))
     assert loaded and loaded <= set(R.code_closure()), sorted(loaded - set(R.code_closure()))
 

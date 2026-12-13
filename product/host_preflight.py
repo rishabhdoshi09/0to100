@@ -827,6 +827,11 @@ def probe_market_access(
     can no longer masquerade as a firewall. Capability then decides the check
     status, and a required capability that is not USABLE still blocks.
     """
+    if probe is None:
+        # The real probes request nse_web routes (UNRESOLVED; D2). Whoever calls this
+        # (supervisor, installer, CLI), the registry decides before a byte is sent (13 Dec).
+        from data import egress_guard
+        egress_guard.install()
     resolved = tuple(endpoints) if endpoints is not None else market_endpoints()
     results: list[ProbeResult] = []
     labels: dict[str, tuple[str, str]] = {}
@@ -987,4 +992,7 @@ def main(argv: list[str] | None = None) -> int:
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()   # names nse_web (UNRESOLVED; D2): the registry decides before any request (13 Dec)
     raise SystemExit(main())

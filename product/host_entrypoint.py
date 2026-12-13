@@ -283,6 +283,9 @@ def trim_inherited_log(fd: int, *, max_bytes: int = _LAUNCHD_LOG_MAX_BYTES,
 
 
 def main() -> int:
+    from data import egress_guard      # lazy: the host-migration gate imports this module without requests
+
+    egress_guard.install()             # the service root: its own probes and every child are guarded (13 Dec)
     trim_inherited_log(2)
     load_env_file(os.environ.get("QT_HOST_ENV_FILE"))
     from product import host_storage_alert as storage_alert

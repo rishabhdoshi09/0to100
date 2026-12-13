@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 import pandas as pd
 import plotly.graph_objects as go
 import yfinance as yf
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 TIMEFRAMES = {
     "1d":  ("1d",  "1d",  90),
