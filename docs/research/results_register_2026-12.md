@@ -471,7 +471,7 @@ the parse defect and answers the delisted-coverage question (asked 7 Dec).
   - features enter the walk-forward only from fields that MATCH in R1b;
   - no look is spent until a pre-registered strategy test uses them.
 
-### V3: result (13 Dec 2026, ~12:40 IST): fundamentals **UNSUITABLE** for historical research by the registered rule; other datasets judged individually
+### V3: result (13 Dec 2026, committed 12:02:27 IST in fe960688): fundamentals **UNSUITABLE** for historical research by the registered rule; other datasets judged individually
 
 **Run.**
 - 62 of 20,000 Pro credits used, under the local cap of 1,500.
