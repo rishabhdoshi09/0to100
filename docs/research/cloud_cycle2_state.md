@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyQ3GXKARVvwiMCqKq3
-lease_expires_utc: 2026-12-13T14:25:00Z
+lease_expires_utc: 2026-12-13T14:55:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -163,3 +163,14 @@ Refresh the lease on every push.
   BLOCKED_NO_PERMITTED_EOD_SOURCE as designed. Report on #333 (issuecomment-7667097732). Owner decisions open:
   D2 scope confirmation in writing, desk EOD source, Business Standard RSS, unregistered desk hosts, widening
   proposals. Lease released.
+- 2026-12-13 ~14:00-17:30 IST (scheduled run, session_01JGESyQ3GXKARVvwiMCqKq3): no new owner relay comments on #333.
+  T10 at 6908503 (guard installed whenever `data` loads; 64 modules import it). CI 49095579479 failed at 6908503
+  (shard 8: shadow-ledger identity test saw the exported site hook); fixed at 921ded69. All workflows green at
+  921ded69 (CI 49097830532, Product Acceptance 49097830524, Terminal UI 49097830521, Host Migration Gate
+  49097830531, Dependency Advisory 49097830528, FinTel Source Gate (browser) 49097830560); real data 49097830534
+  BLOCKED_NO_PERMITTED_EOD_SOURCE as designed. Independent review (fresh agent) of ab5c0cd..921ded6: nothing
+  important (64 edited modules import cleanly at base and head; private-instance paths checked in real children);
+  two test-hardening minors fixed in the next commit (mains test asserts nse_web refusals > 0; Telegram/DeepSeek
+  variables dropped from the children). Local: a full-suite run (timed out at ~98% on this 2-core box) showed only
+  the adjusted tests plus order/time-dependent desk_note and historical_paper_loop cases that pass in isolation and
+  in CI.

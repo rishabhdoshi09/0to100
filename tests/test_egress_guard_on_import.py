@@ -54,14 +54,16 @@ STUB = textwrap.dedent("""
     def _report(**extra):
         guard = sys.modules.get("data.egress_guard")
         print("RESULT " + json.dumps({"reached": REACHED,
-                                      "guard_active": bool(guard and guard.status()["installed"]), **extra},
+                                      "guard_active": bool(guard and guard.status()["installed"]),
+                                      "blocked": (guard.status()["blocked_requests"] if guard else {}), **extra},
                                      default=str))
 """)
 
 
 def _clean_env(**extra: str) -> dict:
     drop = {"PYTHONPATH", "QT_EGRESS_GUARD", "QT_SOURCE_ALLOW", "QT_EGRESS_STRICT", "KITE_ACCESS_TOKEN",
-            "KITE_API_KEY", "KITE_API_SECRET", "UPSTOX_ACCESS_TOKEN"}
+            "KITE_API_KEY", "KITE_API_SECRET", "UPSTOX_ACCESS_TOKEN", "TELEGRAM_BOT_TOKEN", "TELEGRAM_CHAT_ID",
+            "DEEPSEEK_API_KEY"}
     env = {k: v for k, v in os.environ.items() if k not in drop}
     env.update(extra)
     return env
@@ -142,6 +144,7 @@ def test_hand_run_research_mains_cannot_reach_nse_web(module, tmp_path):
     env = _clean_env(QT_RUNTIME_ROOT=str(tmp_path / "rt"), QT_EGRESS_STRICT="1", PYTHONPATH=str(ROOT))
     out = _run([sys.executable, "-c", code], env)
     assert out["guard_active"] is True, out
+    assert out["blocked"].get("nse_web", 0) > 0, out          # the main really ran into the refusal (not vacuous)
     assert _restricted(out["reached"]) == [], out["reached"][:5]
     assert out["reached"] == [CONTROL], out["reached"][:5]
 
