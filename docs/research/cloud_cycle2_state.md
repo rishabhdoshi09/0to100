@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyTGuQ6sYQr1KRuUwkb
-lease_expires_utc: 2026-12-13T03:35:07Z
+lease_expires_utc: 2026-12-13T03:50:20Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -50,6 +50,11 @@ Refresh the lease on every push.
   preflight's required bhavcopy check now FAILs with "not permitted" (honest under D2; the guarded bootstrap
   child was already refused). Noted, not changed: host_supervisor._kick_scan_worker starts
   `scripts/local_stack.py scan` with PYTHONPATH replaced (no site hook); it only posts to 127.0.0.1.
+  Follow-up sweep at 6df95c36: every module with a __main__ block that names a URL of a registered, not-permitted
+  source must install the guard first (tests/test_egress_guard_script_mains.py). Three operator scripts did not:
+  scripts/verify_nse_calendar.py --fetch (reproduced against the stub), scripts/phase_a_bulk_financials.py,
+  core/regime_engine.py run directly. All fixed. The sweep only sees literal URLs: a URL built at run time from
+  config is still covered only by the module's own install.
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
@@ -84,3 +89,8 @@ Refresh the lease on every push.
   Product Acceptance 49024781519, Terminal UI 49024781476, Host Migration Gate 49024781478, Dependency
   Advisory 49024781543; real data 49024781736 BLOCKED_D2). Report posted on #333 (issuecomment-7659767203).
   Queue: no unblocked task left (T5f and T2 wait on owner decisions). Lease released.
+- 2026-12-13 ~06:05 IST (scheduled run, session_01JGESyTGuQ6sYQr1KRuUwkb): no new owner relay comments on #333.
+  T7 at d783a50f (host root process guarded; refusals classified SOURCE_NOT_PERMITTED). All five required
+  workflows green at 9adfd25c (CI 49046445701, Product Acceptance 49046445665, Terminal UI 49046445698, Host
+  Migration Gate 49046445737, Dependency Advisory 49046445704); real data 49046445663 BLOCKED_D2 as designed.
+  Local: the 39 host/egress test files and the 68 files touching the changed modules exit 0.
