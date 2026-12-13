@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: host session cse_01JGESySHJgbdq9UBK8UWrUy (handover request)
-lease_expires_utc: 2026-12-13T15:20:00Z
+lease_owner: none (released by host session cse_01JGESySHJgbdq9UBK8UWrUy after the T0 request)
+lease_expires_utc: 2026-12-13T14:51:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -15,6 +15,18 @@ Refresh the lease on every push.
 
 ## Task queue (top unblocked first; mark DONE / BLOCKED with evidence)
 
+- T0 HANDOVER (owner-directed, requested 2026-12-13T14:51:00Z by host session cse_01JGESySHJgbdq9UBK8UWrUy): the owner asked
+  (13 Dec) to merge this line with the host's P0/P1 line `claude/p0-canonical-20261213` only after a coordinated lease
+  handover. Next session, before anything else:
+  1. Start no new task. Finish and push only work already in flight (none is in flight at this request).
+  2. Wait for all workflows on the exact head SHA. Required: CI, Product Acceptance (fixture lane), Terminal UI,
+     Host Migration Gate, Dependency Vulnerability Advisory, FinTel Source Gate. "Product Acceptance (real data)"
+     stays a SEPARATE lane and stays BLOCKED_D2. Do not merge the lanes or weaken either.
+  3. Record here: `handover: READY <final head SHA> <run IDs>` (or `handover: BLOCKED <reason>`), release the lease,
+     push, and then do no further work on this branch until the host records `handover: MERGED <sha>`.
+  Known integration point (host side, already proven on check branch claude/p0p1-cloud-merge-check-1797169958 @
+  29a9145f, all required workflows green): the FinTel registry copy needs the `dalalos_api` row that the P0/P1 line
+  registered. The host applies that fix in the merge; no change is needed here.
 - T1 Product Acceptance fixture lane: DONE. Green at c81219f (run 48993029714) and d78e104 (48996340725, with
   fixture indices: Market Report PASS; FIXTURE DATA pill e2e PASS). Real data: separate workflow, BLOCKED_D2.
 - T2 Legal research data: BLOCKED. IIMA library: citation request only; French library: copyright only;
