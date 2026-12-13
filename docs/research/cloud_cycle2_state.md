@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyTEV3xecrCr3D9iqg2
-lease_expires_utc: 2026-12-13T07:40:06Z
+lease_expires_utc: 2026-12-13T07:49:11Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -71,6 +71,15 @@ Refresh the lease on every push.
   requirements.txt has neither); they ran locally. Not covered: a proxy passed to chromium.launch (the wiring test
   forbids one); FinTel's Celery tasks still log a refusal as an unsuccessful scrape (no retry storm: scrapers
   return success=False rather than raise).
+  Independent review (fresh agent) of 23ed2fa: nothing important; minors fixed in the next commit with tests:
+  path-scoped refused hosts (IIMA, French) got no resolver rule, so a redirect hop into /iffm/ passed (now the
+  whole host is refused); the context route had no behavioural test (route-only test + pass-through control);
+  the httpx test leaked env changes and failed under QT_EGRESS_STRICT=1; browser tests skipped on any launch
+  error (now only when Chromium is missing); the transport inventory now forbids `from httpx import`, any httpx
+  attribute outside app/utils/http.py, and Playwright's page/context `.request`; strict-mode unknown-host hint.
+  Known, documented, not fixed: in strict mode the browser refuses unknown hosts on first hops only (no
+  redirect/WebSocket check); WebSockets to path-scoped hosts; exact-host registry (bare nseindia.com or other
+  subdomains count as unknown, a registry design shared with QuantTerm, for the owner).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).

@@ -111,6 +111,9 @@ def test_browser_rules_and_env_cover_every_refused_host():
         assert set(hosts) <= set(parts)
     assert env["no_proxy"].startswith("localhost,127.0.0.1,")
     assert "www.screener.in" not in G.refused_hosts(env={"QT_SOURCE_ALLOW": "screener"})
+    # path-scoped refused profiles: the browser refuses the whole host (review 13 Dec)
+    assert {"faculty.iima.ac.in", "web.iima.ac.in", "mba.tuck.dartmouth.edu"} <= set(hosts)
+    assert "faculty.iima.ac.in" not in G.refused_hosts(env={"QT_SOURCE_ALLOW": "iima_factor_library"})
 
 
 # ---------------------------------------------------------------------------------------------
@@ -177,10 +180,17 @@ def test_no_other_http_transport_in_fintel():
                         offenders.append(f"{path.relative_to(ROOT)}: {n}")
                 if root == "httpx" and path.name not in {"http.py", "ai_extraction.py"}:
                     offenders.append(f"{path.relative_to(ROOT)}: {n}")
+                if root == "httpx" and isinstance(node, ast.ImportFrom):
+                    offenders.append(f"{path.relative_to(ROOT)}: from {n} import ...")
+            # ai_extraction imports httpx (unused): any attribute use other than the gated client is a transport
+            if path.name != "http.py" and isinstance(node, ast.Attribute) and getattr(node.value, "id", "") == "httpx":
+                offenders.append(f"{path.relative_to(ROOT)}: httpx.{node.attr}")
+            # Playwright's APIRequestContext runs in the driver: no context route, no resolver rules
+            if isinstance(node, ast.Attribute) and node.attr == "request" and isinstance(node.ctx, ast.Load):
+                owner = ast.unparse(node.value)
+                if owner.split(".")[-1] in {"page", "ctx", "context", "browser_context", "playwright", "_playwright"}:
+                    offenders.append(f"{path.relative_to(ROOT)}: {owner}.request")
     assert not offenders, offenders
-    # ai_extraction imports httpx but must not build its own client
-    assert "httpx.AsyncClient(" not in (FINTEL / "app" / "workers" / "tasks" / "ai_extraction.py").read_text()
-    assert "httpx.Client(" not in (FINTEL / "app" / "workers" / "tasks" / "ai_extraction.py").read_text()
 
 
 # ---------------------------------------------------------------------------------------------
@@ -188,8 +198,10 @@ def test_no_other_http_transport_in_fintel():
 # ---------------------------------------------------------------------------------------------
 
 
-def test_httpx_hook_refuses_first_request_and_redirect_hop():
+def test_httpx_hook_refuses_first_request_and_redirect_hop(monkeypatch):
     httpx = pytest.importorskip("httpx")
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    monkeypatch.delenv("QT_EGRESS_STRICT", raising=False)
     sent = []
 
     def handler(request):
@@ -208,7 +220,6 @@ def test_httpx_hook_refuses_first_request_and_redirect_hop():
             with pytest.raises(G.SourcePermissionBlocked, match="screener"):
                 await client.get("https://unknown.example/redir")
 
-    os.environ.pop("QT_SOURCE_ALLOW", None)
     asyncio.run(run())
     assert sent == ["https://unknown.example/ok", "https://unknown.example/redir"], sent
 
@@ -322,8 +333,11 @@ async def _browser_or_skip(base):
     pool = base.BrowserPool()
     try:
         await pool.start()
-    except Exception as exc:    # no Chromium on this machine
-        pytest.skip(f"Chromium unavailable: {exc}")
+    except Exception as exc:
+        # skip only when no browser is installed; a launch broken by the gate's switches must FAIL
+        if "Executable doesn't exist" in str(exc) or "playwright install" in str(exc):
+            pytest.skip(f"Chromium unavailable: {exc}")
+        raise
     return pool
 
 
@@ -356,6 +370,37 @@ def test_browser_refuses_navigation_in_page_fetch_and_redirect_hop(monkeypatch):
     asyncio.run(run())
     assert "refused.test" not in srv.hosts(), srv.seen
     assert ("allowed.test", "/redir") in srv.seen
+
+
+@pytest.mark.parametrize("route_on", [True, False])
+def test_context_route_alone_refuses_in_page_fetch(monkeypatch, route_on):
+    """Resolver rules off for the fixture host, so only the context route can stop the fetch (review 13 Dec:
+    the route had no behavioural test). route_on=False is the control: a pass-through route lets it out."""
+    base = _load_base(monkeypatch, gate_rules=False)
+    if not route_on:
+        async def passthrough(route):
+            await route.continue_()
+        monkeypatch.setattr(G, "playwright_route", passthrough)
+    srv = _Server()
+    p = srv.port
+
+    async def run():
+        pool = await _browser_or_skip(base)
+        try:
+            ctx = await pool.new_context()
+            page = await ctx.new_page()
+            await page.goto(f"http://allowed.test:{p}/", wait_until="load", timeout=10000)
+            return await page.evaluate(
+                f"async () => {{ try {{ await fetch('http://refused.test:{p}/api', {{mode: 'no-cors'}});"
+                f" return 'sent'; }} catch (e) {{ return 'refused'; }} }}")
+        finally:
+            await pool.stop()
+
+    result = asyncio.run(run())
+    if route_on:
+        assert result == "refused" and "refused.test" not in srv.hosts(), srv.seen
+    else:
+        assert ("refused.test", "/api") in srv.seen, srv.seen
 
 
 def test_negative_control_without_the_gate_rules_the_redirect_hop_is_sent(monkeypatch):

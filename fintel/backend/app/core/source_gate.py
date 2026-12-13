@@ -22,8 +22,16 @@ Where it is enforced:
 * an httpx request hook, which httpx calls for every request it sends, redirects included.
 
 ``QT_EGRESS_STRICT=1`` also refuses hosts the registry does not know (loopback and
-private addresses stay allowed), as in QuantTerm. Browser host rules cover registered
-hosts only; unknown hosts in strict mode are refused by ``check`` and the route.
+private addresses stay allowed), as in QuantTerm. Known gap (review 13 Dec): in the
+browser, strict mode refuses an unknown host only on a first hop (``check`` and the route);
+a redirect hop or a WebSocket to an unknown host is not refused, whereas QuantTerm's guard
+checks every hop. The resolver rules cover registered refused hosts only.
+
+The gate reads the process environment: put QT_SOURCE_ALLOW in the compose ``env_file``
+(``fintel/.env``), not only in ``backend/.env``, which pydantic reads without exporting.
+Not gated: Playwright's ``page.request``/``context.request`` (runs in the driver, outside the
+browser) and SDKs with their own httpx clients; tests/test_fintel_source_gate.py forbids the
+first and any httpx use outside app/utils/http.py.
 """
 from __future__ import annotations
 
@@ -65,8 +73,9 @@ class SourcePermissionBlocked(ConnectionError):
     """A registered source whose automated use is not permitted (or, in strict mode, an unknown host)."""
 
     def __init__(self, url: str, source_id: str, status: str, reason: str):
-        super().__init__(f"SOURCE_PERMISSION_{status}:{source_id}: {reason}; "
-                         f"set QT_SOURCE_ALLOW={source_id} only with owner approval ({url})")
+        hint = ("register the host first" if source_id == "unknown"
+                else f"set QT_SOURCE_ALLOW={source_id} only with owner approval")
+        super().__init__(f"SOURCE_PERMISSION_{status}:{source_id}: {reason}; {hint} ({url})")
         self.url, self.source_id, self.status, self.reason = url, source_id, status, reason
 
 
@@ -131,12 +140,19 @@ def check(url: str, *, env=None, sources=None) -> None:
 
 
 def refused_hosts(*, env=None, sources=None) -> list[str]:
-    """Hosts whose whole-host decision is refused. A host shared with an allowed path-scoped profile
-    (www.nseindia.com/content/RSS/) is refused as a whole here: fail closed, FinTel does not use RSS."""
+    """Hosts with any refused registered path. The browser can only refuse whole hosts, so a host is
+    refused as a whole when the root or any registered path prefix on it is refused: the nse_rss
+    exemption on www.nseindia.com and the other pages of path-scoped hosts (faculty.iima.ac.in outside
+    /iffm/) are over-blocked. Fail closed; FinTel uses none of them (review 13 Dec: path-scoped
+    profiles were skipped, so a redirect hop into /iffm/ was not refused)."""
+    srcs = SOURCES if sources is None else sources
     out: list[str] = []
-    for _sid, hosts, _status, _prefixes in (SOURCES if sources is None else sources):
+    for _sid, hosts, _status, _prefixes in srcs:
         for host in hosts:
-            if host not in out and not decision(f"https://{host}/", env=env, sources=sources)[0]:
+            if host in out:
+                continue
+            paths = ["/"] + [p for _s, hs, _st, prefixes in srcs if host in hs for p in prefixes]
+            if any(not decision(f"https://{host}{p}", env=env, sources=sources)[0] for p in paths):
                 out.append(host)
     return out
 
