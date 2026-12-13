@@ -470,3 +470,39 @@ the parse defect and answers the delisted-coverage question (asked 7 Dec).
   - the availability clock is `filed_at` + 1 session, never `first_seen_at`, because all history is backfill;
   - features enter the walk-forward only from fields that MATCH in R1b;
   - no look is spent until a pre-registered strategy test uses them.
+
+### V3: result (13 Dec 2026, ~12:40 IST): fundamentals **UNSUITABLE** for historical research by the registered rule; other datasets judged individually
+
+**Run.**
+- 62 of 20,000 Pro credits used, under the local cap of 1,500.
+- The versions route, unknown companies and no-data answers were not charged.
+- Raw responses, the request ledger and all scoring stay private (`QuantTermResearch/dalalos-v3-20261213`).
+- No DalalOS-served value is reproduced here, because the terms forbid redistribution and the repository is public.
+
+| Test | Result | Rule |
+| --- | --- | --- |
+| R1a, defect re-check (V2 set) | **0 values changed** since 7 Dec. The L&T FY2025 owners-versus-total defect is **not fixed** | reported |
+| R1b, fresh accuracy (25 companies, FY2025-26 consolidated annual, against Upstox) | Gate fields **88 of 99 MATCH, 88.9%**: revenue 23/24, PBT 24/25, net profit 22/25, basic EPS 19/25. Non-gate: other income and total income 22/24 each | ≥ 98%: **FAIL** |
+| R2, clocks (28 served of 40 sampled company-periods, against the NSE dissemination archive) | **22 of 28 within ±1 day, 78.6%**. 5 are 2–10 days later (conservative); **1 is 6 days earlier** (look-ahead direction) | ≥ 95%: **FAIL** |
+| R3, provenance | `figures_basis as_filed` 28/28 (BSE XBRL 22, NSE XBRL 6). A public source document for 22/28; the NSE XBRL has no public URL | strict "with a source document" 78.6%: FAIL |
+| R4, revisions | 119 versions on 28 periods: 28 original, 88 `corrected_reparse`, 3 `revised` (0–3 days after the original). Change classes: 82 reparse, 5 restamp, 2 figures changed, 2 empty filing time. **0 genuine restatements** (≥ 30 days) | restatement handling UNVERIFIED |
+| R5, reconstruction | As-filed figures present on **28/28** originals and on every version (`include=figures`) | PASS |
+| Backfill | Earliest `first_available_at` 1 Sep 2026; `latency_trusted` false on every version | as V2 |
+| S2b, delisted coverage (40 GT-D companies, last traded Jul 2019 – Jun 2026, excluding V2's 20) | **0 of 40** (39 not found by ISIN or symbol, 1 no data) | survivorship-biased by construction |
+| C1, coverage (60 companies that filed in FY2019-20) | Known: 42/60. Annual statements FY2018-19 29/60, FY2019-20 33, FY2020-21 35, FY2021-22 40, FY2022-23 39, FY2023-24 40, FY2024-25 41 | descriptive |
+
+**R1b disagreements: 11 gate field-values across 9 companies, none adjudicated.**
+- The documents route is empty for 9 of the 10 disputed companies, and no other permitted filing source is reachable.
+- Categories:
+  - EPS shown to one decimal by Upstox (2, rounding-like);
+  - revenue gross versus net of excise (1, definitional);
+  - DalalOS's own `attribution_status: failed_reconciliation` (2 companies);
+  - large unexplained gaps in PBT, EPS and net profit, including one sign difference.
+- Even if every rounding and definitional case resolved in DalalOS's favour, R1b could not reach 98%.
+
+**Decision.** UNSUITABLE (R1b and R2). No DalalOS fundamental field enters the walk-forward or any historical
+study.
+- **Prospective use is possible but not adopted yet.** It would capture new filings as they appear (live-stored
+  versions become `latency_trusted`), with every gate field cross-checked against Upstox and disagreements flagged.
+  It is a P1 data-truth item, not now.
+- **Other datasets (each judged alone):** see `docs/research/dalalos_v3_acceptance_2026-12-13.md`.

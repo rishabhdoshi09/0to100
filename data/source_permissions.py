@@ -92,6 +92,20 @@ SOURCES: tuple[SourceProfile, ...] = (
         evidence="upstox_api_usage_policy.html: 'You do not need a separate NSE, BSE or exchange market data "
                  "licence for private use through Upstox APIs'"),
     SourceProfile(
+        "dalalos_api", ("mcp.dalalos.in",), PERMITTED,
+        ("financial_statements_versioned", "filing_versions", "corporate_actions", "shareholding", "promoter_pledge",
+         "index_events", "price_band_hits", "fo_ban_list_current", "bulk_block_deals", "security_history",
+         "identity_history", "market_cap_daily"),
+        retention="permanent, private (terms: 'There is no expiry on data you have already retrieved')",
+        use="private research, internal tools and models only; NO redistribution or public display (Business+ only, "
+            "filings data only); exchange-derived data stays internal; never ground truth for a competing dataset; no "
+            "bulk requests outside normal API use or beyond plan limits. V3 (13 Dec 2026): fundamentals UNSUITABLE for "
+            "historical research (R1b 88.9% < 98%, R2 78.6% < 95%, delisted 0/40); history is backfill from Sep 2026",
+        cost="Rs 699/month Pro: 20,000 REST credits, 120 req/min, 10 years of history",
+        evidence="dalalos.in/terms (10 Dec 2026): 'You may use DalalOS's output for your own private research, and "
+                 "inside your organisation'; redistribution 'outside your organisation in any form' prohibited; "
+                 "results_register V3"),
+    SourceProfile(
         "kite_api", ("api.kite.trade",), PERMITTED,
         ("historical_prices", "intraday_quotes", "daily_market_data", "index_data"),
         retention="NO permanent database unless Zerodha expressly permits (terms 4(b))",
