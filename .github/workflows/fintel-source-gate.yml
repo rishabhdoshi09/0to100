@@ -64,4 +64,6 @@ jobs:
           print(f"tests={tests} skipped={skipped}")
           if skipped:
               raise SystemExit(f"{skipped} test(s) skipped; this lane must run every browser test")
+          if tests < 33:   # 35 on 13 Dec: a renamed or deselected test must not pass silently
+              raise SystemExit(f"only {tests} tests ran; expected the full FinTel gate + registry suites")
           PY

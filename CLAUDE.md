@@ -12,7 +12,8 @@ branches such as `overhaul/evidence-lab` are not the current product path.
 ```
 app.py                    # unused stub — prints the desk start command
 frontend/                 # Vite/React desk (the product UI)
-terminal_product_api.py   # FastAPI :8765
+terminal_product_api.py   # FastAPI :8765 (the host supervisor's market_api child runs
+                          #   terminal_product_api_parallel:app, i.e. api/app.py)
 
 ├── data/                 # Market data layer
 │   ├── bhavcopy_store.py # PRIMARY history: NSE official bhavcopy, ~500

@@ -118,9 +118,11 @@ def test_unregistered_hosts_of_refused_sources_are_refused_as_that_source():
     # exact host and path still decide first: the NSE RSS feeds stay invited, other subdomains do not inherit it
     assert SP.decision("https://nsearchives.nseindia.com/content/RSS/Online_announcements.xml", allow=none)[1] == "nse_rss"
     assert SP.decision("https://www1.nseindia.com/content/RSS/Online_announcements.xml", allow=none)[:2] == (False, "nse_web")
-    # the owner switch for a source covers its domain too, and nothing else
-    assert SP.decision("https://nseindia.com/x", allow=frozenset({"nse_web"}))[0] is True
-    assert SP.decision("https://beta.bseindia.com/x", allow=frozenset({"nse_web"}))[0] is False
+    # the owner switch covers the source's listed hosts only, never its whole domain (review 13 Dec)
+    assert SP.decision("https://www.nseindia.com/x", allow=frozenset({"nse_web"}))[0] is True
+    for url, sid in (("https://nseindia.com/x", "nse_web"), ("https://login.yahoo.com/", "yahoo_finance"),
+                     ("https://beta.screener.in/", "screener")):
+        assert SP.decision(url, allow=frozenset({sid}))[:2] == (False, sid), url
 
 
 def test_domain_suffixes_never_widen_a_permission():

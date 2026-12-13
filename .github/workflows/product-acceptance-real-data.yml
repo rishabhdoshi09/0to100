@@ -53,7 +53,7 @@ jobs:
             if [[ "${LEGACY_D2:-}" == "APPROVED" ]]; then
               reason="${reason}; QT_D2_DECISION=APPROVED is set, but D2 covers held-archive research only, not CI acquisition"
             fi
-          elif [[ ",${SOURCE_ALLOW}," =~ ,(nse_web|nse_indices), && "${NSE_AUTOMATED:-}" != "OWNER_APPROVED" ]]; then
+          elif [[ ",${SOURCE_ALLOW//[[:space:]]/}," =~ ,(nse_web|nse_indices), && "${NSE_AUTOMATED:-}" != "OWNER_APPROVED" ]]; then
             reason="QT_REALDATA_SOURCE_ALLOW names an NSE web source; automated NSE collection needs QT_NSE_AUTOMATED_COLLECTION=OWNER_APPROVED (D2 excludes it)"
           fi
           if [[ -z "$reason" ]]; then

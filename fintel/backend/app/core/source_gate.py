@@ -146,9 +146,12 @@ def decision(url: str, *, env=None, sources=None) -> tuple[bool, str, str, str]:
         if _local(host):
             return True, "local", UNRESOLVED, "loopback or private address"
         return False, "unknown", UNRESOLVED, "host not in the source registry (FinTel is allowlist-only)"
-    sid, _hosts, status, _prefixes, _suffixes = profile
+    sid, hosts, status, _prefixes, _suffixes = profile
     if status in ALLOWED_STATUSES:
         return True, sid, status, status
+    if host not in hosts:
+        # matched by domain suffix only: refused even under an override (overrides cover listed hosts only)
+        return False, sid, status, "unregistered host in the source's domain (overrides cover listed hosts only)"
     if sid in owner_overrides(env):
         return True, sid, status, "owner override QT_SOURCE_ALLOW"
     return False, sid, status, "automated use not permitted"
@@ -188,26 +191,26 @@ def allowed_hosts(*, env=None, sources=None) -> list[str]:
     return out
 
 
-def domain_rules(*, env=None, sources=None) -> tuple[list[str], list[str]]:
-    """(refused domains, allowed domains) from the registry's domain suffixes."""
-    refused, allowed = [], []
+def refused_domains(*, sources=None) -> list[str]:
+    """Domain suffixes of refused sources. Hosts under them that are not listed are refused even under an
+    owner override, so these rules never depend on QT_SOURCE_ALLOW (and no global EXCLUDE is ever needed)."""
+    out: list[str] = []
     for profile in _sources(sources):
-        for d in profile[4]:
-            (allowed if _allowed_profile(profile, env) else refused).append(d)
-    return refused, allowed
+        if profile[2] not in ALLOWED_STATUSES:
+            out += [d for d in profile[4] if d not in out]
+    return out
 
 
 def host_resolver_rules(*, env=None, sources=None) -> list[str]:
-    """First matching rule wins (EXCLUDE applies globally). Order: refusals, allowed self-maps, loopback,
-    catch-all refusal."""
-    refused_domains, allowed_domains = domain_rules(env=env, sources=sources)
+    """First matching rule wins (EXCLUDE would apply globally, so none is used). Order: refused listed hosts,
+    allowed listed hosts, refused domains, loopback, catch-all refusal."""
+    allowed = allowed_hosts(env=env, sources=sources)
     rules = [f"MAP {h} ~NOTFOUND" for h in refused_hosts(env=env, sources=sources)]
-    for d in refused_domains:
+    # allowed (overridden) listed hosts come before their domain's refusal: first match wins
+    rules += [f"MAP {h} {h}" for h in allowed]
+    for d in refused_domains(sources=sources):
         rules += [f"MAP {d} ~NOTFOUND", f"MAP *.{d} ~NOTFOUND"]
-    rules += [f"MAP {h} {h}" for h in allowed_hosts(env=env, sources=sources)]
     rules += [f"MAP {h} {h}" for h in BROWSER_LOOPBACK]
-    for d in allowed_domains:                       # owner override of a source with a domain suffix
-        rules += [f"EXCLUDE {d}", f"EXCLUDE *.{d}"]
     rules.append("MAP * ~NOTFOUND")
     return rules
 

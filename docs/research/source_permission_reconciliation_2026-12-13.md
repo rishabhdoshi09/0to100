@@ -61,10 +61,18 @@ closed; `check()`/httpx honour the prefix).
 attributes the bare domain and any unlisted subdomain to the refused source: `nse_web` (nseindia.com,
 nseindia.in), `nse_indices`, `bse_web`, `screener`, `yahoo_finance` (yahoo.com), `news_web` (moneycontrol.com).
 Exact host and path still decide first, so the NSE RSS feeds stay INVITED and other subdomains do not inherit that.
-A test forbids suffixes on allowed sources. Effect on QuantTerm's egress guard: these hosts are now refused even
+A test forbids suffixes on allowed sources, and a domain-matched host stays refused even under `QT_SOURCE_ALLOW` (an override opens the source's listed hosts only, never e.g. every `*.yahoo.com` host). Effect on QuantTerm's egress guard: these hosts are now refused even
 with strict mode off (they were "unknown" and open). `google.com` was **not** given a suffix (it would refuse
 unrelated Google hosts); the four desk RSS hosts, nasdaqtrader and Wikipedia were **not** registered, because the
 owner's 12 Dec decision keeps unregistered news/US-universe hosts reachable on the desk (owner decision 4 below).
+
+**Independent review** (fresh agent, of 17e78a75..0fe1a0b3): nothing important that lets a host through; fixed in
+the next commit: the P6 audit now includes `api.app` / `terminal_product_api_parallel` (what the market_api child
+actually runs; it walked clean); overrides no longer widen to a source's whole domain (and the FinTel browser needs
+no global `EXCLUDE`); the real-data gate strips whitespace before looking for NSE sources; the FinTel lane also
+fails if fewer than 33 tests ran. Accepted limits: the static walk does not follow `__import__`/non-constant
+`import_module`/file-path loads (each such case in the reached set was checked by hand) and flags imports, not raw
+HTTP calls to an LLM endpoint (the FinTel/QuantTerm egress registries are the control there).
 
 ## 3. CI lane that runs the six browser tests
 

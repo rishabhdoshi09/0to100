@@ -46,8 +46,9 @@ class SourceProfile:
     evidence: str
     path_prefixes: tuple[str, ...] = field(default=())     # empty: the whole host
     #: registrable domains whose other hosts (the bare domain, unlisted subdomains) belong to this source.
-    #: Only for sources that are NOT allowed: a suffix must never widen a permission (13 Dec 2026: bare
-    #: nseindia.com and unlisted *.nseindia.com hosts read as "unknown" and were not refused).
+    #: Only for sources that are NOT allowed, and such hosts stay refused even under QT_SOURCE_ALLOW: a suffix
+    #: must never widen a permission (13 Dec 2026: bare nseindia.com and unlisted *.nseindia.com hosts read as
+    #: "unknown" and were not refused).
     domain_suffixes: tuple[str, ...] = field(default=())
 
     def matches(self, host: str, path: str) -> float:
@@ -155,7 +156,7 @@ SOURCES: tuple[SourceProfile, ...] = (
 )
 
 
-def profile_for(url: str) -> SourceProfile | None:
+def _match(url: str) -> tuple[SourceProfile | None, float]:
     parts = urlsplit(url)
     # "www.nseindia.com." is the same host as "www.nseindia.com" (review 12 Dec: a trailing dot bypassed the registry)
     host, path = (parts.hostname or "").lower().rstrip("."), parts.path or "/"
@@ -164,7 +165,11 @@ def profile_for(url: str) -> SourceProfile | None:
         s = p.matches(host, path)
         if s > strength:
             best, strength = p, s
-    return best
+    return best, strength
+
+
+def profile_for(url: str) -> SourceProfile | None:
+    return _match(url)[0]
 
 
 def owner_overrides(env: dict | None = None) -> frozenset[str]:
@@ -174,11 +179,15 @@ def owner_overrides(env: dict | None = None) -> frozenset[str]:
 
 def decision(url: str, *, allow: frozenset[str] | None = None) -> tuple[bool, str, str, str]:
     """(allowed, source_id, status, reason) for one automated request."""
-    p = profile_for(url)
+    p, strength = _match(url)
     if p is None:
         return False, "unknown", UNRESOLVED, "host not in the source registry (fail closed)"
     if p.status in ALLOWED_STATUSES:
         return True, p.source_id, p.status, p.evidence
+    if strength < 1:
+        # matched only by domain suffix: refused even under an owner override, which covers the registered
+        # hosts only (review 13 Dec: an override must not widen to every *.yahoo.com / *.nseindia.com host)
+        return False, p.source_id, p.status, "unregistered host in the source's domain (overrides cover listed hosts only)"
     if p.source_id in (owner_overrides() if allow is None else allow):
         return True, p.source_id, p.status, "owner override QT_SOURCE_ALLOW"
     return False, p.source_id, p.status, p.evidence

@@ -29,7 +29,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 #: the canonical product path (CLAUDE.md "Background daemons" and the native research loop)
 CANONICAL_ENTRIES = (
-    "terminal_product_api", "report_api", "operations.market_ops", "research.autonomy.supervisor",
+    "terminal_product_api", "terminal_product_api_parallel", "api.app", "report_api", "operations.market_ops", "research.autonomy.supervisor",
     "research.autonomy.jobs", "product.host_supervisor", "product.host_entrypoint", "product.paper_autopilot",
     "scan.market_scan_service", "scan.unified_scanner", "core.brain", "core.decision_journal",
     "risk.position_sizer", "risk.portfolio_risk", "research.harness", "gauntlet", "core.evidence_levels",

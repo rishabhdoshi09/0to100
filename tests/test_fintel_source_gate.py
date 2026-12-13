@@ -123,7 +123,8 @@ def test_every_url_fintel_scrapes_is_refused_by_default():
 def test_owner_override_reopens_one_source_only():
     env = {"QT_SOURCE_ALLOW": "screener"}
     G.check("https://www.screener.in/company/X/", env=env)
-    G.check("https://beta.screener.in/company/X/", env=env)
+    with pytest.raises(G.SourcePermissionBlocked, match="screener"):     # domain host: listed hosts only
+        G.check("https://beta.screener.in/company/X/", env=env)
     with pytest.raises(G.SourcePermissionBlocked, match="nse_web"):
         G.check("https://www.nseindia.com/api/quote-equity?symbol=X", env=env)
 
@@ -142,10 +143,9 @@ def _rules(env):
 def test_resolver_rules_are_allowlist_only_and_ordered():
     rules = _rules({})
     assert rules[-1] == "MAP * ~NOTFOUND", "the catch-all must come last (first match wins)"
-    refusals = [r for r in rules if r.endswith("~NOTFOUND")]
-    first_allow = min(i for i, r in enumerate(rules) if not r.endswith("~NOTFOUND"))
-    assert all(rules.index(r) < first_allow for r in refusals[:-1])
     hosts = G.refused_hosts(env={})
+    first_allow = min(i for i, r in enumerate(rules) if not r.endswith("~NOTFOUND"))
+    assert all(rules.index(f"MAP {h} ~NOTFOUND") < first_allow for h in hosts), "listed refusals first"
     assert {"www.nseindia.com", "www.screener.in", "api.bseindia.com", "www.bseindia.com"} <= set(hosts)
     for h in hosts:
         assert f"MAP {h} ~NOTFOUND" in rules
@@ -156,17 +156,19 @@ def test_resolver_rules_are_allowlist_only_and_ordered():
     assert not set(allowed) & set(hosts)
     for h in allowed + ["localhost", "127.0.0.1"]:
         assert f"MAP {h} {h}" in rules
-    assert not [r for r in rules if r.startswith("EXCLUDE")], "EXCLUDE is global in Chromium; only for overrides"
+    assert not [r for r in rules if r.startswith("EXCLUDE")], "EXCLUDE is global in Chromium; never used"
     # path-scoped refused profiles: the browser refuses the whole host
     assert {"faculty.iima.ac.in", "web.iima.ac.in", "mba.tuck.dartmouth.edu"} <= set(hosts)
 
 
 def test_resolver_rules_follow_owner_overrides():
     rules = _rules({"QT_SOURCE_ALLOW": "screener"})
-    assert "MAP www.screener.in www.screener.in" in rules
-    assert "EXCLUDE screener.in" in rules and "EXCLUDE *.screener.in" in rules
-    assert "MAP *.screener.in ~NOTFOUND" not in rules
+    # the override opens the listed hosts only; the rest of the domain stays refused (review 13 Dec)
+    assert "MAP www.screener.in www.screener.in" in rules and "MAP screener.in screener.in" in rules
+    assert rules.index("MAP www.screener.in www.screener.in") < rules.index("MAP *.screener.in ~NOTFOUND")
+    assert not [r for r in rules if r.startswith("EXCLUDE")]
     assert "MAP *.nseindia.com ~NOTFOUND" in rules
+    assert G.decision("https://beta.screener.in/x", env={"QT_SOURCE_ALLOW": "screener"})[:2] == (False, "screener")
     # a path-scoped source cannot be opened in the browser by its override: the rest of the host is unknown,
     # and the resolver can only decide per host (fail closed); check()/httpx still allow its prefix
     assert "faculty.iima.ac.in" in G.refused_hosts(env={"QT_SOURCE_ALLOW": "iima_factor_library"})
