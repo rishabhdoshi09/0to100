@@ -119,6 +119,14 @@ Refresh the lease on every push.
   (fundamentals/screener_deep.py) goes through requests.Session (refused, negative control reaches the adapter);
   nsepython (options/analytics.py, not in requirements) uses curl_cffi. Not covered, no QuantTerm caller: direct
   urllib3/http.client/socket use and websockets (KiteTicker: kite_api, permitted).
+  Independent review (fresh agent, stubs on every pool, no network) of d4b440f: nothing important (openai/anthropic
+  sync+async, URL forms, proxies, mounts, streams, private-instance adoption all refused). Minors fixed next commit
+  with tests: an installed but unwrappable httpx-family module was skipped silently (now raises, so loading `data`
+  fails closed; failing-first); wrap-once pin under repeated install(); anthropic SDK case. Known, not fixed: the
+  SDKs retry a refusal with backoff (default max_retries); refusal classes are not picklable (as on the curl path);
+  the site hook now imports httpx/httpx2 in every guarded child (~100 ms); httpx imported only after install() is
+  unguarded (install() imports it eagerly, so only a late-installed package hits this); openai's vendored
+  AiohttpTransport would bypass (aiohttp not installed, unused).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).

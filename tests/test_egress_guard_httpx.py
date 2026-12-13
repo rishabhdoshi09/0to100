@@ -278,3 +278,52 @@ def test_children_get_the_httpx_guard_through_the_site_hook(module):
     assert r.returncode == 0, r.stderr[-2000:]
     out = json.loads(r.stdout.strip().splitlines()[-1])
     assert out == {"err": "HttpxEgressPermissionBlocked", "reached": [], "data_loaded": False}
+
+
+@pytest.mark.parametrize("module", MODULES)
+def test_repeated_install_wraps_each_transport_once(module):
+    """Review 13 Dec: a double wrap would pass every behaviour test above (same class, one count)."""
+    out = _run("""
+        first = (HX.HTTPTransport.handle_request, HX.AsyncHTTPTransport.handle_async_request)
+        for _ in range(3):
+            egress_guard.install()
+        again = (HX.HTTPTransport.handle_request, HX.AsyncHTTPTransport.handle_async_request)
+        inner = [c.cell_contents for c in first[0].__closure__ if callable(c.cell_contents)]
+        print(json.dumps({"same": first == again,
+                          "inner_is_guard": any(getattr(f, "__module__", "") == egress_guard.__name__ for f in inner
+                                                if f.__name__ == "handle_request")}))
+    """, module=module)
+    assert out == {"same": True, "inner_is_guard": False}
+
+
+def test_installed_but_unwrappable_httpx_fails_closed():
+    """Review 13 Dec: an httpx-family module that imports but cannot be wrapped used to be skipped
+    silently (install() still returned True). It now raises, so loading ``data``, entry points and the site
+    hook fail rather than run with that client unguarded."""
+    out = _run("""
+        import types
+        sys.modules["httpx2"] = types.ModuleType("httpx2")       # importable, not httpx-shaped
+        try:
+            from data import egress_guard                            # importing data installs the guard
+            res = "installed"
+        except AttributeError:
+            res = "refused"
+        print(json.dumps({"res": res}))
+    """, guard=False)
+    assert out == {"res": "refused"}
+
+
+def test_anthropic_sdk_requests_go_through_the_guard():
+    pytest.importorskip("anthropic")
+    out = _run("""
+        import anthropic
+        client = anthropic.Anthropic(base_url="https://www.nseindia.com/api", api_key="FIXTURE-not-a-key",
+                                     max_retries=0)
+        try:
+            client.models.list()
+            res = None
+        except anthropic.APIConnectionError as e:
+            res = [type(e).__name__, type(e.__cause__).__name__]
+        print(json.dumps({"res": res, "reached": REACHED}))
+    """)
+    assert out == {"res": ["APIConnectionError", "HttpxEgressPermissionBlocked"], "reached": []}

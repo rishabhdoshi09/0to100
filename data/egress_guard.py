@@ -218,10 +218,12 @@ def _install_httpx() -> None:
             continue
         try:
             mod = importlib.import_module(name)
-            sync_t, async_t = mod.HTTPTransport, mod.AsyncHTTPTransport
-            blocked = _httpx_blocked_class(mod)
-        except Exception:
-            continue                           # not installed (or not httpx-shaped): nothing to guard
+        except ImportError:
+            continue                           # not installed: nothing to guard
+        # Installed but not wrappable is an error, never a silent skip (review 13 Dec): an unguarded httpx
+        # would otherwise read as "guard installed" everywhere except status()["httpx_guarded"].
+        sync_t, async_t = mod.HTTPTransport, mod.AsyncHTTPTransport
+        blocked = _httpx_blocked_class(mod)
         sync_w, async_w = _httpx_wrappers(sync_t.handle_request, async_t.handle_async_request, blocked)
         sync_t.handle_request, async_t.handle_async_request = sync_w, async_w
         _HTTPX_GUARDED[name] = blocked
