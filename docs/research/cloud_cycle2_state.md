@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: session_01JGESyTEV3xecrCr3D9iqg2 (interactive, owner-directed)
-lease_expires_utc: 2026-12-13T08:42:19Z
+lease_owner: none (released by session_01JGESyTEV3xecrCr3D9iqg2)
+lease_expires_utc: 2026-12-13T06:00:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -95,7 +95,7 @@ Refresh the lease on every push.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
   d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (latest report:
-     5cf43de4, issuecomment-7666435714; no relay comment newer than 7486802573).
+     f95ac381, issuecomment-7667097732; no relay comment newer than 7486802573).
   e) DONE: the three re-review minors, each with a failing-first test: curl cross-host redirects now
      disable session-level Authorization and Session(auth=...) too; a child guarded by the private copy
      gets that same instance when it imports data.egress_guard (one guard, one exception class, no
@@ -141,3 +141,10 @@ Refresh the lease on every push.
   files touching the registry/guard/repo walks exit 0. Disclosure: the pre-fix reproduction opened one connection
   attempt for www.nseindia.com from FinTel's browser; the sandbox egress proxy closed it (no response, no data).
   Report posted on #333 (issuecomment-7666435714). Queue: no unblocked task left. Lease released.
+- 2026-12-13 ~10:40-11:30 IST (interactive, owner-directed, session_01JGESyTEV3xecrCr3D9iqg2): T9 at 17e78a75,
+  e6a06ef1, 0fe1a0b3; review fixes at f95ac381. All workflows green at f95ac381 (CI 49073663947, Product Acceptance
+  49073663880, Terminal UI 49073663927, Host Migration Gate 49073663904, Dependency Advisory 49073663946, new
+  FinTel Source Gate (browser) 49073663971: 35 tests, 0 skipped); real data 49073663931
+  BLOCKED_NO_PERMITTED_EOD_SOURCE as designed. Report on #333 (issuecomment-7667097732). Owner decisions open:
+  D2 scope confirmation in writing, desk EOD source, Business Standard RSS, unregistered desk hosts, widening
+  proposals. Lease released.
