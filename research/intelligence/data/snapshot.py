@@ -68,8 +68,8 @@ class Snapshot:
     def coverage_for(self, spec) -> dict:
         """What this snapshot can offer a strategy (used by data-aware registry readiness)."""
         from research.intelligence import strategy_runtime as RT
-        cross = RT.is_cross_sectional(getattr(spec, "family", ""))
-        return {"runtime_supported": RT.is_supported(getattr(spec, "family", "")),
+        cross = RT.is_cross_sectional(spec)
+        return {"runtime_supported": RT.is_supported(spec),
                 "has_benchmark": self.has_benchmark(),
                 "cross_sectional": cross,
                 "instrument_count": self.manifest.get("instrument_count", 0)}

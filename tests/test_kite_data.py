@@ -266,7 +266,8 @@ def test_paper_auto_trades_from_kite_data(tmp_path, monkeypatch):
                               regime_fn=lambda: "RISK_ON")
     brain.snapshot_store = store
     spec = dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id="MOM", family="cross_sectional_momentum", max_holding_days=5)
+                               strategy_id="MOM", family="cross_sectional_momentum", max_holding_days=5,
+                               **_family_rules("cross_sectional_momentum"))
     brain.strategy_registry = StrategyRegistry().build([spec])
     out = brain.run_intelligence_cycle_day(date="2024-06-03")
     assert out["positions_opened"] and out["positions_opened"][0][1] == "WIN"
@@ -383,3 +384,10 @@ def test_a_caller_cannot_override_the_measured_rate(tmp_path):
     assert not result.activated
     assert ds.store.open_snapshot(result.snapshot_id).manifest["missing_session_rate"] > 0.05
     assert ds.store.get_active_snapshot() == old.snapshot_id
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

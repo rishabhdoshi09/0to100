@@ -205,10 +205,11 @@ def _evaluate_strategies(ctx, store, book, state, res) -> dict:
         EV.emit(store, ctx.cycle_id(), EV.STRATEGY_EVALUATION_STARTED, strategy_id=sid,
                 strategy_version=spec.version, rules_hash=spec.config_hash(),
                 event_ts=ctx.as_of_date)
-        if not RT.is_supported(spec.family):
+        executable, why = RT.is_executable(spec)
+        if not executable:
             state.get(sid, spec.family).unsupported_runtime = True
             EV.emit(store, ctx.cycle_id(), EV.STRATEGY_RUNTIME_UNSUPPORTED, strategy_id=sid,
-                    reason=f"family {spec.family} has no bar-by-bar adapter",
+                    reason=f"rules cannot be executed exactly: {why}",
                     event_ts=ctx.as_of_date)
             res.unsupported.append(sid)
             continue
@@ -219,8 +220,14 @@ def _evaluate_strategies(ctx, store, book, state, res) -> dict:
         try:
             fired = RT.signals(spec, ctx.as_of_date, sym_hist,
                                benchmark=getattr(ctx, "benchmark", None))
-        except RT.UnsupportedStrategy:
-            fired = []
+            for sig in fired:                           # same spec, same semantics, or refuse
+                RT.verify_signal(spec, sig)
+        except RT.UnsupportedStrategy as exc:
+            state.get(sid, spec.family).unsupported_runtime = True
+            EV.emit(store, ctx.cycle_id(), EV.STRATEGY_RUNTIME_UNSUPPORTED, strategy_id=sid,
+                    reason=f"refused at evaluation: {exc}", event_ts=ctx.as_of_date)
+            res.unsupported.append(sid)
+            continue
         if not fired:
             EV.emit(store, ctx.cycle_id(), EV.SIGNAL_REJECTED, strategy_id=sid,
                     reason="no qualifying setup today", event_ts=ctx.as_of_date)
@@ -240,7 +247,7 @@ def _run_brain1(ctx, store, book, res, backtest_R, backtest_trades) -> list:
     cards = []
     for spec in ctx.strategies:
         sid = spec.strategy_id
-        if not RT.is_supported(spec.family):
+        if not RT.is_supported(spec):
             continue
         sdef = REG.decode("strategy", spec, ctx={"data_snapshot_id": ctx.data_snapshot_id,
                                                  "event_ts": ctx.as_of_date})[0]

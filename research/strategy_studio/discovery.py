@@ -155,7 +155,10 @@ def generate(budget: DiscoveryBudget, has_delivery=False, has_fundamentals_pit=F
         if not blocks:
             continue
         k = min(len(blocks), rng.randint(1, budget.max_rule_count))
-        chosen = blocks[:k]
+        # P0: sample WHICH blocks (the former blocks[:k] always took the first k, so candidates in a
+        # family differed only by length). Keep the family's order for readable, stable specs.
+        picked = set(rng.sample(range(len(blocks)), k))
+        chosen = [b for j, b in enumerate(blocks) if j in picked]
         sid = f"STR-{i+1:04d}"
         spec = S.StrategySpec(
             strategy_id=sid, name=f"{fam.replace('_',' ').title()} #{i+1}", version=1,

@@ -29,7 +29,8 @@ _EXIT = "d299"        # next session; the exit variant gaps WIN through its stop
 
 def _spec(sid, family):
     return dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id=sid, family=family, max_holding_days=5)
+                               strategy_id=sid, family=family, max_holding_days=5,
+                               **_family_rules(family))
 
 
 def _eq_rows(symbol, closes):
@@ -224,3 +225,10 @@ def _reopen(tmp_path):
 
 def brain_cls():
     return AutoResearchBrain
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

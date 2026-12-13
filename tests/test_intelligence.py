@@ -24,7 +24,7 @@ from research.strategy_studio import discovery as DISC
 def _spec(sid="STR-0001", family="breakout"):
     import dataclasses
     return dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id=sid, family=family)
+                               strategy_id=sid, family=family, **_family_rules(family))
 
 
 def _sdef(sid="STR-0001", family="breakout"):
@@ -352,3 +352,10 @@ class TestNoOrderImports:
             src = self._code_only(inspect.getsource(mod))
             for b in banned:
                 assert b not in src, f"{b} leaked into {m.name} (in code, not a docstring)"
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

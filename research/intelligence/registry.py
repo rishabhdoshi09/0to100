@@ -35,7 +35,7 @@ class RegisteredStrategy:
                 "runtime_supported": self.runtime_supported, "enabled": self.enabled,
                 "disabled_reasons": list(self.disabled_reasons),
                 "owner_enabled": self.owner_enabled,
-                "cross_sectional": RT.is_cross_sectional(self.family)}
+                "cross_sectional": RT.is_cross_sectional(self.spec)}
 
 
 class StrategyRegistry:
@@ -53,9 +53,9 @@ class StrategyRegistry:
             fam = getattr(spec, "family", "")
             if fam not in G.FAMILY_BLOCKS:
                 reasons.append(f"unknown family {fam!r}")
-            supported = RT.is_supported(fam)
+            supported, why = RT.is_executable(spec)
             if not supported:
-                reasons.append("runtime adapter missing")
+                reasons.append(f"rules not executable: {why}")
             if spec.strategy_id in self.by_id:
                 reasons.append("duplicate strategy id")
             try:

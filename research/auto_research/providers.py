@@ -74,36 +74,15 @@ def ensure_production_paper_pipeline() -> bool:
 # ── backtest (in-sample evidence from real history) ──────────────────────────────
 
 def backtest_evaluator(spec, split: str) -> EvidenceReport:
-    """Evaluate a candidate on the canonical bhavcopy history. Returns market-labelled
-    evidence when real data exists, else an invalid/empty report (never synthetic-as-real).
-
-    This wraps the existing frozen momentum backtest so discovery reuses one audited engine
-    rather than a second, drifting implementation."""
-    try:
-        from research.momentum_breakout import dataset as DS
-        provider = DS.BhavDataProvider()
-        symbols = _universe(provider)
-        if not symbols:
-            return EvidenceReport(invalid_data=True, is_synthetic=False,
-                                  verdict="INCONCLUSIVE")
-        from research.momentum_breakout import runner as R
-        res = R.run_evidence(provider)
-        v = res.get("verdict", {})
-        stats = res.get("stats", {}) or {}
-        return EvidenceReport(
-            n_trades=int(stats.get("n_trades", 0)),
-            n_symbols=int(stats.get("n_symbols", 0)),
-            gross_expectancy_R=float(stats.get("gross_expectancy_R", 0.0)),
-            net_expectancy_R=float(stats.get("net_expectancy_R", 0.0)),
-            cost_drag_R=float(stats.get("cost_drag_R", 0.0)),
-            p_value=float(stats.get("p_value", 1.0)),
-            max_drawdown=float(stats.get("max_drawdown", 0.0)),
-            turnover=float(stats.get("turnover", 0.0)),
-            max_symbol_share=float(stats.get("max_symbol_share", 0.0)),
-            is_synthetic=False, verdict=v.get("verdict", "INCONCLUSIVE"))
-    except Exception:
-        # no data / engine unavailable ⇒ honest "cannot judge", never a fake pass
-        return EvidenceReport(invalid_data=True, is_synthetic=False, verdict="INCONCLUSIVE")
+    """FAIL CLOSED (P0, 13 Dec 2026). The former body ran the frozen EXP-006 momentum backtest for
+    EVERY candidate, ignoring both `spec` and `split`, so every grammar candidate received identical
+    evidence. Until a per-spec evaluator built on the canonical semantics replaces it, this returns
+    an invalid report: no candidate can pass, and nothing is presented as evidence."""
+    import logging
+    logging.getLogger(__name__).warning(
+        "backtest_evaluator refused: no per-spec evaluator (spec=%s split=%s)",
+        getattr(spec, "strategy_id", "?"), split)
+    return EvidenceReport(invalid_data=True, is_synthetic=False, verdict="INCONCLUSIVE")
 
 
 def _universe(provider) -> list:
@@ -184,26 +163,12 @@ def current_regime() -> str:
 
 
 def signals_for(paper_strategy, date: str) -> list:
-    """Entry signals a deployed strategy would fire on `date`, from real data up to (not
-    including) that day — point-in-time, no look-ahead. Returns [] when data is unavailable
-    so the strategy simply doesn't trade that day rather than inventing entries.
-
-    NOTE: the rule→signal translation is intentionally conservative and will only emit a
-    signal when the canonical scanner already surfaced the setup for that symbol/day, so the
-    forward test uses the same audited detection the rest of the app trusts."""
-    try:
-        from scan import auto_scan
-        results, _u, _ts, _status = auto_scan.get_results()
-        sigs = []
-        for r in results or []:
-            entry = r.get("entry") or r.get("price")
-            stop = r.get("stop") or r.get("stop_loss")
-            target = r.get("target")
-            sym = r.get("symbol") or r.get("ticker")
-            if sym and entry and stop and target and float(entry) > float(stop) > 0:
-                sigs.append({"symbol": str(sym).strip().upper(), "entry": float(entry),
-                             "stop": float(stop), "target": float(target),
-                             "max_hold": paper_strategy.spec.max_holding_days})
-        return sigs
-    except Exception:
-        return []
+    """FAIL CLOSED (P0, 13 Dec 2026). The former body returned EVERY scanner result for ANY paper
+    strategy, ignoring its rules and the requested date. Paper entries for a researched strategy
+    come only from the canonical semantics (research/intelligence/strategy_runtime.py), so this
+    legacy hook emits nothing rather than trade the scanner under a strategy's name."""
+    import logging
+    logging.getLogger(__name__).warning(
+        "signals_for refused: legacy scanner hook disabled (strategy=%s date=%s)",
+        getattr(getattr(paper_strategy, "spec", None), "strategy_id", "?"), date)
+    return []
