@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: host session cse_01JGESySHJgbdq9UBK8UWrUy (recording handover: MERGED)
-lease_expires_utc: 2026-12-13T21:07:00Z
+lease_owner: none (released by host session cse_01JGESySHJgbdq9UBK8UWrUy after recording handover: MERGED)
+lease_expires_utc: 2026-12-13T20:48:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -33,6 +33,12 @@ Refresh the lease on every push.
   Recorded 2026-12-13T20:30Z by session_01JGESyPgdo6NgrZ7Cq5ekhY. Commits after 9bf5c72 touch only this file (lease
   and this record). No work was in flight. This branch now waits for the host's `handover: MERGED <sha>`; scheduled
   sessions do no further work here until then (check-CI-and-exit only).
+  handover: MERGED 1f7c91b2 into claude/p0-canonical-20261213 (merge commit 283ef4c5 + atomic-writer fix 1f7c91b2; FinTel registry copy gained the dalalos_api row). Required workflows green on 1f7c91b2: CI 49161107957, Product
+  Acceptance fixture lane 49161107789, Terminal UI 49161107775, Host Migration Gate 49161107772, Dependency
+  Vulnerability Advisory 49161108000, FinTel Source Gate 49161107829; Product Acceptance (real data) 49161107993
+  BLOCKED_NO_PERMITTED_EOD_SOURCE as designed (separate lane, unchanged). Recorded 2026-12-13T20:48:00Z by host session
+  cse_01JGESySHJgbdq9UBK8UWrUy. Development continues on claude/p0-canonical-20261213. Scheduled sessions on this branch:
+  do no work here (check-CI-and-exit only) until the window ends 2026-12-16 21:00 IST, unless the owner re-tasks them.
 - T1 Product Acceptance fixture lane: DONE. Green at c81219f (run 48993029714) and d78e104 (48996340725, with
   fixture indices: Market Report PASS; FIXTURE DATA pill e2e PASS). Real data: separate workflow, BLOCKED_D2.
 - T2 Legal research data: BLOCKED. IIMA library: citation request only; French library: copyright only;
