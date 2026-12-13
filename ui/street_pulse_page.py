@@ -9,6 +9,7 @@ breakouts today & tomorrow, global cues, headlines.
 from __future__ import annotations
 
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 _CARD = ("background:#0d1421;border:1px solid #1e293b;border-radius:10px;"
          "padding:14px 18px;margin-bottom:10px")

@@ -17,6 +17,7 @@ import re
 import sqlite3
 from typing import Any, Iterable, Mapping
 from urllib.parse import urlparse
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from core.runtime_paths import logs_dir, logs_path, RuntimeLogsPath
 
 ROOT = Path(__file__).resolve().parents[1]

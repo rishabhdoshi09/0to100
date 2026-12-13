@@ -22,6 +22,7 @@ from __future__ import annotations
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import date
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from logger import get_logger
 
 log = get_logger(__name__)

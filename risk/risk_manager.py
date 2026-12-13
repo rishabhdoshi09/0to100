@@ -22,7 +22,7 @@ from datetime import date
 from typing import Dict
 
 from config import settings
-from llm.signal_validator import TradingSignal
+from core.trading_signal import TradingSignal
 from logger import get_logger
 
 log = get_logger(__name__)

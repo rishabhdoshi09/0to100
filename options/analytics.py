@@ -4,6 +4,7 @@ from __future__ import annotations
 import pandas as pd
 import numpy as np
 from typing import Optional
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 
 _KITE_UNDERLYING_KEYS = {

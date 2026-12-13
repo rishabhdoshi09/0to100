@@ -1,0 +1,82 @@
+name: Product Acceptance (real data)
+
+# Real-data acceptance: the full product on genuine, current NSE history that
+# the product acquires itself on a clean GitHub runner. That is AUTOMATED
+# ACQUISITION in public CI, which needs a source permitted for exactly that use.
+# Until the owner grants one, this workflow FAILS with
+# BLOCKED_NO_PERMITTED_EOD_SOURCE on every push, so a green Product Acceptance
+# (fixture lane) is never mistaken for real-data acceptance.
+#
+# D2 is NOT this permission (reconciled 13 Dec 2026,
+# docs/research/source_permission_reconciliation_2026-12-13.md): the host's D2
+# confirmation covers private research on the HELD NSE archives and expressly
+# excludes new automated NSE collection. QT_D2_DECISION alone therefore no
+# longer unblocks anything.
+#
+# Only the owner can unblock it, with repository variables:
+#   QT_REALDATA_SOURCE_DECISION = APPROVED_FOR_AUTOMATED_CI_ACQUISITION
+#   QT_REALDATA_SOURCE_ALLOW    = <exact QT_SOURCE_ALLOW value for the CI job>
+# and, only if that value names nse_web or nse_indices (NSE's terms prohibit
+# systematic automated collection; D2 excludes it):
+#   QT_NSE_AUTOMATED_COLLECTION = OWNER_APPROVED
+# Setting these is the owner's decision, not an engineering change.
+
+on:
+  push:
+    branches: ["**"]
+  workflow_dispatch:
+
+concurrency:
+  group: product-acceptance-real-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  d2-gate:
+    name: source-permission-gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    outputs:
+      approved: ${{ steps.gate.outputs.approved }}
+    steps:
+      - id: gate
+        shell: bash
+        env:
+          DECISION: ${{ vars.QT_REALDATA_SOURCE_DECISION }}
+          SOURCE_ALLOW: ${{ vars.QT_REALDATA_SOURCE_ALLOW }}
+          NSE_AUTOMATED: ${{ vars.QT_NSE_AUTOMATED_COLLECTION }}
+          LEGACY_D2: ${{ vars.QT_D2_DECISION }}
+        run: |
+          set -euo pipefail
+          reason=""
+          if [[ "${DECISION:-}" != "APPROVED_FOR_AUTOMATED_CI_ACQUISITION" || -z "${SOURCE_ALLOW:-}" ]]; then
+            reason="no EOD source is permitted for automated acquisition in CI"
+            if [[ "${LEGACY_D2:-}" == "APPROVED" ]]; then
+              reason="${reason}; QT_D2_DECISION=APPROVED is set, but D2 covers held-archive research only, not CI acquisition"
+            fi
+          elif [[ ",${SOURCE_ALLOW//[[:space:]]/}," =~ ,(nse_web|nse_indices), && "${NSE_AUTOMATED:-}" != "OWNER_APPROVED" ]]; then
+            reason="QT_REALDATA_SOURCE_ALLOW names an NSE web source; automated NSE collection needs QT_NSE_AUTOMATED_COLLECTION=OWNER_APPROVED (D2 excludes it)"
+          fi
+          if [[ -z "$reason" ]]; then
+            echo "approved=true" >> "$GITHUB_OUTPUT"
+            echo "Owner approved automated CI acquisition; running real-data acceptance with QT_SOURCE_ALLOW=${SOURCE_ALLOW}"
+          else
+            echo "approved=false" >> "$GITHUB_OUTPUT"
+            {
+              echo "## Product Acceptance (real data): BLOCKED_NO_PERMITTED_EOD_SOURCE"
+              echo
+              echo "Reason: ${reason}."
+              echo "\`nse_web\` is UNRESOLVED in data/source_permissions.py and the egress guard refuses it, so a clean"
+              echo "runner cannot acquire official history. D2 (held-archive research on the owner's host) does not change that."
+              echo "The fixture lane (workflow 'Product Acceptance') proves mechanics only, on labelled synthetic data."
+            } >> "$GITHUB_STEP_SUMMARY"
+            echo "::error title=BLOCKED_NO_PERMITTED_EOD_SOURCE::${reason}"
+            exit 1
+          fi
+
+  real-data:
+    needs: d2-gate
+    if: needs.d2-gate.outputs.approved == 'true'
+    uses: ./.github/workflows/product-acceptance.yml
+    with:
+      lane: real
+      source_allow: ${{ vars.QT_REALDATA_SOURCE_ALLOW }}

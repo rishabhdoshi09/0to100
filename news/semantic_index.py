@@ -119,15 +119,6 @@ class SemanticNewsIndex:
 
     @staticmethod
     def _keyword_fallback(symbol: str, top_k: int) -> List[Dict[str, Any]]:
-        """Substring keyword match — same logic as existing normalizer."""
-        try:
-            from news.fetcher import NewsFetcher
-            articles = NewsFetcher().fetch_all()
-            sym_lower = symbol.lower()
-            relevant = [
-                a.to_dict() for a in articles
-                if sym_lower in a.headline.lower() or sym_lower in a.summary.lower()
-            ]
-            return relevant[:top_k] if relevant else [a.to_dict() for a in articles[:top_k]]
-        except Exception:
-            return []
+        """Substring keyword match — same logic as existing normalizer (news.keyword_match)."""
+        from news.keyword_match import articles_for_symbol
+        return articles_for_symbol(symbol, top_k)

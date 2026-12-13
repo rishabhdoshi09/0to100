@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import quote
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from product.due_diligence.extract import extract_rates_from_text, html_to_text
 from product.due_diligence.providers.base import (
     FetchResult,

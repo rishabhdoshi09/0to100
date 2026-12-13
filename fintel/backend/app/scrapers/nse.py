@@ -1,6 +1,7 @@
 from __future__ import annotations
 import structlog
 from app.scrapers.base import BaseScraper, BrowserPool, ScrapeResult
+from app.core import source_gate
 from app.core.config import settings
 
 log = structlog.get_logger(__name__)
@@ -51,6 +52,7 @@ class NSEScraper(BaseScraper):
 
     async def _call_internal_api(self, page, endpoint: str) -> dict | None:
         url = f"{settings.nse_base_url}{endpoint}"
+        source_gate.check(url)
         resp = await page.evaluate(
             f"""async () => {{
                 const r = await fetch('{url}', {{

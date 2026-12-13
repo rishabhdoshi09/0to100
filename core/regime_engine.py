@@ -21,6 +21,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 logger = logging.getLogger(__name__)
 
@@ -1066,6 +1067,9 @@ def compute_regime() -> RegimeState:
 
 
 if __name__ == "__main__":
+    from data import egress_guard
+
+    egress_guard.install()   # names nse_web (UNRESOLVED; D2): the registry decides before any request (13 Dec)
     import json
     logging.basicConfig(level=logging.INFO, format="%(levelname)s %(message)s")
     rs = compute_regime()

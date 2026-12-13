@@ -35,6 +35,11 @@ ENVIRONMENT_EGRESS_BLOCKED = "ENVIRONMENT_EGRESS_BLOCKED"
 #: allowlist looks nothing like an outage and needs its own name: the operator
 #: has to change a firewall rule, not wait for NSE to come back.
 MARKET_EGRESS_BLOCKED = "MARKET_EGRESS_BLOCKED"
+#: QuantTerm's own source-permission registry refused the request before it was
+#: sent (data.egress_guard). Not a transport failure: nothing was asked, so it is
+#: evidence about neither the provider nor the network (13 Dec: the guard's
+#: exception name contains "egress", which read as a firewall).
+SOURCE_NOT_PERMITTED = "SOURCE_NOT_PERMITTED"
 UNCLASSIFIED = "UNCLASSIFIED"
 
 #: Transport-layer failures. These say nothing about whether the provider is
@@ -82,6 +87,8 @@ def classify_failure(error: str, *, status_code: int | None = None) -> str:
     thing happening to unrelated providers.
     """
     text = str(error or "").lower()
+    if "source permission blocked" in text:
+        return SOURCE_NOT_PERMITTED
     if status_code == 429 or _has(text, _RATE_PATTERNS):
         return RATE_LIMITED
     if _has(text, _PROXY_PATTERNS):

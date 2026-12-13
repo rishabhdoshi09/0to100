@@ -8,6 +8,7 @@ from datetime import date, timedelta
 from typing import Optional
 
 import pandas as pd
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # Kite instrument tokens for NSE sector indices
 _SECTOR_KITE_TOKENS: dict[str, int] = {

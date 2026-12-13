@@ -14,10 +14,10 @@ HARD RULES (non-negotiable):
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
 from typing import Any, Dict, Optional
 
 from config import settings
+from core.trading_signal import TradingSignal  # noqa: F401  (re-export)
 from logger import get_logger
 
 log = get_logger(__name__)
@@ -31,23 +31,7 @@ _VALID_HORIZONS = {"intraday", "swing", "positional"}
 _VALID_RISK_LEVELS = {"low", "medium", "high"}
 
 
-@dataclass
-class TradingSignal:
-    symbol: str
-    action: str          # BUY | SELL | HOLD
-    confidence: float
-    time_horizon: str
-    position_size: float  # fraction of capital
-    reasoning: str
-    risk_level: str
-    rejected: bool = False
-    rejection_reason: str = ""
-    raw: Dict[str, Any] = field(default_factory=dict)
-    # Tracks which LLM had final say: "deepseek" | "claude_validated" | "claude_override"
-    llm_decision_maker: str = "deepseek"
-
-    def is_actionable(self) -> bool:
-        return not self.rejected and self.action in ("BUY", "SELL")
+# TradingSignal lives in core.trading_signal (plain data, no LLM imports); re-exported here.
 
 
 class SignalValidator:

@@ -10,6 +10,7 @@ import sqlite3
 import os
 from datetime import date, timedelta
 from typing import Any
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 DB_PATH = os.path.join(os.path.dirname(os.path.dirname(__file__)), "logs", "signal_tracker.db")
 

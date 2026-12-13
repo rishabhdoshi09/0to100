@@ -13,6 +13,7 @@ from typing import Optional
 
 import pandas as pd
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 
 # ── Data classes ──────────────────────────────────────────────────────────────

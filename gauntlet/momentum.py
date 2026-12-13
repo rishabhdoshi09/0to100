@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import numpy as np
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from research import harness as H
 from scan import momentum as MOM
 

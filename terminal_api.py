@@ -6,7 +6,13 @@ separate execution/learning lane and is never allowed to block scans.
 """
 from __future__ import annotations
 
-from datetime import datetime, timezone
+# Launcher boundary (scripts/run_terminal.sh runs `uvicorn terminal_api:app`):
+# enforce the source-permission registry before anything can fetch.
+from data import egress_guard as _egress_guard
+
+_egress_guard.install()
+
+from datetime import datetime, timezone  # noqa: E402
 from contextlib import contextmanager
 import json
 import os

@@ -12,6 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from product.pit_ingest import harvest_symbol
 from product.pit_warehouse import persist_artifact
 from product.pit_xbrl import PARSER_VERSION as XBRL_PARSER_VERSION
