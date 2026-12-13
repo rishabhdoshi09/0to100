@@ -162,3 +162,58 @@ for them.
 - LSEG states PIT and CMIE has the deepest Indian history; both need direct confirmation.
 - DalalOS stays the working source for **current** filings (verified per value) and corporate events. A PIT,
   survivorship-complete vendor remains the owner's decision.
+
+## Amendment A1 to V4: four corrections (prospective; committed before any V4 test or V4 data read)
+
+**Source:** ChatGPT review of commit 72a4c8a9, relayed by the owner on 13 Dec. The V4 text above stays frozen as
+registered. Where A1 conflicts with it, **A1 governs**. No threshold is lowered.
+
+**A1.1: cross-vendor agreement is not original-filing verification.** The single status VERIFIED is replaced by two:
+
+| Status | Rule | Research access |
+| --- | --- | --- |
+| FILING_VERIFIED | The value matches the company's original filing document (owner-supplied, or a source the registry permits), like-for-like, within tolerance | OBSERVED |
+| CROSS_VENDOR_AGREED | DalalOS and an independent vendor agree like-for-like; identities hold; no vendor flag. Both may share one extraction error, because both read the same XBRL | OBSERVED, provenance `cross_vendor`; never reported as "verified" |
+
+- A stratified audit sample of CROSS_VENDOR_AGREED values is checked against original filings whenever filings are
+  available.
+- If audited agreement falls below 98% (point estimate, n ≥ 50) for a field type, that type's CROSS_VENDOR_AGREED
+  values are downgraded to UNRELIABLE until fixed.
+
+**A1.2: historical availability never comes from an unverified vendor filing date.** The "historical records:
+`filed_at` + 1 session" rule in section 4 is withdrawn. Availability is now taken from an **independent**
+timestamp:
+- **Historical periods:** the held NSE dissemination archive time (`broadCastDate` / `exchdisstime`, Sep 2019 – Oct
+  2025) + 1 session.
+- **Live capture:** the later of our own `captured_at` and the NSE RSS dissemination time + 1 session.
+- **No independent timestamp:** the record is NOT admissible for any historical study (state
+  `NOT_YET_AVAILABLE` / UNKNOWN). It may still be stored.
+- The DalalOS `filed_at` is kept as provenance only. Disagreement with the independent time is recorded (V3 R2:
+  78.6% within ±1 day).
+
+**A1.3: index changes and F&O bans need an independent reference, not internal consistency.**
+
+- **G6 (index events)**
+  - Reference: NSE Indices' own announcements (press releases / circulars) for a sampled set of reconstitutions.
+  - Route: obtained through a registry-permitted route, or downloaded by the owner by hand. Automated NSE
+    collection is barred.
+  - Threshold: event, announcement date and effective date match ≥ 98%.
+  - Until this test is run and passed, index events are stored but QUARANTINED (not admitted).
+- **G8 (F&O ban list)**
+  - Reference: NSE's published securities-in-ban list for at least 20 sampled sessions, obtained the same way.
+  - Threshold: daily set match ≥ 98% of sessions.
+  - Until passed, ban events are collected prospectively but QUARANTINED.
+  - The internal checks in V4 G6/G8 stay as additional requirements.
+
+**A1.4: no single-source fundamental value is admitted because its field type passed an aggregate threshold.** The
+SINGLE_SOURCE row in section 4 and the G1 "per field type ADMITTED for single-source use" clause are withdrawn:
+- **Single-source fundamental values are always UNRELIABLE** for research, whatever the field type's measured
+  accuracy.
+- Field-type accuracy is kept only for monitoring and for prioritising adjudication.
+- Non-fundamental datasets that pass their own independent gates (G3–G5, G7, G10–G13) are unaffected. G9 (bulk/block,
+  no second source) stays descriptive only.
+
+**Effect on the credit plan.** None on budgets.
+- Phase B acquisition proceeds only for datasets that pass after A1.
+- Index events and F&O bans are still collected (cheap), but enter research only after their independent gates
+  pass.
