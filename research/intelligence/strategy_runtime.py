@@ -24,7 +24,7 @@ class UnsupportedStrategy(Exception):
         self.code = code
 
 
-@dataclass
+@dataclass(slots=True)
 class Bar:
     date: str
     open: float

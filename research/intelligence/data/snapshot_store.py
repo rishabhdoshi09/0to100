@@ -88,6 +88,72 @@ class SnapshotStore:
                 shutil.rmtree(tmp, ignore_errors=True)
         return sid
 
+    def commit_snapshot_streaming(self, series, *, index_rows=None, parent_id="",
+                                  extra_manifest=None) -> str:
+        """Same content addressing and files as `commit_snapshot`, written as a stream.
+
+        `series` yields (symbol, rows) in strictly increasing symbol order; each symbol's rows are
+        (date, open, high, low, close, volume, series) in strictly increasing date order. Because
+        (symbol, date) is unique, this order IS the canonical sort, so the bytes, hashes and the
+        snapshot id equal what `commit_snapshot` produces for the same rows - without holding
+        millions of rows (and their re-parsed copy) in memory."""
+        eq_header = ["symbol", "date", "open", "high", "low", "close", "volume", "series"]
+        ix_header = ["name", "date", "open", "high", "low", "close"]
+        ix_csv = _canonical_csv([tuple(r) for r in (index_rows or [])], ix_header)
+        ix_count = sum(1 for _ in eq_csv_to_rows(ix_csv))
+        tmp = Path(tempfile.mkdtemp(prefix=".stage_stream_", dir=self.root))
+        try:
+            h = hashlib.sha256()
+            dates, n_rows, n_symbols, prev_sym = set(), 0, 0, None
+            with open(tmp / "bars_equity.csv", "w", encoding="utf-8", newline="\n") as fh:
+                head = ",".join(eq_header) + "\n"
+                fh.write(head); h.update(head.encode("utf-8"))
+                for symbol, rows in series:
+                    symbol = str(symbol)
+                    if prev_sym is not None and not symbol > prev_sym:
+                        raise ValueError(f"symbols out of order: {prev_sym!r} then {symbol!r}")
+                    prev_sym, prev_date, wrote = symbol, None, False
+                    for r in rows:
+                        d = str(r[0])
+                        if prev_date is not None and not d > prev_date:
+                            raise ValueError(f"{symbol}: dates out of order or duplicated at {d}")
+                        prev_date = d
+                        line = ",".join(str(x) for x in (symbol, *r)) + "\n"
+                        fh.write(line); h.update(line.encode("utf-8"))
+                        dates.add(d); n_rows += 1; wrote = True
+                    n_symbols += wrote
+            dates = sorted(dates)
+            manifest = {
+                "parent_snapshot_id": parent_id, "identity_version": IDENTITY_VERSION,
+                "schema_version": SCHEMA_VERSION, "parser_version": PARSER_VERSION,
+                "equity_sha256": h.hexdigest(),
+                "index_sha256": hashlib.sha256(ix_csv.encode()).hexdigest(),
+                "date_range": [dates[0], dates[-1]] if dates else [None, None],
+                "last_trading_date": dates[-1] if dates else None,
+                "instrument_count": n_symbols,
+                "equity_bar_count": n_rows,
+                "index_bar_count": ix_count,
+                "has_benchmark": ix_count > 0,
+            }
+            extra = dict(extra_manifest or {})
+            if extra.keys() & (manifest.keys() | {"snapshot_id", "manifest_checksum"}):
+                raise ValueError("extra manifest fields cannot override snapshot metadata")
+            manifest.update(extra)
+            sid = _snapshot_identity(manifest)
+            sdir = self.root / sid
+            if sdir.exists():
+                return sid
+            manifest["snapshot_id"] = sid
+            manifest["manifest_checksum"] = _manifest_checksum(manifest)
+            if ix_csv.strip():
+                (tmp / "index_daily.csv").write_text(ix_csv, encoding="utf-8", newline="\n")
+            (tmp / "manifest.json").write_text(json.dumps(manifest, indent=2), encoding="utf-8")
+            os.replace(tmp, sdir)                                 # atomic publish
+            return sid
+        finally:
+            if tmp.exists():
+                shutil.rmtree(tmp, ignore_errors=True)
+
     # ── verify ───────────────────────────────────────────────────────────────────
     def verify_snapshot(self, snapshot_id: str) -> tuple:
         sdir = self.root / snapshot_id

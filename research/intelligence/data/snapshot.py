@@ -8,9 +8,38 @@ Loads the immutable CSVs once and answers PIT queries. It NEVER returns a bar da
 from __future__ import annotations
 
 import json
+import sys
+from array import array
+from bisect import bisect_right
 from pathlib import Path
 
 from research.intelligence.strategy_runtime import Bar
+
+
+class _Series:
+    """One symbol's bars, compact: interned dates plus typed arrays (a few dozen bytes a bar)."""
+    __slots__ = ("dates", "o", "h", "l", "c", "v")
+
+    def __init__(self):
+        self.dates: list = []
+        self.o, self.h, self.l, self.c, self.v = (array("d") for _ in range(5))
+
+    def append(self, d, o, h, l, c, v):
+        self.dates.append(d)
+        self.o.append(o); self.h.append(h); self.l.append(l); self.c.append(c); self.v.append(v)
+
+    def sort(self):
+        if all(self.dates[i] < self.dates[i + 1] for i in range(len(self.dates) - 1)):
+            return
+        order = sorted(range(len(self.dates)), key=self.dates.__getitem__)
+        self.dates = [self.dates[i] for i in order]
+        for f in ("o", "h", "l", "c", "v"):
+            col = getattr(self, f)
+            setattr(self, f, array("d", (col[i] for i in order)))
+
+    def bars(self, k: int) -> list:
+        d, o, h, l, c, v = self.dates, self.o, self.h, self.l, self.c, self.v
+        return [Bar(d[i], o[i], h[i], l[i], c[i], None if v[i] != v[i] else v[i]) for i in range(k)]
 
 
 class Snapshot:
@@ -18,35 +47,42 @@ class Snapshot:
         self.dir = Path(sdir)
         self.manifest = json.loads((self.dir / "manifest.json").read_text())
         self.snapshot_id = self.manifest["snapshot_id"]
-        self._equity = _load(self.dir / "bars_equity.csv",
-                             ["symbol", "date", "open", "high", "low", "close", "volume", "series"])
-        self._index = _load(self.dir / "index_daily.csv",
-                            ["name", "date", "open", "high", "low", "close"])
-        # index per symbol for fast PIT slicing (sorted by date)
-        self._by_symbol: dict[str, list] = {}
-        for r in self._equity:
-            self._by_symbol.setdefault(r["symbol"], []).append(r)
-        for rows in self._by_symbol.values():
-            rows.sort(key=lambda r: r["date"])
-        self._bench_rows = sorted(self._index, key=lambda r: r["date"])
+        # Compact, point-in-time storage: per symbol, dates + typed arrays (sorted by date), and a
+        # date -> symbols index for universe(). Volume is carried into every Bar (absent -> None).
+        self._series: dict[str, _Series] = {}
+        self._by_date: dict[str, list] = {}
+        intern = sys.intern
+        for sym, d, o, h, l, c, v, _series in _rows(self.dir / "bars_equity.csv", 8):
+            sym, d = intern(sym), intern(d)
+            ser = self._series.get(sym)
+            if ser is None:
+                ser = self._series[sym] = _Series()
+            ser.append(d, float(o), float(h), float(l), float(c), _num(v))
+            self._by_date.setdefault(d, []).append(sym)
+        for ser in self._series.values():
+            ser.sort()
+        self._bench_rows = sorted(
+            ((n, d, float(o), float(h), float(l), float(c))
+             for n, d, o, h, l, c in _rows(self.dir / "index_daily.csv", 6)),
+            key=lambda r: r[1])
 
     # ── point-in-time reads ──────────────────────────────────────────────────────
     def bars(self, symbol: str, through: str, adjustment: str = "raw") -> list:
-        rows = self._by_symbol.get(symbol.upper(), [])
-        return [_bar(r) for r in rows if r["date"] <= through]     # never past `through`
+        ser = self._series.get(symbol.upper())
+        if ser is None:
+            return []
+        return ser.bars(bisect_right(ser.dates, through))            # never past `through`
 
     def symbols(self) -> list:
-        return sorted(self._by_symbol)
+        return sorted(self._series)
 
     def universe(self, on_date: str) -> list:
         """Symbols that actually trade ON `on_date` (point-in-time — no future members)."""
-        return sorted(s for s, rows in self._by_symbol.items()
-                      if any(r["date"] == on_date for r in rows))
+        return sorted(self._by_date.get(on_date, ()))
 
     def benchmark(self, through: str, name: str | None = None) -> list:
-        rows = [r for r in self._bench_rows
-                if r["date"] <= through and (name is None or r["name"] == name)]
-        return [_bar(r) for r in rows]
+        return [Bar(r[1], r[2], r[3], r[4], r[5]) for r in self._bench_rows
+                if r[1] <= through and (name is None or r[0] == name)]
 
     def has_benchmark(self) -> bool:
         return bool(self._bench_rows)
@@ -55,7 +91,7 @@ class Snapshot:
         return self.manifest.get("last_trading_date")
 
     def health(self) -> dict:
-        return {"has_prices": bool(self._equity),
+        return {"has_prices": bool(self._series),
                 "has_benchmark": self.has_benchmark(),
                 "instrument_count": self.manifest.get("instrument_count", 0),
                 "last_trading_date": self.latest_available_date(),
@@ -75,19 +111,23 @@ class Snapshot:
                 "instrument_count": self.manifest.get("instrument_count", 0)}
 
 
-def _load(path: Path, header: list) -> list:
+def _rows(path: Path, width: int):
+    """Stream a snapshot CSV (header skipped) as tuples of `width` strings."""
     if not path.exists():
-        return []
-    out = []
-    lines = path.read_text(encoding="utf-8").strip().split("\n")
-    for line in lines[1:]:
-        if not line:
-            continue
-        parts = line.split(",")
-        out.append(dict(zip(header, parts)))
-    return out
+        return
+    with open(path, encoding="utf-8") as fh:
+        fh.readline()
+        for line in fh:
+            line = line.rstrip("\n")
+            if line:
+                parts = line.split(",")
+                if len(parts) == width:
+                    yield parts
 
 
-def _bar(r: dict) -> Bar:
-    return Bar(date=r["date"], open=float(r["open"]), high=float(r["high"]),
-               low=float(r["low"]), close=float(r["close"]))
+def _num(v: str) -> float:
+    try:
+        x = float(v)
+    except (TypeError, ValueError):
+        return float("nan")
+    return x
