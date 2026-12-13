@@ -102,7 +102,8 @@ def run_cycle(panel_dir, root, *, budget: int = 3, n_boot: int = 500) -> dict:
     for p in todo:
         proposal = G.Proposal(signature=f"primitive:{p.name}:h{HORIZON}", stage=G.DISCOVERY,
                               dataset_id=Path(panel_dir).name, start=str(integ.get("first")), end=DEV_END,
-                              definition_hash=_definition_hash(p), related=(f"mechanism:{p.mechanism}",))
+                              definition_hash=_definition_hash(p),
+                              related=(f"mechanism:{p.mechanism}",) + G.MECHANISM_LINKS.get(p.mechanism, ()))
         decision = G.check(proposal)
         if not decision.allowed:
             report["refused"].append({"primitive": p.name, "code": decision.code, "reasons": decision.reasons})

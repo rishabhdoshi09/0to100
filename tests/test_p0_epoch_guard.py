@@ -50,7 +50,7 @@ def test_legacy_state_loses_allocation_links_and_forward_stage_but_keeps_restric
     assert st.pause_reason == "owner pause" and st.cooldown_until == "2026-12-20"
     assert st.consecutive_failures == 2
     assert st.semantics_version == SEM.SEMANTICS_VERSION
-    assert "v0→v1" in st.legacy_reset and "allocation=0.5" in st.legacy_reset
+    assert f"v0→v{SEM.SEMANTICS_VERSION}" in st.legacy_reset and "allocation=0.5" in st.legacy_reset
     assert rs.completed_cycles == {"c-old"}                     # idempotency records untouched
 
 

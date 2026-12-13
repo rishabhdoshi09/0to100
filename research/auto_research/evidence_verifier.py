@@ -349,7 +349,11 @@ def verify(spec, evaluation, provider) -> VerificationReport:
         except SEM.RuleRefused as exc:
             bad.append(f"replay refused on {d}: {exc}")
             break
-        for sig in sigs:
+        for n_sig, sig in enumerate(sigs):
+            if n_sig >= int(CE.EXECUTION["max_new_entries_per_session"]):
+                want_signals.append({"date": d, "symbol": sig["symbol"], "entry": sig["entry"], "stop": sig["stop"],
+                                     "target": sig["target"], "status": "REFUSED", "reason": CE.PER_SESSION_REFUSAL})
+                continue
             reason = book.try_open(sig, d, int(sig.get("max_hold", hold)))
             want_signals.append({"date": d, "symbol": sig["symbol"], "entry": sig["entry"], "stop": sig["stop"],
                                  "target": sig["target"], "status": "TAKEN" if reason is None else "REFUSED",

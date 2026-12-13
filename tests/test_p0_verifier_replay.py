@@ -229,3 +229,36 @@ def test_falsified_stop_on_the_volatile_panel_is_caught():
     _reprice(t, float(sig["target"]) * (1 - CE.EXECUTION["slippage_bps"] / 1e4))
     _consistent_report(bad)
     _caught(panel, bad, "exit_reason")
+
+
+# ── capacity: neutral order and one entry per session (research == paper) ─────────────────────────
+
+def test_single_name_signals_come_in_a_neutral_reproducible_order(panel):
+    from research.strategy_studio import semantics as SEM
+    import dataclasses as dc
+    day = next(d for d in CE.evaluate(BREAKOUT, "development", panel).sessions
+               if len(SEM.evaluate_universe(BREAKOUT, d, {s: panel.bars(s, d) for s in panel.symbols()})) >= 2)
+    uni = {s: panel.bars(s, day) for s in panel.symbols()}
+    a = [x["symbol"] for x in SEM.evaluate_universe(BREAKOUT, day, uni)]
+    assert a == [x["symbol"] for x in SEM.evaluate_universe(BREAKOUT, day, uni)]            # reproducible
+    keys = [SEM.neutral_order_key(BREAKOUT.config_hash(), day, s) for s in a]
+    assert keys == sorted(keys)                                                            # the declared rule
+    other = dc.replace(BREAKOUT, strategy_id="STR-OTHER", max_holding_days=6)              # other rules
+    b = [x["symbol"] for x in SEM.evaluate_universe(other, day, uni)]
+    assert sorted(a) == sorted(b)                                                          # same symbols fire
+
+
+def test_at_most_one_new_entry_per_session(clean):
+    taken = {}
+    for s in clean.signals:
+        if s["status"] == "TAKEN":
+            taken[s["date"]] = taken.get(s["date"], 0) + 1
+    assert taken and max(taken.values()) == 1
+    assert any(s.get("reason") == CE.PER_SESSION_REFUSAL for s in clean.signals)
+
+
+def test_a_second_same_day_entry_is_caught(panel, clean):
+    bad = _copy(clean)
+    s = next(s for s in bad.signals if s.get("reason") == CE.PER_SESSION_REFUSAL)
+    s["status"] = "TAKEN"; s.pop("reason")
+    _caught(panel, bad, "status")

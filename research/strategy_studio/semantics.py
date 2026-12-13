@@ -18,9 +18,18 @@ keeps that exact calculation, now selected by the spec's own rules rather than b
 """
 from __future__ import annotations
 
+import hashlib
 from typing import Any, Mapping, Sequence
 
-SEMANTICS_VERSION = 1
+# v2 (14 Dec 2026): single-name signals are returned in a NEUTRAL deterministic order (hash of spec
+# hash, session and symbol) instead of alphabetical, so the paper runtime's first signal and the
+# evaluator's one entry per session are not chosen by the alphabet. Result-determining => new version.
+SEMANTICS_VERSION = 2
+
+
+def neutral_order_key(spec_hash: str, as_of: str, symbol: str) -> str:
+    """Capacity tie-break for single-name rules: carries no market information, reproducible."""
+    return hashlib.sha256(f"{spec_hash}|{as_of}|{symbol}".encode()).hexdigest()
 
 # reason codes carried by RuleRefused
 UNSUPPORTED_RULE = "UNSUPPORTED_RULE"
@@ -527,6 +536,8 @@ def evaluate_universe(spec, as_of: str, universe: Mapping[str, Sequence[Any]],
             sig = evaluate_single(spec, sub, i, symbol=symbol, ctx=ctx)
             if sig is not None:
                 out.append(sig)
+        h = spec.config_hash()
+        out.sort(key=lambda sg: neutral_order_key(h, as_of, sg["symbol"]))
         return out
     _key, rank_fn = _ranker(spec, blocks)
     top_n = int(_thr(spec, "top_n", getattr(spec, "max_positions", 5)))

@@ -51,7 +51,10 @@ PROTECTED_SPLITS = {
 # the verifier replays with these values and refuses an evaluation that used others.
 EXECUTION = {"capital": 1_000_000.0, "slippage_bps": 3.0, "risk_per_trade_pct": 0.01,
              "max_position_pct": 0.10, "max_total_risk_pct": 0.05, "max_positions": 5,
-             "cost_model": "india_cash_costs"}
+             "max_new_entries_per_session": 1, "cost_model": "india_cash_costs"}
+# One new entry per strategy per session, exactly as the paper runtime (target_portfolio takes the
+# strategy's first signal in canonical order); the other signals that session are recorded REFUSED.
+PER_SESSION_REFUSAL = "per-session entry limit (paper takes one signal per strategy per session)"
 
 # refusal codes (EvidenceReport stays invalid; the reason travels in CanonicalEvaluation.refusal)
 UNKNOWN_SPLIT = "UNKNOWN_SPLIT"
@@ -255,11 +258,15 @@ def evaluate(spec, split: str, provider, *, cost_model="default", slippage_bps: 
             fired = RT.signals(spec, d, uni, benchmark=bsub)
         except RT.UnsupportedStrategy as exc:
             return _invalid(spec, split, NOT_EXECUTABLE, str(exc))
-        for sig in fired:
+        for n_sig, sig in enumerate(fired):
             RT.verify_signal(spec, sig)
             row = {"date": d, "symbol": sig["symbol"], "entry": sig["entry"], "stop": sig["stop"],
                    "target": sig["target"], "strategy_hash": sig["strategy_hash"],
                    "semantics_version": sig["semantics_version"]}
+            if n_sig >= int(execution["max_new_entries_per_session"]):
+                row["status"], row["reason"] = "REFUSED", PER_SESSION_REFUSAL
+                ev.signals.append(row)
+                continue
             n_ref = len(book.refusals)
             pos = book.open_position(spec.strategy_id, sig["symbol"], float(sig["entry"]),
                                      float(sig["stop"]), float(sig["target"]), d,

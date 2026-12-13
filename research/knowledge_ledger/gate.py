@@ -60,6 +60,19 @@ RELATED_IDEAS = {
 }
 
 
+# Catalogue mechanisms -> earlier QuantTerm looks at variants of the same mechanism (ledger signatures).
+# A native primitive of a mechanism names these in `related`, so their consumed windows apply to it.
+MECHANISM_LINKS = {
+    "M-RV-STR": ("discovery:reversal_20_liquid_v1",),
+    "M-MS-OVERNIGHT": ("discovery:overnight_vs_intraday_20_v1", "discovery:momentum_next_open_gap_v1"),
+    "M-MS-DELIVERY": ("discovery:delivery_participation_3_v1",),
+    "M-MO-XS": ("discovery:risk_adjusted_continuation_v1", "portfolio:mom_12_1_prereg_2026_11",
+                "lead:momentum_family_india"),
+    "M-LIQ-AMIHUD": ("discovery:trailing_turnover_v1",),
+    "M-LIQ-VOLSHOCK": ("discovery:trailing_turnover_v1",),
+}
+
+
 class SettledHypothesis(ValueError):
     """Raised at a boundary when the gate refuses; ``decision`` carries the reasons."""
 
