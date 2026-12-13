@@ -63,8 +63,7 @@ def load(path) -> LordState:
 
 
 def save(state: LordState, path) -> None:
+    from core.atomic_io import atomic_write_text
     p = Path(path)
     p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(asdict(state), indent=1))
-    tmp.replace(p)
+    atomic_write_text(p, json.dumps(asdict(state), indent=1))

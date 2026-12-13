@@ -58,10 +58,9 @@ class Learner:
         return st
 
     def save(self) -> None:
+        from core.atomic_io import atomic_write_text
         self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps({k: asdict(v) for k, v in self.state.items()}, indent=1))
-        tmp.replace(self.path)
+        atomic_write_text(self.path, json.dumps({k: asdict(v) for k, v in self.state.items()}, indent=1))
 
     def value_of_information(self, mechanism: str, untested_share: float) -> float:
         return self.state[mechanism].mean * max(0.0, min(1.0, untested_share))
