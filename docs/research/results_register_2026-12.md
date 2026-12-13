@@ -394,3 +394,79 @@ the parse defect and answers the delisted-coverage question (asked 7 Dec).
 | H-TOM-01 turn-of-the-month flow effect | **PASS** by the registered rule; holdout weak (p 0.054) and decaying, so forward shadow only | same; ledger `research/tom_shadow.py` |
 | H-XS-E3-01 stock ranking (M1 momentum, M2 composite, M3 ridge, M4 LightGBM), dev 2018–2021 | **FAIL** (M1 Holm p 0.051); ML worse than frozen momentum | `e3_research_cycle_2_2026-12-07.md` |
 | H-XS-E3-02 momentum / residual momentum, confirmatory 2022–2025 (window spent) | **FAIL** (+7.6/+8.1%/yr, p 0.155/0.125; Sharpe ≤ equal-weight) | same |
+
+## V3: DalalOS Pro as QuantTerm's fundamental and corporate-data provider (registered 13 Dec 2026, ~11:05 IST, before any V3 test call)
+
+**Context.**
+- V2 (7 Dec, free plan) was UNSUITABLE. R1 scored 96.3% (one L&T FY2025 parse defect). S2 found 4 of 20 delisted
+  companies. Every version was a backfill (`first_available_at` ≥ 1 Sep 2026, `latency_trusted` false).
+- The owner bought Pro (₹699/month) on 13 Dec. Plan check, made before this registration (2 calls, 0 credits): the
+  existing key reports `plan_max_history_years 10`, `clipped_by_plan false`.
+- The vendor states coverage of annual results back to FY2018-19 for about 2,250 companies.
+- **Terms** (read 13 Dec): internal research and models are allowed; data may be retained after cancelling; no
+  redistribution; no use as ground truth for a competing dataset; no bulk requests outside normal API use.
+- **Budget:** 20,000 REST credits a month. V3 is capped locally at 1,500. Requests are spaced to at most 60 a
+  minute, run one at a time, GET only. Raw responses stay private in `QuantTermResearch/dalalos-v3-20261213`.
+- **V2's verdict stands for V2.** V3 is a new protocol with fresh samples. R1a re-uses V2's set **only** to check
+  whether the defect was fixed.
+
+**Ground truth (independent of DalalOS):**
+- **GT-A:** the 9 held first-release documents behind V1b/V2 (L&T, ITC, Sun Pharma).
+- **GT-B:** the held NSE results-announcement archive (symbol, ISIN, period, consolidation flag, `filingDate`,
+  `broadCastDate`, `exchdisstime`; Sep 2019 – Oct 2025).
+- **GT-C:** Upstox fundamentals, a permitted independent vendor, for the latest fiscal year only. There both
+  vendors should hold the first-release figure. Earlier Upstox years may be restated comparatives.
+- **GT-D:** the held BharatStock delisted frame (407 NSE companies; 280 last traded from FY2019).
+
+**Tests (each dataset judged independently).**
+- **P0, plan:** confirmed above.
+- **R1a, defect re-check:** V2's 54 field-periods against GT-A, MATCH rule as V2. Reported. Not the acceptance gate.
+- **R1b, fresh accuracy (gate):**
+  - Sample: 25 companies with consolidated FY2025-26 annual results, drawn by `sha256(ISIN + "V3")` ascending
+    from GT-B issuers still trading. V1b/V2 companies are excluded.
+  - Fields: revenue from operations, profit before tax (filed line), net profit (total), net profit
+    attributable to owners, basic EPS.
+  - Comparison: DalalOS `original` version against GT-C, MATCH as V2 after unit normalisation.
+  - Each disagreement is checked against the filing document DalalOS links. Where that copy is the only
+    arbiter, the case is labelled vendor-copy. Unresolved disagreements count as non-MATCH.
+  - **Requirement: ≥ 98% MATCH** of comparable field-values. A field one vendor lacks is reported as
+    missingness, not as a match.
+- **R2, clocks (gate):** for 40 company-periods drawn by hash from GT-B (FY2019-20 to FY2025-26 Q2, consolidated
+  where filed), the original version's `filed_at` must be within ±1 calendar day of GT-B `broadCastDate`.
+  **Requirement ≥ 95%.**
+- **R3, provenance (gate):** among R1b/R2 periods returned, the share parsed from that period's own filing
+  (`as_filed` / `reported`, with a source document). **Requirement ≥ 95%.**
+- **R4, revisions and restatements (descriptive):**
+  - Versions for the R2 companies across FY2019+.
+  - Counts: `original`, `revised`, `corrected_reparse`, and lag (days from the original `filed_at`).
+  - A "genuine restatement" is a `revised` version whose `filed_at` is ≥ 30 days after the original.
+  - Fewer than 5 observed leaves the restatement property UNVERIFIED.
+- **R5, reconstruction (gate for "historical"):** for 10 R2 periods, check whether the as-first-filed statement can
+  be rebuilt for every served field: the original payload, or original plus the `changed` lists. Requirement: 10
+  of 10. Otherwise only the served latest version is usable, and historical use is limited to periods without
+  `revised` versions.
+- **S2b, delisted coverage:**
+  - Sample: 40 GT-D companies last traded between 1 Jul 2019 and 30 Jun 2026, drawn by `sha256(ISIN + "V3")`,
+    excluding V2's 20.
+  - Measure: the share with any statement for a period ending before the last trade (by ISIN, then by symbol).
+- **C1, coverage by fiscal year:** a 60-company hash sample of GT-B issuers that filed in FY2019-20. Measure the
+  share with annual statements for FY2018-19 through FY2024-25.
+- **D1–D12, other datasets (each descriptive):** one bounded probe each to record history depth, fields, clocks
+  and survivorship.
+  - Datasets: index events, market-cap history, price-band hits, F&O ban list, pledge trend, shareholding,
+    insider trades, bulk/block deals, corporate actions, delivery trends, security history (BE/BZ series),
+    identity (ISIN) history.
+  - Each gets a verdict: USABLE-HISTORICAL / USABLE-PROSPECTIVE / NOT-USABLE, plus a licence note (exchange-derived
+    data stays internal).
+
+**Decision rule for fundamentals (fixed now):**
+- **UNSUITABLE** if R1b < 98% or R2 < 95%.
+- **PROSPECTIVE ONLY** if R1b and R2 pass but R3 or R5 fails. Values are captured going forward, available at
+  `filed_at` + 1 session.
+- **HISTORICAL FY2019+** if R1b, R2, R3 and R5 pass and S2b ≥ 90%.
+- **HISTORICAL WITH A SURVIVORSHIP BOUND** if they pass and S2b < 90%. The V2 stress rule applies: report the share
+  of missing delisted firm-periods, enter them at the delisting outcome, and a sign flip means INCONCLUSIVE.
+- **In every historical case:**
+  - the availability clock is `filed_at` + 1 session, never `first_seen_at`, because all history is backfill;
+  - features enter the walk-forward only from fields that MATCH in R1b;
+  - no look is spent until a pre-registered strategy test uses them.
