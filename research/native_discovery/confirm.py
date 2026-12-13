@@ -77,7 +77,8 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
     evaluate = _evaluate
     if evaluate is None:
         from research.factor_eval import evaluate_factor as evaluate
-    returns, wide = PR.load_panel(panel_dir, last)
+    from research.native_discovery import panel_io
+    returns, wide = panel_io.load_panel_light(panel_dir, last, prim.name)     # proven equal to PR.load_panel
     factor = PR.to_long(PR.compute(prim.name, wide))
     dates = sorted(wide["ret"].index)
     start_decision = max(d for d in dates if str(d)[:10] < first)        # its outcome starts at `first`
@@ -95,7 +96,9 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                            "mean_names_per_date": rep.get("mean_names_per_date"),
                            "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
                            "gate": decision.code, "disclosures": decision.disclosures,
-                           "attempt": 2 if resumed else 1, "interruption": resumed or None})
+                           "attempt": 2 if resumed else 1, "interruption": resumed or None,
+                           "loader": "native_discovery.panel_io.load_panel_light (tested equal to the frozen "
+                                     "primitives.load_panel; used for memory headroom)"})
     out = registry.record_result(hid, metrics)
     statement = f"{pre['hypothesis']} (confirmatory, {first}..{last})"
     if confirmed:
