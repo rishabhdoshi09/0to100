@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyTGuQ6sYQr1KRuUwkb
-lease_expires_utc: 2026-12-13T03:25:00Z
+lease_expires_utc: 2026-12-13T03:35:07Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -40,6 +40,16 @@ Refresh the lease on every push.
   over 7 weeks of the bundled calendar, plus a negative control that it does expire at the deadline).
   Process fix: local regression loops now check pytest exit codes (the repo's pytest config suppresses
   the summary line, so a text match on "failed" missed failures).
+- T7 Egress guard: the installed host's ROOT process (found 13 Dec by tracing env= in every subprocess call):
+  DONE at d783a50f. `python -m product.host_entrypoint` (launchd/systemd) runs host_supervisor.main() in-process;
+  neither installed the guard, and the supervisor's own probe_market_access() sent three nse_web requests
+  (reproduced against a recording stub transport, no network). host_install / install_existing ran the same
+  probe unguarded. Fixed: both mains install first; probe_market_access() installs before real probes; a registry
+  refusal is classified SOURCE_NOT_PERMITTED (it read as ENVIRONMENT_EGRESS_BLOCKED, a firewall). Pinned by
+  tests/test_egress_guard_host_root.py. Consequence for the owner: without QT_SOURCE_ALLOW=nse_web the host
+  preflight's required bhavcopy check now FAILs with "not permitted" (honest under D2; the guarded bootstrap
+  child was already refused). Noted, not changed: host_supervisor._kick_scan_worker starts
+  `scripts/local_stack.py scan` with PYTHONPATH replaced (no site hook); it only posts to 127.0.0.1.
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
