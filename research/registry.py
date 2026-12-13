@@ -202,6 +202,31 @@ def record_result(hypothesis_id_: str, metrics: dict) -> dict:
     return {"status": status, "passed": passed}
 
 
+def record_historical_verdict(hypothesis_id_: str, metrics: dict, status: str) -> dict:
+    """Attach an ALREADY-DECIDED historical verdict (P1 ingest of past studies) without re-scoring.
+
+    Past studies were judged by their own registered rules, which are prose, not metric thresholds;
+    re-scoring them here would invent a verdict. `status` must be REGISTERED (inconclusive, blocked,
+    exploratory, prediction), PROMOTED or REJECTED. Idempotent: the same call leaves the same row."""
+    if status not in ("REGISTERED", "PROMOTED", "REJECTED"):
+        return {"error": "bad_status"}
+    c = _conn()
+    try:
+        row = c.execute("SELECT result, status FROM experiments WHERE hypothesis_id=?",
+                        (hypothesis_id_,)).fetchone()
+        if row is None:
+            return {"error": "not_registered"}
+        payload = json.dumps(metrics, sort_keys=True)
+        if row["result"] == payload and row["status"] == status:
+            return {"status": status, "changed": False}
+        c.execute("UPDATE experiments SET result=?, status=?, evaluated_at=? WHERE hypothesis_id=?",
+                  (payload, status, time.strftime("%Y-%m-%dT%H:%M:%S"), hypothesis_id_))
+        c.commit()
+    finally:
+        c.close()
+    return {"status": status, "changed": True}
+
+
 def start_discovery(hypothesis_id_: str) -> None:
     """Record a spent discovery slot before computation, including interrupted runs."""
     c = _conn()
