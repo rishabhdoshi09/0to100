@@ -33,6 +33,11 @@ CANONICAL_ENTRIES = (
     "research.autonomy.jobs", "product.host_supervisor", "product.host_entrypoint", "product.paper_autopilot",
     "scan.market_scan_service", "scan.unified_scanner", "core.brain", "core.decision_journal",
     "risk.position_sizer", "risk.portfolio_risk", "research.harness", "gauntlet", "core.evidence_levels",
+    # the native research loop (P0-P4, 13-14 Dec): semantics, evaluator, verifier, gate, discovery, confirmation
+    "research.strategy_studio.semantics", "research.auto_research.canonical_evaluator",
+    "research.auto_research.evidence_verifier", "research.knowledge_ledger.gate", "research.knowledge_ledger.ingest",
+    "research.native_discovery.engine", "research.native_discovery.search", "research.native_discovery.confirm",
+    "research.intelligence.data.research_snapshot",
 )
 
 LLM_PACKAGES = ("llm", "ai", "agents")
