@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyTEV3xecrCr3D9iqg2
-lease_expires_utc: 2026-12-13T07:24:47Z
+lease_expires_utc: 2026-12-13T07:40:06Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -55,6 +55,22 @@ Refresh the lease on every push.
   scripts/verify_nse_calendar.py --fetch (reproduced against the stub), scripts/phase_a_bulk_financials.py,
   core/regime_engine.py run directly. All fixed. The sweep only sees literal URLs: a URL built at run time from
   config is still covered only by the module's own install.
+- T8 FinTel sub-app scraped refused sources with no gate (found 13 Dec by grepping for transports other than
+  requests/urllib/curl_cffi): fintel/ (own Docker stack: `make up` starts API, Celery workers and beat) has
+  Playwright scrapers for www.nseindia.com, www.screener.in, www.bseindia.com/api.bseindia.com and an httpx client.
+  QuantTerm's egress guard never runs in those containers, and their build context has no `data/` package.
+  Reproduced: FinTel's own BrowserPool + BaseScraper._navigate_with_retry opened a connection for
+  www.nseindia.com (the sandbox egress proxy closed it; no response). Fixed (fintel/backend/app/core/source_gate.py,
+  stdlib only): check() before every navigation and in-page fetch; a context route aborting refused hosts;
+  Chromium --host-resolver-rules for refused hosts (a route never sees redirect hops) plus those hosts in the
+  browser's no_proxy (verified: under an HTTP(S) proxy Chromium ignores the resolver rules for proxied hosts);
+  service workers blocked; an httpx request hook (every hop). Same switch: QT_SOURCE_ALLOW. Registry copy pinned
+  equal to data/source_permissions.SOURCES. tests/test_fintel_source_gate.py: registry parity, wiring, httpx
+  redirect refusal, and real-Chromium tests on fixture hosts with negative controls (no gate: redirect hop and
+  proxy request are sent). The httpx/Playwright behaviour tests skip where those packages are absent (CI's
+  requirements.txt has neither); they ran locally. Not covered: a proxy passed to chromium.launch (the wiring test
+  forbids one); FinTel's Celery tasks still log a refusal as an unsuccessful scrape (no retry storm: scrapers
+  return success=False rather than raise).
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
