@@ -39,6 +39,7 @@ logs/
 !tests/fixtures/opportunities/*.json
 !docs/research/knowledge_catalogue/catalogue_v1.json
 !research/knowledge_ledger/results_ledger_2026_12.json
+!research/preregistered/*.json
 .quantterm_runtime_root
 
 # ── IDE ───────────────────────────────────────────────────────────────────────
