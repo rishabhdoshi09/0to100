@@ -1,0 +1,67 @@
+name: FinTel Source Gate (browser)
+
+# Runs tests/test_fintel_source_gate.py with real Chromium so the six browser tests cannot skip
+# (FINTEL_BROWSER_TESTS_REQUIRED=1 turns a missing Playwright/Chromium into a failure).
+# Network use: pip and the Playwright browser download only. The tests themselves reach nothing
+# but 127.0.0.1: fixture hosts are *.localhost (Chromium resolves them to loopback itself), the
+# gate maps every real refused host to NOTFOUND, and the recording proxy never forwards.
+# No credentials, no market data, no QT_SOURCE_ALLOW.
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+concurrency:
+  group: fintel-gate-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  browser:
+    name: fintel-source-gate-browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout exact source SHA
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event_name == 'pull_request' && github.event.pull_request.head.sha || github.sha }}
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+          cache: pip
+
+      - name: Install dependencies (QuantTerm + the two FinTel transports, pinned)
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+          pip install "playwright==1.63.0" "httpx==0.29.0"
+          python -m playwright install --with-deps chromium
+
+      - name: FinTel source gate, every test required
+        shell: bash
+        env:
+          FINTEL_BROWSER_TESTS_REQUIRED: "1"
+          QT_SOURCE_ALLOW: ""
+          KITE_API_KEY: ""
+          KITE_ACCESS_TOKEN: ""
+          TELEGRAM_BOT_TOKEN: ""
+          DEEPSEEK_API_KEY: ""
+        run: |
+          set -euo pipefail
+          python -m pytest tests/test_fintel_source_gate.py tests/test_source_permissions.py \
+            -p no:cacheprovider -rs -q --tb=short --junitxml=fintel-gate.xml
+          python - <<'PY'
+          import xml.etree.ElementTree as ET
+          root = ET.parse("fintel-gate.xml").getroot()
+          suites = root.iter("testsuite")
+          skipped = sum(int(s.get("skipped", 0)) for s in suites)
+          tests = sum(int(s.get("tests", 0)) for s in ET.parse("fintel-gate.xml").getroot().iter("testsuite"))
+          print(f"tests={tests} skipped={skipped}")
+          if skipped:
+              raise SystemExit(f"{skipped} test(s) skipped; this lane must run every browser test")
+          PY

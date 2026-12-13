@@ -45,14 +45,20 @@ class SourceProfile:
     cost: str
     evidence: str
     path_prefixes: tuple[str, ...] = field(default=())     # empty: the whole host
+    #: registrable domains whose other hosts (the bare domain, unlisted subdomains) belong to this source.
+    #: Only for sources that are NOT allowed: a suffix must never widen a permission (13 Dec 2026: bare
+    #: nseindia.com and unlisted *.nseindia.com hosts read as "unknown" and were not refused).
+    domain_suffixes: tuple[str, ...] = field(default=())
 
-    def matches(self, host: str, path: str) -> int:
-        """Match strength (0 = no match); a path-prefix match beats a host match."""
-        if host not in self.hosts:
-            return 0
-        if not self.path_prefixes:
-            return 1
-        return 2 if any(path.startswith(p) for p in self.path_prefixes) else 0
+    def matches(self, host: str, path: str) -> float:
+        """Match strength (0 = no match); a path-prefix match beats a host match, which beats a domain match."""
+        if host in self.hosts:
+            if not self.path_prefixes:
+                return 1
+            return 2 if any(path.startswith(p) for p in self.path_prefixes) else 0
+        if any(host == d or host.endswith("." + d) for d in self.domain_suffixes):
+            return 0.5
+        return 0
 
 
 SOURCES: tuple[SourceProfile, ...] = (
@@ -71,15 +77,17 @@ SOURCES: tuple[SourceProfile, ...] = (
          "corporate_announcements", "insider_disclosures", "index_data", "intraday_quotes"),
         retention="personal download allowed (copyright clause); automated storage not",
         use="personal, non-commercial (copyright clause)", cost="free",
-        evidence="nse-terms-of-use: 'prohibited to conduct any systematic or automated data collection'"),
+        evidence="nse-terms-of-use: 'prohibited to conduct any systematic or automated data collection'",
+        domain_suffixes=("nseindia.com", "nseindia.in")),
     SourceProfile(
         "nse_indices", ("www.niftyindices.com", "niftyindices.com"), UNRESOLVED, ("index_data",),
-        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed",
+        domain_suffixes=("niftyindices.com",)),
     SourceProfile(
         "bse_web", ("www.bseindia.com", "api.bseindia.com", "bseindia.com"), UNRESOLVED,
         ("corporate_announcements", "corporate_actions", "financial_statements"),
         retention="not reviewed", use="not reviewed", cost="free; bulk corporate data is licensed",
-        evidence="no public bulk-download licence found"),
+        evidence="no public bulk-download licence found", domain_suffixes=("bseindia.com",)),
     SourceProfile(
         "upstox_api", ("api.upstox.com", "api-v2.upstox.com", "assets.upstox.com"), PERMITTED,
         ("historical_prices", "daily_market_data", "index_data", "intraday_quotes", "market_depth",
@@ -87,7 +95,9 @@ SOURCES: tuple[SourceProfile, ...] = (
          "financial_statements_current_undated"),
         retention="long term, no limit, private use",
         use="private, single-user analysis, backtesting, ML research, paper trading; NO redistribution, NO display "
-            "to others, raw data never sent to external AI services; fundamentals are current/undated (not PIT)",
+            "to others, raw data never sent to external AI services; fundamentals are current/undated (not PIT); "
+            "corporate actions cover only about the trailing 12 months (pilot); no delivery %; delisted history "
+            "largely absent (docs/research/eod_source_verification_2026-12-13.md)",
         cost="free (standard plan); Upstox account required",
         evidence="upstox_api_usage_policy.html: 'You do not need a separate NSE, BSE or exchange market data "
                  "licence for private use through Upstox APIs'"),
@@ -105,15 +115,17 @@ SOURCES: tuple[SourceProfile, ...] = (
                           # yfinance's cookie/consent endpoints (seen 12 Dec from an unguarded process)
                           "fc.yahoo.com", "guce.yahoo.com", "consent.yahoo.com"),
         UNRESOLVED, ("historical_prices", "intraday_quotes"),
-        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed",
+        domain_suffixes=("yahoo.com",)),
     SourceProfile(
         "screener", ("www.screener.in", "screener.in"), UNRESOLVED, ("financial_statements",),
-        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed"),
+        retention="not reviewed", use="not reviewed", cost="free", evidence="terms not reviewed",
+        domain_suffixes=("screener.in",)),
     SourceProfile(
         "news_web", ("www.moneycontrol.com", "news.google.com", "html.duckduckgo.com", "api.marketaux.com",
                      "rbi.org.in", "www.pib.gov.in", "www.sebi.gov.in"),
         UNRESOLVED, ("news",), retention="not reviewed", use="not reviewed", cost="varies",
-        evidence="terms not reviewed"),
+        evidence="terms not reviewed", domain_suffixes=("moneycontrol.com",)),
     SourceProfile(
         # Terms read 12 Dec 2026 (docs/research/cloud_cycle2_research.md). The library page carries only a
         # citation request; the methodology paper speaks of making the factors available "to academics and
@@ -132,8 +144,14 @@ SOURCES: tuple[SourceProfile, ...] = (
         "telegram_bot", ("api.telegram.org",), PERMITTED, ("message_delivery",),
         retention="n/a", use="owner's own bot", cost="free", evidence="owner's bot token; not a data source"),
     SourceProfile(
+        # P6 (owner directive 13 Dec 2026): no LLM inside QuantTerm's intelligence. This entry exists only for
+        # optional owner-facing features; tests/test_no_llm_native_path.py proves the canonical stack never
+        # imports an LLM client.
         "deepseek_api", ("api.deepseek.com",), PERMITTED, ("language_model",),
-        retention="n/a", use="owner's API key", cost="metered", evidence="owner's API key; not a data source"),
+        retention="n/a",
+        use="optional owner-facing chat and coach polish only (JARVIS, trade coach); never part of QuantTerm's "
+            "native intelligence (scan, evidence gate, risk, research, paper decisions)",
+        cost="metered", evidence="owner's API key; not a data source"),
 )
 
 
