@@ -6,8 +6,8 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 
 ## Lease (one session works at a time)
 
-lease_owner: session_01JGESyTGuQ6sYQr1KRuUwkb
-lease_expires_utc: 2026-12-13T03:50:20Z
+lease_owner: none (released by session_01JGESyTGuQ6sYQr1KRuUwkb)
+lease_expires_utc: 2026-12-13T00:59:38Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -60,7 +60,7 @@ Refresh the lease on every push.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).
   c) DONE: tests/test_shadow_research_cli_smoke.py.
   d) Review new owner-authored quantterm-relay-v1 comments on issue #333 and act on them (latest report:
-     52220864, issuecomment-7659767203; no relay comment newer than 7486802573).
+     8ef3450f, issuecomment-7663245978; no relay comment newer than 7486802573).
   e) DONE: the three re-review minors, each with a failing-first test: curl cross-host redirects now
      disable session-level Authorization and Session(auth=...) too; a child guarded by the private copy
      gets that same instance when it imports data.egress_guard (one guard, one exception class, no
@@ -89,8 +89,12 @@ Refresh the lease on every push.
   Product Acceptance 49024781519, Terminal UI 49024781476, Host Migration Gate 49024781478, Dependency
   Advisory 49024781543; real data 49024781736 BLOCKED_D2). Report posted on #333 (issuecomment-7659767203).
   Queue: no unblocked task left (T5f and T2 wait on owner decisions). Lease released.
-- 2026-12-13 ~06:05 IST (scheduled run, session_01JGESyTGuQ6sYQr1KRuUwkb): no new owner relay comments on #333.
+- 2026-12-13 ~06:15 IST (scheduled run, session_01JGESyTGuQ6sYQr1KRuUwkb): no new owner relay comments on #333.
   T7 at d783a50f (host root process guarded; refusals classified SOURCE_NOT_PERMITTED). All five required
   workflows green at 9adfd25c (CI 49046445701, Product Acceptance 49046445665, Terminal UI 49046445698, Host
   Migration Gate 49046445737, Dependency Advisory 49046445704); real data 49046445663 BLOCKED_D2 as designed.
   Local: the 39 host/egress test files and the 68 files touching the changed modules exit 0.
+- 2026-12-13 ~06:35 IST: script-main sweep at 8ef3450f; all five required workflows green (CI 49047820769,
+  Product Acceptance 49047820744, Terminal UI 49047820756, Host Migration Gate 49047820795, Dependency Advisory
+  49047820779; real data 49047820745 BLOCKED_D2). Report posted on #333 (issuecomment-7663245978). Queue: no
+  unblocked task left (T5f, T2 and the T4 owner items wait on owner decisions). Lease released.
