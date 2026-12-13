@@ -19,7 +19,10 @@ They were run in P1 with no threshold changed.
 | G7 | Shareholding and pledge | pending | Reference is Upstox shareholding (permitted). No held recent share-holding snapshots, so a fresh Upstox fetch (daily token) is needed on a trading day | — |
 | G8 | F&O ban list | **BLOCKED**: reference needed | A1.3: NSE's published ban lists for ≥ 20 sessions, owner-supplied. Prospective capture may start but stays QUARANTINED | — |
 | G9 | Bulk/block deals | Descriptive only | No second source (by design) | — |
-| G10–G13 | Insider, announcements, identity, market cap | pending | Held references to be bound (SEBI-PIT successor feed, results dissemination archive, monthly security masters, shares × close) | — |
+| G12 | Identity history (ISIN, names) | **FAIL** (71% < 98%) | Definition fixed before the test (`G12_OPERATIONAL_DEFINITION.md`, SHA-256 `a9060...`). 100 cases from the bridged 2019–2025 panel (month-end CM identity): 32 bridged renames plus 68 seeded symbol-ISIN segments (30 from symbols with two or more ISINs). 71 matched | 0 |
+| G10 | Insider trades | **BLOCKED**: reference needed | Only 2015–2019 PIT history is held. The successor feed (`corporates-pit-gg`, May 2026 onward) would need automated NSE collection, which is barred, so an owner-supplied sample is needed | — |
+| G11 | Results announcement clocks | **FAIL** (9% < 95%) | Definition fixed before the test (`G11_OPERATIONAL_DEFINITION.md`). 100 seeded company-quarters (2019-09 to 2025-10) against the held NSE broadcast times. 90 have no dated vendor results document in the window, and 24 ISINs are unknown (404). Run 1 scored 6/100 through a harness filter outside the definition; the re-score from the stored raw responses is 9/100 | 10 |
+| G13 | Daily market cap | pending | Needs a held share-count reference (an Upstox fetch on a trading day, with G7) | — |
 
 ## G3 finding (why it failed)
 
@@ -48,3 +51,27 @@ the live store's missing BE/BZ sessions faithfully. It still waits on the owner'
 
 **Consequence:** not admitted as the circuit-event source for the discovery window. A touch-based dataset from
 2024-08 might serve a separately registered forward use. That would be a new gate, not a re-reading of this one.
+
+## G12 finding
+
+Of 29 misses:
+- 23 are a symbol's **earlier ISIN** that the vendor's identity history does not list. These include large
+  names that changed ISIN at a face-value split.
+- 6 are bridged renames where the old or the new symbol does not resolve to the shared ISIN.
+
+This is the same root cause as G3: the vendor's identity, and its corporate-action history, largely starts at a
+security's current ISIN. DalalOS is **not admitted** as a symbol/ISIN mapping aid. The held month-end CM identity
+stays the reference.
+
+## G11 finding
+
+The vendor's documents feed covers few historical results filings: 90 of 100 sampled company-quarters have none.
+Its clocks cannot serve as event-availability times for the 2019–2025 discovery window. Under A1.2 the held NSE
+dissemination time stays the only historical clock.
+
+## Overall reading so far
+
+DalalOS is a faithful mirror of NSE's daily archives (G4). It is weak exactly where history crosses an identity
+change (G3, G12), and its circuit dataset is short and broader than closes-at-band (G5). Phase B acquisition
+proceeds only for datasets that pass. So far that is daily security history, whose use still waits on the owner's
+store-repair decision.
