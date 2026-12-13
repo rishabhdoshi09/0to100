@@ -163,7 +163,7 @@ Refresh the lease on every push.
   BLOCKED_NO_PERMITTED_EOD_SOURCE as designed. Report on #333 (issuecomment-7667097732). Owner decisions open:
   D2 scope confirmation in writing, desk EOD source, Business Standard RSS, unregistered desk hosts, widening
   proposals. Lease released.
-- 2026-12-13 ~14:00-17:30 IST (scheduled run, session_01JGESyQ3GXKARVvwiMCqKq3): no new owner relay comments on #333.
+- 2026-12-13 ~13:55-16:15 IST (scheduled run, session_01JGESyQ3GXKARVvwiMCqKq3): no new owner relay comments on #333.
   T10 at 6908503 (guard installed whenever `data` loads; 64 modules import it). CI 49095579479 failed at 6908503
   (shard 8: shadow-ledger identity test saw the exported site hook); fixed at 921ded69. All workflows green at
   921ded69 (CI 49097830532, Product Acceptance 49097830524, Terminal UI 49097830521, Host Migration Gate
@@ -174,7 +174,7 @@ Refresh the lease on every push.
   variables dropped from the children). Local: a full-suite run (timed out at ~98% on this 2-core box) showed only
   the adjusted tests plus order/time-dependent desk_note and historical_paper_loop cases that pass in isolation and
   in CI.
-- 2026-12-13 ~17:45 IST: all workflows green at 817e0451 (CI 49098965903, Product Acceptance 49098965859, Terminal UI
+- 2026-12-13 ~16:10 IST: all workflows green at 817e0451 (CI 49098965903, Product Acceptance 49098965859, Terminal UI
   49098965884, Host Migration Gate 49098965907, Dependency Advisory 49098965934, FinTel Source Gate (browser)
   49098965844); real data 49098965923 BLOCKED_NO_PERMITTED_EOD_SOURCE. Report on #333 (issuecomment-7670766781).
   Queue: no unblocked task left (T5f, T2 and the owner items wait on owner decisions). Lease released.
