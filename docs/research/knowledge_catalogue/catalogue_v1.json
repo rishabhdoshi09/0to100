@@ -18,445 +18,1957 @@
     "DEVELOPER_KNOWLEDGE": "Well-known result cited from the developer's knowledge; the page was not fetched or was inaccessible. Verify before relying on numbers"
   },
   "sources": [
-    {"id": "S-AUTOALPHA", "ref": "Zhang, Li, Jin, Li (2020). AutoAlpha: an Efficient Hierarchical Evolutionary Algorithm for Mining Alpha Factors in Quantitative Investment. arXiv:2002.08245", "url": "https://arxiv.org/abs/2002.08245", "class": "ACADEMIC_WORKING_PAPER", "verification": "READ", "note": "Abstract only. Hierarchical evolutionary search, PCA-based quality-diversity search, warm start and replacement against premature convergence, learning-to-rank ensemble; Chinese stocks; no numbers on the abstract page"},
-    {"id": "S-ALPHACFG", "ref": "Yang, Hao, Wang, Shi, Li (2026). Alpha Discovery via Grammar-Guided Learning and Search (AlphaCFG). arXiv:2601.22119", "url": "https://arxiv.org/abs/2601.22119", "class": "ACADEMIC_WORKING_PAPER", "verification": "READ", "note": "Abstract only. Alpha-oriented context-free grammar defines a size-controlled tree search space; grammar-aware Monte Carlo Tree Search with value/policy networks; Chinese and US data; claims beats baselines; no numbers on the abstract page"},
-    {"id": "S-ALPHAGEN", "ref": "Yu, Xue, Ao, Pan, He, Tu, He (2023). Generating Synergistic Formulaic Alpha Collections via Reinforcement Learning. KDD 2023. arXiv:2306.12964", "url": "https://arxiv.org/abs/2306.12964", "class": "ACADEMIC_PEER_REVIEWED", "verification": "READ", "note": "Abstract only. Mines a synergistic SET: the reward is each formula's contribution to the downstream combination model, not standalone quality"},
-    {"id": "S-GKX2020", "ref": "Gu, Kelly, Xiu (2020). Empirical Asset Pricing via Machine Learning. Review of Financial Studies 33(5):2223-2273", "url": "https://doi.org/10.1093/rfs/hhaa009", "class": "ACADEMIC_PEER_REVIEWED", "verification": "READ", "note": "Partly from a page summary; verify numbers. US 1957-2016, ~30,000 stocks, 94 characteristics. Trees/NN monthly OOS R2 0.33-0.40% vs OLS-3 0.16%; dominant predictors: price trends (momentum, industry momentum, short-term reversal), liquidity, volatility. Interactions drive gains"},
-    {"id": "S-IIMA-QUALITY", "ref": "Jacob, Pradeep K.P., Varma (2022). Performance of quality factor in Indian Equity Market. IIMA Working Paper 2022-11-01", "url": "https://iima.ac.in/publication/performance-quality-factor-indian-equity-market", "class": "ACADEMIC_WORKING_PAPER", "verification": "READ", "note": "QMJ four-factor alpha 0.92%/month; long-only quality alpha 0.69%/month; drivers profitability and payout; long-only viability restricted to large caps; definitions and period in the PDF (not read)"},
-    {"id": "S-MP2016", "ref": "McLean, Pontiff (2016). Does Academic Research Destroy Stock Return Predictability? Journal of Finance 71(1):5-32", "url": "https://doi.org/10.1111/jofi.12365", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Publisher returned HTTP 403. Known finding: across 97 predictors, returns are about 26% lower out of sample and about 58% lower after publication"},
-    {"id": "S-IIMA-4F", "ref": "Agarwalla, Jacob, Varma. Four Factor Model in Indian Equities Market. IIMA Working Paper", "url": "https://www.iima.ac.in/publication/four-factor-model-indian-equities-market", "class": "ACADEMIC_WORKING_PAPER", "verification": "SEARCH_SUMMARY", "note": "CMIE Prowess, Oct 1993-Dec 2013, illiquid firms excluded, survival-bias corrected; momentum average annual return ~21.9% (1994-2014, long-short)"},
-    {"id": "S-IIMA-BAB", "ref": "Agarwalla, Jacob, Varma, Vasudevan. Betting Against Beta in the Indian Market. IIMA Working Paper", "url": "https://www.iima.ac.in/hindi/node/16275", "class": "ACADEMIC_WORKING_PAPER", "verification": "SEARCH_SUMMARY", "note": "BAB earns significant positive returns in India, dominating size, value and momentum; higher-volatility stocks earn lower returns"},
-    {"id": "S-NSE-PEAD", "ref": "Krishnan, Rangan. NSE-IGIDR Working Paper 4 (2014-15) on insider trading and post-earnings drift", "url": "https://nsearchives.nseindia.com/research/content/NSE-IGIDR-WP4-14-15.pdf", "class": "ACADEMIC_WORKING_PAPER", "verification": "SEARCH_SUMMARY", "note": ">18,000 quarterly announcements; post-announcement insider trades track unexpected earnings"},
-    {"id": "S-INDIA-PEAD-OTHERS", "ref": "Indian PEAD event studies (Vision 2015, 469 firms 2002-2011; Cogent Econ & Fin 2021; JMI 2014-2018)", "url": "https://ideas.repec.org/a/sae/vision/v19y2015i1p25-36.html", "class": "ACADEMIC_PEER_REVIEWED", "verification": "SEARCH_SUMMARY", "note": "Drift appears stronger after bad news; results vary by sample and method"},
-    {"id": "S-INDIA-INDEX", "ref": "Index inclusion studies, India: Joshipura & Janakiramanan 2015; Parthasarathy 2010; Selvam et al. 2012; NSE research paper 1996-2003", "url": "https://ideas.repec.org/a/ids/afasfa/v5y2015i1p21-36.html", "class": "ACADEMIC_PEER_REVIEWED", "verification": "SEARCH_SUMMARY", "note": "Mostly temporary price pressure; permanence of inclusion gains contested; exclusion effects more consistently negative"},
-    {"id": "S-INDIA-PLEDGE", "ref": "Kalia 2024 (JAMR, 257 BSE-500 firms 2011-2020); Chauhan, Mishra, Spahr 2021 (Financial Management, 1,452 firms)", "url": "https://ideas.repec.org/a/eme/jamrpp/jamr-01-2023-0003.html", "class": "ACADEMIC_PEER_REVIEWED", "verification": "SEARCH_SUMMARY", "note": "Pledging raises future crash risk and volatility and lowers future performance; no direct long-run average-return test found"},
-    {"id": "S-INDIA-FOBAN", "ref": "NISM/EPW study of single-stock derivative bans after MWPL revision", "url": "https://www.nism.ac.in/wp-content/uploads/2022/05/EPW-May-arctile_Dir.pdf", "class": "ACADEMIC_PEER_REVIEWED", "verification": "SEARCH_SUMMARY", "note": "Ban periods show lower volatility and liquidity; no market-wide estimate of ban-period abnormal returns found"},
-    {"id": "S-INDIA-DELIVERY", "ref": "Study on delivery quantity ratio and returns, 13 NIFTY bank stocks (2017)", "url": "https://www.aminer.org/pub/61c754915244ab9dcb0da8bc/study-on-relationship-between-delivery-quantity-to-total-quantity-traded-and-stock", "class": "ACADEMIC_PEER_REVIEWED", "verification": "SEARCH_SUMMARY", "note": "Returns Granger-caused delivery for 2 of 13 stocks; no evidence that delivery predicts returns; small, dated"},
-    {"id": "S-MARKETFRICTION", "ref": "MarketFriction results-event backtest (NSE)", "url": "https://marketfriction.com/backtest/", "class": "COMMERCIAL_CLAIM", "verification": "READ", "note": "Disclosed method: entry at first close after the results meeting, split-adjusted return minus Nifty 50; 17,842 quarterly events 2008-2026; 'Strong + uptrend' 60-day excess +2.15% (2,797 events); states no costs, overlapping events, not a strategy"},
-    {"id": "S-QUANTPEDIA", "ref": "Quantpedia screener (free tier)", "url": "https://quantpedia.com/screener/", "class": "COMMERCIAL_CLAIM", "verification": "READ", "note": "Academic-paper-derived strategy summaries; ~70 free; OOS statistics paywalled; mostly US/global"},
-    {"id": "S-QUANTCONNECT", "ref": "QuantConnect strategy library", "url": "https://www.quantconnect.com/docs/v2/writing-algorithms/strategy-library", "class": "COMMERCIAL_CLAIM", "verification": "READ", "note": "~82 tutorials; 50 cite Quantpedia, 20 other research; no OOS, cost or decay statements on the index page; no India content"},
-    {"id": "S-KALPI", "ref": "Kalpi strategy builder and marketplace", "url": "https://kalpi.ai/", "class": "COMMERCIAL_CLAIM", "verification": "READ", "note": "Factor-style rules disclosed (universe, filter, ranking, weighting, rebalance); marketplace CAGRs labelled illustrative; period, benchmark and costs not shown"},
-    {"id": "S-MOMENTUMPRO", "ref": "MomentumPro app", "url": "https://momentumpro.in/", "class": "COMMERCIAL_CLAIM", "verification": "READ", "note": "Discloses engine mechanics (decide at close, fill next open, 0.25%/side cost, rank/exit rules); internal unpublished claims that add-ons did not beat plain momentum; 'Winners Lab' uses hindsight top performers"},
-    {"id": "S-NMV2016", "ref": "Novy-Marx, Velikov (2016). A Taxonomy of Anomalies and Their Trading Costs. Review of Financial Studies 29(1)", "url": "https://doi.org/10.1093/rfs/hhv063", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "High-turnover anomalies largely do not survive transaction costs; cost-mitigation (buy/hold spreads) matters"},
-    {"id": "S-HLZ2016", "ref": "Harvey, Liu, Zhu (2016). ...and the Cross-Section of Expected Returns. Review of Financial Studies 29(1)", "url": "https://doi.org/10.1093/rfs/hhv059", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Multiple-testing adjusted hurdle: a new factor needs t > ~3"},
-    {"id": "S-HXZ2020", "ref": "Hou, Xue, Zhang (2020). Replicating Anomalies. Review of Financial Studies 33(5)", "url": "https://doi.org/10.1093/rfs/hhy131", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Most anomalies fail once microcaps are controlled (NYSE breakpoints, value weights)"},
-    {"id": "S-JKP2023", "ref": "Jensen, Kelly, Pedersen (2023). Is There a Replication Crisis in Finance? Journal of Finance 78(5)", "url": "https://doi.org/10.1111/jofi.13249", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "With a Bayesian, cluster-based view most factors replicate, including internationally; effects are smaller than published"},
-    {"id": "S-BLdP2014", "ref": "Bailey, Lopez de Prado (2014). The Deflated Sharpe Ratio. Journal of Portfolio Management 40(5)", "url": "https://doi.org/10.3905/jpm.2014.40.5.094", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Sharpe deflated for number of trials, skew and kurtosis; already in research/harness.py"},
-    {"id": "S-PBO2017", "ref": "Bailey, Borwein, Lopez de Prado, Zhu (2017). The Probability of Backtest Overfitting. Journal of Computational Finance 20(4)", "url": "https://doi.org/10.21314/JCF.2016.322", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "CSCV-based PBO; already in research/harness.py"},
-    {"id": "S-WHITE2000", "ref": "White (2000). A Reality Check for Data Snooping. Econometrica 68(5); Hansen (2005) SPA test, JBES 23(4); Romano, Wolf (2005) Econometrica 73(4)", "url": "https://doi.org/10.1111/1468-0262.00152", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Data-snooping-robust tests across many strategies; Reality Check already in harness"},
-    {"id": "S-ONLINEFDR", "ref": "Foster, Stine (2008). Alpha-investing. JRSS-B 70(2); Javanmard, Montanari (2018). Online rules for control of false discovery rate. Annals of Statistics 46(2)", "url": "https://doi.org/10.1111/j.1467-9868.2007.00643.x", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Sequential, adaptive error control for a stream of hypotheses; candidate for P3 cumulative testing"},
-    {"id": "S-ALPHA101", "ref": "Kakushadze (2016). 101 Formulaic Alphas. Wilmott 2016(84). arXiv:1601.00991", "url": "https://arxiv.org/abs/1601.00991", "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Explicit formulaic alphas built from a small operator set (rank, delay, delta, correlation, ts_min/max, decay_linear); short holding periods"},
-    {"id": "S-PYSR", "ref": "Cranmer (2023). Interpretable Machine Learning for Science with PySR and SymbolicRegression.jl. arXiv:2305.01582", "url": "https://arxiv.org/abs/2305.01582", "class": "ACADEMIC_WORKING_PAPER", "verification": "DEVELOPER_KNOWLEDGE", "note": "Multi-population evolutionary symbolic regression with complexity-accuracy Pareto front"},
-    {"id": "S-CLASSIC", "ref": "Classic anomaly papers cited by mechanism (see each mechanism's refs)", "url": null, "class": "ACADEMIC_PEER_REVIEWED", "verification": "DEVELOPER_KNOWLEDGE", "note": "Standard literature; exact numbers not reproduced here unless listed"}
+    {
+      "id": "S-AUTOALPHA",
+      "ref": "Zhang, Li, Jin, Li (2020). AutoAlpha: an Efficient Hierarchical Evolutionary Algorithm for Mining Alpha Factors in Quantitative Investment. arXiv:2002.08245",
+      "url": "https://arxiv.org/abs/2002.08245",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "READ",
+      "note": "Full text read (local PDF extraction). GP over Alpha101-style trees; features open, close, high, low, vwap, volume; fitness = mean daily Pearson IC for holding period h (1 or 5 days); similarity = mean daily correlation, a set is diverse if every pair < 0.7; crossover only at equal depth; hierarchical search (depth 2 -> 3 via 'root genes'); PCA-QD diversity; warm start and replacement. CSI300 mining, CSI800 backtest; train 2010-01-01..2017-08-31, test 2017-09-01..2019-07-31; top-150 alphas -> learning-to-rank ensemble -> top-10 stocks daily; cost 0.3%. Reported AR 90.0% (h=1, Sharpe 3.39) vs market -4.1%; gplearn 61.8%; Alpha101 29.5%. No multiple-testing deflation, no capacity analysis: treat as an upper-bound, short-horizon China result"
+    },
+    {
+      "id": "S-ALPHACFG",
+      "ref": "Yang, Hao, Wang, Shi, Li (2026). Alpha Discovery via Grammar-Guided Learning and Search (AlphaCFG). arXiv:2601.22119",
+      "url": "https://arxiv.org/abs/2601.22119",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "READ",
+      "note": "Full text (partly summarised). Context-free grammar with syntax and semantic typing (integer windows, no all-constant expressions) and a length budget (rule costs; K in 5..25); grammar makes invalid trees impossible. Grammar-aware MCTS (64 simulations/state) with Tree-LSTM policy/value nets; reward = IC of a linear pool, pruned by smallest |weight|; diversity penalty via max-common-subtree similarity. CSI300 and S&P 500; train 2010-2017, validation 2018-2019, test 2021-2024 (2020 excluded); target 20-day forward return; top-60/drop-5 backtest without costs. CSI300 RankIC 0.0865, Sharpe 0.65; S&P 500 Sharpe 0.85 (AlphaQCM 1.06 higher). Ablation: removing grammar constraints or length control hurts"
+    },
+    {
+      "id": "S-ALPHAGEN",
+      "ref": "Yu, Xue, Ao, Pan, He, Tu, He (2023). Generating Synergistic Formulaic Alpha Collections via Reinforcement Learning. KDD 2023. arXiv:2306.12964",
+      "url": "https://arxiv.org/abs/2306.12964",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "Full text (partly summarised). Reverse-Polish token sequences, max 20 tokens, invalid actions masked; features open, close, high, low, volume, vwap; operators Abs, Log, + - * /, Greater, Less, Ref, Mean, Med, Sum, Std, Var, Max, Min, Mad, Delta, WMA, EMA, Cov, Corr; windows 10-50 days. PPO with LSTM policy. Reward = IC of a linear combination after adding the alpha; pool pruned by smallest |weight|; pool 10-100. CSI300/500, target 20-day forward return; train 2009-2018, validation 2019, test 2020-2021. Test IC 0.0725 (CSI300) vs XGBoost 0.0404. Backtest shown only as a chart; no costs reported"
+    },
+    {
+      "id": "S-GKX2020",
+      "ref": "Gu, Kelly, Xiu (2020). Empirical Asset Pricing via Machine Learning. Review of Financial Studies 33(5):2223-2273",
+      "url": "https://doi.org/10.1093/rfs/hhaa009",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "Partly from a page summary; verify numbers. US 1957-2016, ~30,000 stocks, 94 characteristics. Trees/NN monthly OOS R2 0.33-0.40% vs OLS-3 0.16%; dominant predictors: price trends (momentum, industry momentum, short-term reversal), liquidity, volatility. Interactions drive gains"
+    },
+    {
+      "id": "S-IIMA-QUALITY",
+      "ref": "Jacob, Pradeep K.P., Varma (2022). Performance of quality factor in Indian Equity Market. IIMA Working Paper 2022-11-01",
+      "url": "https://iima.ac.in/publication/performance-quality-factor-indian-equity-market",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "READ",
+      "note": "QMJ four-factor alpha 0.92%/month; long-only quality alpha 0.69%/month; drivers profitability and payout; long-only viability restricted to large caps; definitions and period in the PDF (not read)"
+    },
+    {
+      "id": "S-MP2016",
+      "ref": "McLean, Pontiff (2016). Does Academic Research Destroy Stock Return Predictability? Journal of Finance 71(1):5-32",
+      "url": "https://doi.org/10.1111/jofi.12365",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Publisher returned HTTP 403. Known finding: across 97 predictors, returns are about 26% lower out of sample and about 58% lower after publication"
+    },
+    {
+      "id": "S-IIMA-4F",
+      "ref": "Agarwalla, Jacob, Varma. Four Factor Model in Indian Equities Market. IIMA Working Paper",
+      "url": "https://www.iima.ac.in/publication/four-factor-model-indian-equities-market",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "SEARCH_SUMMARY",
+      "note": "CMIE Prowess, Oct 1993-Dec 2013, illiquid firms excluded, survival-bias corrected; momentum average annual return ~21.9% (1994-2014, long-short)"
+    },
+    {
+      "id": "S-IIMA-BAB",
+      "ref": "Agarwalla, Jacob, Varma, Vasudevan. Betting Against Beta in the Indian Market. IIMA Working Paper",
+      "url": "https://www.iima.ac.in/hindi/node/16275",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "SEARCH_SUMMARY",
+      "note": "BAB earns significant positive returns in India, dominating size, value and momentum; higher-volatility stocks earn lower returns"
+    },
+    {
+      "id": "S-NSE-PEAD",
+      "ref": "Krishnan, Rangan. NSE-IGIDR Working Paper 4 (2014-15) on insider trading and post-earnings drift",
+      "url": "https://nsearchives.nseindia.com/research/content/NSE-IGIDR-WP4-14-15.pdf",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "SEARCH_SUMMARY",
+      "note": ">18,000 quarterly announcements; post-announcement insider trades track unexpected earnings"
+    },
+    {
+      "id": "S-INDIA-PEAD-OTHERS",
+      "ref": "Indian PEAD event studies (Vision 2015, 469 firms 2002-2011; Cogent Econ & Fin 2021; JMI 2014-2018)",
+      "url": "https://ideas.repec.org/a/sae/vision/v19y2015i1p25-36.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Drift appears stronger after bad news; results vary by sample and method"
+    },
+    {
+      "id": "S-INDIA-INDEX",
+      "ref": "Index inclusion studies, India: Joshipura & Janakiramanan 2015; Parthasarathy 2010; Selvam et al. 2012; NSE research paper 1996-2003",
+      "url": "https://ideas.repec.org/a/ids/afasfa/v5y2015i1p21-36.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Mostly temporary price pressure; permanence of inclusion gains contested; exclusion effects more consistently negative"
+    },
+    {
+      "id": "S-INDIA-PLEDGE",
+      "ref": "Kalia 2024 (JAMR, 257 BSE-500 firms 2011-2020); Chauhan, Mishra, Spahr 2021 (Financial Management, 1,452 firms)",
+      "url": "https://ideas.repec.org/a/eme/jamrpp/jamr-01-2023-0003.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Pledging raises future crash risk and volatility and lowers future performance; no direct long-run average-return test found"
+    },
+    {
+      "id": "S-INDIA-FOBAN",
+      "ref": "NISM/EPW study of single-stock derivative bans after MWPL revision",
+      "url": "https://www.nism.ac.in/wp-content/uploads/2022/05/EPW-May-arctile_Dir.pdf",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Ban periods show lower volatility and liquidity; no market-wide estimate of ban-period abnormal returns found"
+    },
+    {
+      "id": "S-INDIA-DELIVERY",
+      "ref": "Study on delivery quantity ratio and returns, 13 NIFTY bank stocks (2017)",
+      "url": "https://www.aminer.org/pub/61c754915244ab9dcb0da8bc/study-on-relationship-between-delivery-quantity-to-total-quantity-traded-and-stock",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Returns Granger-caused delivery for 2 of 13 stocks; no evidence that delivery predicts returns; small, dated"
+    },
+    {
+      "id": "S-MARKETFRICTION",
+      "ref": "MarketFriction results-event backtest (NSE)",
+      "url": "https://marketfriction.com/backtest/",
+      "class": "COMMERCIAL_CLAIM",
+      "verification": "READ",
+      "note": "Disclosed method: entry at first close after the results meeting, split-adjusted return minus Nifty 50; 17,842 quarterly events 2008-2026; 'Strong + uptrend' 60-day excess +2.15% (2,797 events); states no costs, overlapping events, not a strategy"
+    },
+    {
+      "id": "S-QUANTPEDIA",
+      "ref": "Quantpedia screener (free tier)",
+      "url": "https://quantpedia.com/screener/",
+      "class": "COMMERCIAL_CLAIM",
+      "verification": "READ",
+      "note": "Academic-paper-derived strategy summaries; ~70 free; OOS statistics paywalled; mostly US/global"
+    },
+    {
+      "id": "S-QUANTCONNECT",
+      "ref": "QuantConnect strategy library",
+      "url": "https://www.quantconnect.com/docs/v2/writing-algorithms/strategy-library",
+      "class": "COMMERCIAL_CLAIM",
+      "verification": "READ",
+      "note": "~82 tutorials; 50 cite Quantpedia, 20 other research; no OOS, cost or decay statements on the index page; no India content"
+    },
+    {
+      "id": "S-KALPI",
+      "ref": "Kalpi strategy builder and marketplace",
+      "url": "https://kalpi.ai/",
+      "class": "COMMERCIAL_CLAIM",
+      "verification": "READ",
+      "note": "Factor-style rules disclosed (universe, filter, ranking, weighting, rebalance); marketplace CAGRs labelled illustrative; period, benchmark and costs not shown"
+    },
+    {
+      "id": "S-MOMENTUMPRO",
+      "ref": "MomentumPro app",
+      "url": "https://momentumpro.in/",
+      "class": "COMMERCIAL_CLAIM",
+      "verification": "READ",
+      "note": "Discloses engine mechanics (decide at close, fill next open, 0.25%/side cost, rank/exit rules); internal unpublished claims that add-ons did not beat plain momentum; 'Winners Lab' uses hindsight top performers"
+    },
+    {
+      "id": "S-NMV2016",
+      "ref": "Novy-Marx, Velikov (2016). A Taxonomy of Anomalies and Their Trading Costs. Review of Financial Studies 29(1)",
+      "url": "https://doi.org/10.1093/rfs/hhv063",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "High-turnover anomalies largely do not survive transaction costs; cost-mitigation (buy/hold spreads) matters"
+    },
+    {
+      "id": "S-HLZ2016",
+      "ref": "Harvey, Liu, Zhu (2016). ...and the Cross-Section of Expected Returns. Review of Financial Studies 29(1)",
+      "url": "https://doi.org/10.1093/rfs/hhv059",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Multiple-testing adjusted hurdle: a new factor needs t > ~3"
+    },
+    {
+      "id": "S-HXZ2020",
+      "ref": "Hou, Xue, Zhang (2020). Replicating Anomalies. Review of Financial Studies 33(5)",
+      "url": "https://doi.org/10.1093/rfs/hhy131",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Most anomalies fail once microcaps are controlled (NYSE breakpoints, value weights)"
+    },
+    {
+      "id": "S-JKP2023",
+      "ref": "Jensen, Kelly, Pedersen (2023). Is There a Replication Crisis in Finance? Journal of Finance 78(5)",
+      "url": "https://doi.org/10.1111/jofi.13249",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "With a Bayesian, cluster-based view most factors replicate, including internationally; effects are smaller than published"
+    },
+    {
+      "id": "S-BLdP2014",
+      "ref": "Bailey, Lopez de Prado (2014). The Deflated Sharpe Ratio. Journal of Portfolio Management 40(5)",
+      "url": "https://doi.org/10.3905/jpm.2014.40.5.094",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Sharpe deflated for number of trials, skew and kurtosis; already in research/harness.py"
+    },
+    {
+      "id": "S-PBO2017",
+      "ref": "Bailey, Borwein, Lopez de Prado, Zhu (2017). The Probability of Backtest Overfitting. Journal of Computational Finance 20(4)",
+      "url": "https://doi.org/10.21314/JCF.2016.322",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "CSCV-based PBO; already in research/harness.py"
+    },
+    {
+      "id": "S-WHITE2000",
+      "ref": "White (2000). A Reality Check for Data Snooping. Econometrica 68(5); Hansen (2005) SPA test, JBES 23(4); Romano, Wolf (2005) Econometrica 73(4)",
+      "url": "https://doi.org/10.1111/1468-0262.00152",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Data-snooping-robust tests across many strategies; Reality Check already in harness"
+    },
+    {
+      "id": "S-ONLINEFDR",
+      "ref": "Foster, Stine (2008). Alpha-investing. JRSS-B 70(2); Javanmard, Montanari (2018). Online rules for control of false discovery rate. Annals of Statistics 46(2)",
+      "url": "https://doi.org/10.1111/j.1467-9868.2007.00643.x",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Sequential, adaptive error control for a stream of hypotheses; candidate for P3 cumulative testing"
+    },
+    {
+      "id": "S-ALPHA101",
+      "ref": "Kakushadze (2016). 101 Formulaic Alphas. Wilmott 2016(84). arXiv:1601.00991",
+      "url": "https://arxiv.org/abs/1601.00991",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Explicit formulaic alphas built from a small operator set (rank, delay, delta, correlation, ts_min/max, decay_linear); short holding periods"
+    },
+    {
+      "id": "S-PYSR",
+      "ref": "Cranmer (2023). Interpretable Machine Learning for Science with PySR and SymbolicRegression.jl. arXiv:2305.01582",
+      "url": "https://arxiv.org/abs/2305.01582",
+      "class": "ACADEMIC_WORKING_PAPER",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Multi-population evolutionary symbolic regression with complexity-accuracy Pareto front"
+    },
+    {
+      "id": "S-CLASSIC",
+      "ref": "Classic anomaly papers cited by mechanism (see each mechanism's refs)",
+      "url": null,
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "DEVELOPER_KNOWLEDGE",
+      "note": "Standard literature; exact numbers not reproduced here unless listed"
+    },
+    {
+      "id": "S-SHARMA-CHAKRABORTY-2021",
+      "ref": "Sharma, Chakraborty (2021). Investing in lottery-like stocks in India. Studies in Economics and Finance 38(3):640-658",
+      "url": "https://www.doi.org/10.1108/SEF-04-2018-0099",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "Abstract: Jan 2003-Mar 2017, ~2,949 firms/month; NO negative MAX-return relation; high-MAX deciles over-perform low-MAX"
+    },
+    {
+      "id": "S-GUPTA-JACOB-2021",
+      "ref": "Gupta, Jacob (2021). The Interplay Between Sentiment and MAX: Evidence from an Emerging Market. Journal of Emerging Market Finance 20(2):192-217",
+      "url": "https://ideas.repec.org/a/sae/emffin/v20y2021i2p192-217.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "Abstract: high-MAX stocks are more overpriced and earn lower alpha in high-sentiment markets (India); volatility magnifies lottery preference"
+    },
+    {
+      "id": "S-LALWANI-MESHRAM-2022",
+      "ref": "Lalwani, Meshram (2022). The cross-section of Indian stock returns: evidence using machine learning. Applied Economics 54(16):1814-1828",
+      "url": "https://ideas.repec.org/a/taf/applec/v54y2022i16p1814-1828.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "Abstract: all major-exchange firms 1994-2019, survivorship-bias free; 35 characteristics; 14 with t > 3; ML forecasts beat OLS out of sample; strategies earn significant returns (numbers not in abstract)"
+    },
+    {
+      "id": "S-HANAUER-KALSBACH-2023",
+      "ref": "Hanauer, Kalsbach (2023). Machine learning and the cross-section of emerging market stock returns. Emerging Markets Review, doi:10.1016/j.ememar.2023.101022",
+      "url": "https://doi.org/10.1016/j.ememar.2023.101022",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "ML beats linear models out of sample in emerging markets; models trained on developed markets transfer well; predictability attributed to mispricing; net returns after costs"
+    },
+    {
+      "id": "S-INDIA-ANOMALY-DECAY",
+      "ref": "Sharma, Subramaniam, Sehgal (2021) Global Business Review 22(1); Gopikumar V thesis (35 Linnainmaa-Roberts anomalies, India 2000-2020); Nottingham dissertation (12 anomalies)",
+      "url": "https://econpapers.repec.org/RePEc:sae:globus:v:22:y:2021:i:1:p:255-270",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Size, value, volume and momentum weakened in NSE 500 2005-2016; momentum and Z-score distress persisted post-publication in the thesis; 5 of 12 anomalies predict at one month"
+    },
+    {
+      "id": "S-INDIA-CIRCUIT",
+      "ref": "Price-limit studies on NSE (Chari & Inamdar 2017 as cited; 2018 counter-evidence, Accounting and Finance Research 7(4))",
+      "url": "https://ideas.repec.org/a/jfr/afr111/v7y2018i4p195.html",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Upper-band hits followed by rising CARs (delayed price discovery) in one study; another finds no hindrance to price discovery"
+    },
+    {
+      "id": "S-SEBI-RETAIL",
+      "ref": "SEBI studies of individual traders (equity derivatives FY22-FY26; cash intraday FY20-FY24), as reported in the press",
+      "url": "https://www.businesstoday.in/personal-finance/story/87-7-of-fo-traders-lost-money-in-fy26-despite-sebi-curbs-why-retail-investors-keep-losing-567419-2026-11-14",
+      "class": "PRACTITIONER_HEURISTIC",
+      "verification": "SEARCH_SUMMARY",
+      "note": "87.7% of individual F&O traders lost money in FY26 (Rs 91,685 crore); 65-71% of cash intraday traders lost FY20-FY24 (secondary report). Implies retail order flow is largely uninformed: the counterparty side of liquidity provision"
+    },
+    {
+      "id": "S-JKP-DATA",
+      "ref": "Jensen, Kelly, Pedersen global factor data (jkpfactors.com)",
+      "url": "https://jkpfactors.com/data",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "READ",
+      "note": "153 characteristics in 13 themes, 93 countries, monthly/daily, USD excess returns, several weightings; data licence CC BY-NC 4.0 (non-commercial); stock-level data via WRDS only; India coverage not confirmed (country list loads by JavaScript)"
+    },
+    {
+      "id": "S-TUGOFWAR",
+      "ref": "Lou, Polk, Skouras (2019). A tug of war: overnight versus intraday expected returns. Journal of Financial Economics 134(1)",
+      "url": "https://personal.lse.ac.uk/polk/research/TugOfWar.pdf",
+      "class": "ACADEMIC_PEER_REVIEWED",
+      "verification": "SEARCH_SUMMARY",
+      "note": "Momentum profits accrue overnight, reversal-type profits intraday, with opposite signs; no Indian cash-equity replication found"
+    }
   ],
   "mechanisms": [
     {
-      "id": "M-FF-INDEX", "family": "forced_flows", "name": "Index reconstitution price pressure",
+      "id": "M-FF-INDEX",
+      "family": "forced_flows",
+      "name": "Index reconstitution price pressure",
       "mechanism": "Index funds and benchmarked investors must trade on the effective date regardless of value; liquidity providers demand a premium; prices overshoot then partly revert.",
-      "refs": ["S-INDIA-INDEX", "Chen, Noronha, Singal (2004) Journal of Finance 59(4)"],
+      "refs": [
+        "S-INDIA-INDEX",
+        "Chen, Noronha, Singal (2004) Journal of Finance 59(4)"
+      ],
       "definition_disclosed": "Event: announcement date (A) and effective date (E) of Nifty 50/Next 50/Midcap/500 changes. Abnormal return over A..E and E..E+k versus matched non-events.",
-      "primitives": ["event_window(index_change, A, E)", "rank(predicted_inclusion_probability)", "turnover", "free_float_mcap"],
-      "data_required": [{"dataset": "D-INDEX-CHANGES", "pit": "announcement timestamp required"}, {"dataset": "D-MCAP-HISTORY", "pit": "for predicting inclusions"}],
-      "horizon": "days to weeks around A and E", "conditions": "larger effect for less liquid additions; passive AUM growth in India raises the mechanism's strength over time",
-      "published_results": "India: mostly temporary price pressure; exclusion effects more consistently negative; permanence contested", "limitations": "small samples, mixed methods, abstracts only",
+      "primitives": [
+        "event_window(index_change, A, E)",
+        "rank(predicted_inclusion_probability)",
+        "turnover",
+        "free_float_mcap"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-INDEX-CHANGES",
+          "pit": "announcement timestamp required"
+        },
+        {
+          "dataset": "D-MCAP-HISTORY",
+          "pit": "for predicting inclusions"
+        }
+      ],
+      "horizon": "days to weeks around A and E",
+      "conditions": "larger effect for less liquid additions; passive AUM growth in India raises the mechanism's strength over time",
+      "published_results": "India: mostly temporary price pressure; exclusion effects more consistently negative; permanence contested",
+      "limitations": "small samples, mixed methods, abstracts only",
       "costs_capacity": "event names are liquid enough by construction; capacity limited per event",
-      "india_suitability": "HIGH (passive flows growing)", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "PARTIAL: needs an event primitive and index-membership history", "status": "BLOCKED_ON_DATA"
+      "india_suitability": "HIGH (passive flows growing)",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "PARTIAL: needs an event primitive and index-membership history",
+      "status": "BLOCKED_ON_DATA"
     },
     {
-      "id": "M-FF-FOBAN", "family": "forced_flows", "name": "F&O ban entry and exit (MWPL 95%/80%)",
+      "id": "M-FF-FOBAN",
+      "family": "forced_flows",
+      "name": "F&O ban entry and exit (MWPL 95%/80%)",
       "mechanism": "When open interest crosses 95% of the market-wide position limit, only position reduction is allowed: derivative positions must unwind, hedges in cash change, and liquidity drops until OI falls below 80%.",
-      "refs": ["S-INDIA-FOBAN"],
+      "refs": [
+        "S-INDIA-FOBAN"
+      ],
       "definition_disclosed": "Exchange rule: ban when OI >= 95% of MWPL; lifted below 80%.",
-      "primitives": ["event_window(ban_entry)", "event_window(ban_exit)", "oi_to_mwpl_ratio", "delta(oi)"],
-      "data_required": [{"dataset": "D-FO-BAN", "pit": "daily list published before the session"}, {"dataset": "D-FO-OI", "pit": "end of day"}],
-      "horizon": "days", "conditions": "F&O-eligible stocks only (~200 names)",
-      "published_results": "Lower volatility and liquidity during bans; no market-wide abnormal-return estimate found", "limitations": "return effect untested in literature found",
-      "costs_capacity": "F&O names are liquid", "india_suitability": "INDIA-SPECIFIC", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "PARTIAL: needs event primitives and OI fields", "status": "BLOCKED_ON_PERMISSION"
+      "primitives": [
+        "event_window(ban_entry)",
+        "event_window(ban_exit)",
+        "oi_to_mwpl_ratio",
+        "delta(oi)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-FO-BAN",
+          "pit": "daily list published before the session"
+        },
+        {
+          "dataset": "D-FO-OI",
+          "pit": "end of day"
+        }
+      ],
+      "horizon": "days",
+      "conditions": "F&O-eligible stocks only (~200 names)",
+      "published_results": "Lower volatility and liquidity during bans; no market-wide abnormal-return estimate found",
+      "limitations": "return effect untested in literature found",
+      "costs_capacity": "F&O names are liquid",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "PARTIAL: needs event primitives and OI fields",
+      "status": "BLOCKED_ON_PERMISSION"
     },
     {
-      "id": "M-FF-SURV", "family": "forced_flows", "name": "Surveillance list moves (ASM/GSM, trade-to-trade)",
+      "id": "M-FF-SURV",
+      "family": "forced_flows",
+      "name": "Surveillance list moves (ASM/GSM, trade-to-trade)",
       "mechanism": "Additions raise margins and restrict trading, forcing leveraged holders out; removals reverse it.",
-      "refs": ["PRACTITIONER_HEURISTIC: no academic study found in this survey"],
-      "definition_disclosed": null, "primitives": ["event_window(asm_add)", "event_window(asm_remove)"],
-      "data_required": [{"dataset": "D-SURVEILLANCE", "pit": "list effective date"}],
-      "horizon": "days to weeks", "conditions": "mostly small, volatile names", "published_results": "none found", "limitations": "untested; names may be illiquid or manipulated",
-      "costs_capacity": "low capacity; circuit-limit risk", "india_suitability": "INDIA-SPECIFIC", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "PARTIAL", "status": "BLOCKED_ON_PERMISSION"
+      "refs": [
+        "PRACTITIONER_HEURISTIC: no academic study found in this survey"
+      ],
+      "definition_disclosed": null,
+      "primitives": [
+        "event_window(asm_add)",
+        "event_window(asm_remove)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-SURVEILLANCE",
+          "pit": "list effective date"
+        }
+      ],
+      "horizon": "days to weeks",
+      "conditions": "mostly small, volatile names",
+      "published_results": "none found",
+      "limitations": "untested; names may be illiquid or manipulated",
+      "costs_capacity": "low capacity; circuit-limit risk",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "PARTIAL",
+      "status": "BLOCKED_ON_PERMISSION"
     },
     {
-      "id": "M-FF-MFFLOW", "family": "forced_flows", "name": "Mutual-fund flow-induced trading",
+      "id": "M-FF-MFFLOW",
+      "family": "forced_flows",
+      "name": "Mutual-fund flow-induced trading",
       "mechanism": "Funds with inflows (outflows) scale existing holdings up (down), creating predictable price pressure in their holdings that later reverses.",
-      "refs": ["Coval, Stafford (2007) Journal of Financial Economics 86(2)", "Lou (2012) Review of Financial Studies 25(12)"],
+      "refs": [
+        "Coval, Stafford (2007) Journal of Financial Economics 86(2)",
+        "Lou (2012) Review of Financial Studies 25(12)"
+      ],
       "definition_disclosed": "Flow-induced trading = sum over funds of (holding weight x fund flow), scaled by shares outstanding.",
-      "primitives": ["sum_over_funds(weight * flow)", "rank", "delta"],
-      "data_required": [{"dataset": "D-AMFI-PORTFOLIOS", "pit": "monthly disclosure with lag"}],
-      "horizon": "months", "conditions": "flow-heavy periods; small and mid caps", "published_results": "US evidence of pressure and reversal", "limitations": "disclosure lag; India untested here",
-      "costs_capacity": "moderate", "india_suitability": "MEDIUM-HIGH (SIP flows large)", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "NO until a holdings-aggregation primitive exists", "status": "BLOCKED_ON_PERMISSION"
+      "primitives": [
+        "sum_over_funds(weight * flow)",
+        "rank",
+        "delta"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-AMFI-PORTFOLIOS",
+          "pit": "monthly disclosure with lag"
+        }
+      ],
+      "horizon": "months",
+      "conditions": "flow-heavy periods; small and mid caps",
+      "published_results": "US evidence of pressure and reversal",
+      "limitations": "disclosure lag; India untested here",
+      "costs_capacity": "moderate",
+      "india_suitability": "MEDIUM-HIGH (SIP flows large)",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "NO until a holdings-aggregation primitive exists",
+      "status": "BLOCKED_ON_PERMISSION"
     },
     {
-      "id": "M-FF-PLEDGE", "family": "forced_flows", "name": "Promoter pledge risk",
+      "id": "M-FF-PLEDGE",
+      "family": "forced_flows",
+      "name": "Promoter pledge risk",
       "mechanism": "Pledged promoter shares can be sold by lenders on price falls (margin calls), amplifying crashes; high pledge signals financing stress.",
-      "refs": ["S-INDIA-PLEDGE"],
+      "refs": [
+        "S-INDIA-PLEDGE"
+      ],
       "definition_disclosed": "Pledged shares / promoter holding (or / total shares), from SAST disclosures.",
-      "primitives": ["pledge_ratio", "delta(pledge_ratio)", "event_window(pledge_invocation)"],
-      "data_required": [{"dataset": "D-SHAREHOLDING", "pit": "quarterly pattern plus event disclosures"}],
-      "horizon": "months (crash risk)", "conditions": "falling markets", "published_results": "Higher crash risk and volatility, lower future performance; no average-return test found", "limitations": "abstracts only",
-      "costs_capacity": "use as an AVOID filter (long-only)", "india_suitability": "INDIA-SPECIFIC", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES once the field exists", "status": "BLOCKED_ON_PERMISSION"
+      "primitives": [
+        "pledge_ratio",
+        "delta(pledge_ratio)",
+        "event_window(pledge_invocation)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-SHAREHOLDING",
+          "pit": "quarterly pattern plus event disclosures"
+        }
+      ],
+      "horizon": "months (crash risk)",
+      "conditions": "falling markets",
+      "published_results": "Higher crash risk and volatility, lower future performance; no average-return test found",
+      "limitations": "abstracts only",
+      "costs_capacity": "use as an AVOID filter (long-only)",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES once the field exists",
+      "status": "BLOCKED_ON_PERMISSION"
     },
     {
-      "id": "M-DR-PEAD", "family": "delayed_reaction", "name": "Post-earnings announcement drift",
+      "id": "M-DR-PEAD",
+      "family": "delayed_reaction",
+      "name": "Post-earnings announcement drift",
       "mechanism": "Investors under-react to earnings news; prices drift in the direction of the surprise for weeks.",
-      "refs": ["Bernard, Thomas (1989) Journal of Accounting Research 27", "S-NSE-PEAD", "S-INDIA-PEAD-OTHERS", "S-MARKETFRICTION"],
+      "refs": [
+        "Bernard, Thomas (1989) Journal of Accounting Research 27",
+        "S-NSE-PEAD",
+        "S-INDIA-PEAD-OTHERS",
+        "S-MARKETFRICTION"
+      ],
       "definition_disclosed": "SUE = (EPS_q - EPS_{q-4}) / std of that difference over 8 quarters; or the announcement-window abnormal return (price-based proxy).",
-      "primitives": ["sue(eps_series)", "event_return(results_release, 0..2)", "event_window(results_release, 3..60)"],
-      "data_required": [{"dataset": "D-RESULTS-TIMESTAMPS", "pit": "first dissemination time (held)"}, {"dataset": "D-PIT-FUNDAMENTALS", "pit": "first-release EPS, never revised values"}],
-      "horizon": "5-60 sessions", "conditions": "India evidence: stronger after bad news", "published_results": "Robust in the US historically, decayed post-publication; India studies mixed", "limitations": "earnings timestamp alone is not a surprise; no consensus estimates",
-      "costs_capacity": "moderate turnover around results seasons", "india_suitability": "MEDIUM",
-      "quantterm_prior_tests": ["H-EAR-01 (price-based response to results, Sep 2019-Oct 2025): INCONCLUSIVE, look spent"],
+      "primitives": [
+        "sue(eps_series)",
+        "event_return(results_release, 0..2)",
+        "event_window(results_release, 3..60)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-RESULTS-TIMESTAMPS",
+          "pit": "first dissemination time (held)"
+        },
+        {
+          "dataset": "D-PIT-FUNDAMENTALS",
+          "pit": "first-release EPS, never revised values"
+        }
+      ],
+      "horizon": "5-60 sessions",
+      "conditions": "India evidence: stronger after bad news",
+      "published_results": "Robust in the US historically, decayed post-publication; India studies mixed",
+      "limitations": "earnings timestamp alone is not a surprise; no consensus estimates",
+      "costs_capacity": "moderate turnover around results seasons",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "H-EAR-01 (price-based response to results, Sep 2019-Oct 2025): INCONCLUSIVE, look spent"
+      ],
       "new_information": "only with a true SUE from first-release fundamentals (H-EAR-01 used price response)",
-      "grammar_expressible": "PARTIAL: needs fundamental series and event primitives", "status": "PARTIAL_DUPLICATE"
+      "grammar_expressible": "PARTIAL: needs fundamental series and event primitives",
+      "status": "PARTIAL_DUPLICATE"
     },
     {
-      "id": "M-DR-INSIDER", "family": "delayed_reaction", "name": "Insider (SEBI-PIT) purchases",
+      "id": "M-DR-INSIDER",
+      "family": "delayed_reaction",
+      "name": "Insider (SEBI-PIT) purchases",
       "mechanism": "Insiders trade on private information; opportunistic (non-routine) trades carry it, routine trades do not.",
-      "refs": ["Cohen, Malloy, Pomorski (2012) Journal of Finance 67(3)", "S-NSE-PEAD"],
+      "refs": [
+        "Cohen, Malloy, Pomorski (2012) Journal of Finance 67(3)",
+        "S-NSE-PEAD"
+      ],
       "definition_disclosed": "Routine insider = trades in the same calendar month for 3 consecutive years; others are opportunistic. Signal: net opportunistic purchases.",
-      "primitives": ["event_window(insider_buy)", "routine_flag(insider, history)", "net_value(insider_trades) / mcap"],
-      "data_required": [{"dataset": "D-SEBI-PIT", "pit": "disclosure date (held 2015-2019 + successor feed)"}],
-      "horizon": "1-6 months", "conditions": "small and mid caps", "published_results": "US: opportunistic trades predict; routine do not", "limitations": "India trading windows reopen after results (confounding)",
-      "costs_capacity": "low turnover", "india_suitability": "MEDIUM",
-      "quantterm_prior_tests": ["H-INS-01: INCONCLUSIVE", "H-INS-02 (persistence, 2015-2019): INCONCLUSIVE A and B"],
+      "primitives": [
+        "event_window(insider_buy)",
+        "routine_flag(insider, history)",
+        "net_value(insider_trades) / mcap"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-SEBI-PIT",
+          "pit": "disclosure date (held 2015-2019 + successor feed)"
+        }
+      ],
+      "horizon": "1-6 months",
+      "conditions": "small and mid caps",
+      "published_results": "US: opportunistic trades predict; routine do not",
+      "limitations": "India trading windows reopen after results (confounding)",
+      "costs_capacity": "low turnover",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "H-INS-01: INCONCLUSIVE",
+        "H-INS-02 (persistence, 2015-2019): INCONCLUSIVE A and B"
+      ],
       "new_information": "only the routine/opportunistic split is materially new; otherwise duplicate",
-      "grammar_expressible": "PARTIAL", "status": "PARTIAL_DUPLICATE"
+      "grammar_expressible": "PARTIAL",
+      "status": "PARTIAL_DUPLICATE"
     },
     {
-      "id": "M-DR-BULKDEAL", "family": "delayed_reaction", "name": "Bulk and block deals",
+      "id": "M-DR-BULKDEAL",
+      "family": "delayed_reaction",
+      "name": "Bulk and block deals",
       "mechanism": "Large disclosed trades by identifiable institutions may carry information or signal supply overhang.",
-      "refs": ["PRACTITIONER_HEURISTIC: no academic India study read in this survey"],
-      "definition_disclosed": null, "primitives": ["event_window(bulk_buy)", "buyer_type", "deal_value / adv"],
-      "data_required": [{"dataset": "D-BULK-BLOCK", "pit": "same-day disclosure"}],
-      "horizon": "days to months", "conditions": "smaller caps", "published_results": "none read", "limitations": "untested",
-      "costs_capacity": "varies", "india_suitability": "INDIA-SPECIFIC", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "PARTIAL", "status": "BLOCKED_ON_PERMISSION"
+      "refs": [
+        "PRACTITIONER_HEURISTIC: no academic India study read in this survey"
+      ],
+      "definition_disclosed": null,
+      "primitives": [
+        "event_window(bulk_buy)",
+        "buyer_type",
+        "deal_value / adv"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BULK-BLOCK",
+          "pit": "same-day disclosure"
+        }
+      ],
+      "horizon": "days to months",
+      "conditions": "smaller caps",
+      "published_results": "none read",
+      "limitations": "untested",
+      "costs_capacity": "varies",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "PARTIAL",
+      "status": "BLOCKED_ON_PERMISSION"
     },
     {
-      "id": "M-DR-TIMING", "family": "delayed_reaction", "name": "Announcement timing and attention",
+      "id": "M-DR-TIMING",
+      "family": "delayed_reaction",
+      "name": "Announcement timing and attention",
       "mechanism": "News released when attention is low (late evening, Fridays, crowded result days) is absorbed more slowly.",
-      "refs": ["DellaVigna, Pollet (2009) Journal of Finance 64(2)", "Hirshleifer, Lim, Teoh (2009) Journal of Finance 64(5)"],
+      "refs": [
+        "DellaVigna, Pollet (2009) Journal of Finance 64(2)",
+        "Hirshleifer, Lim, Teoh (2009) Journal of Finance 64(5)"
+      ],
       "definition_disclosed": "Interaction of announcement-window return with a low-attention indicator (weekday, time of day, number of same-day announcements).",
-      "primitives": ["event_return(results_release, 0..1) * low_attention_flag", "count(same_day_announcements)"],
-      "data_required": [{"dataset": "D-RESULTS-TIMESTAMPS", "pit": "held"}],
-      "horizon": "5-60 sessions", "conditions": "results seasons", "published_results": "US: more drift after low-attention releases", "limitations": "India untested",
-      "costs_capacity": "moderate", "india_suitability": "MEDIUM", "quantterm_prior_tests": ["shares data with H-EAR-01; conditional split not tested"], "new_information": true,
-      "grammar_expressible": "YES with event and count primitives", "status": "FEASIBLE_NOW"
+      "primitives": [
+        "event_return(results_release, 0..1) * low_attention_flag",
+        "count(same_day_announcements)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-RESULTS-TIMESTAMPS",
+          "pit": "held"
+        }
+      ],
+      "horizon": "5-60 sessions",
+      "conditions": "results seasons",
+      "published_results": "US: more drift after low-attention releases",
+      "limitations": "India untested",
+      "costs_capacity": "moderate",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "shares data with H-EAR-01; conditional split not tested"
+      ],
+      "new_information": true,
+      "grammar_expressible": "YES with event and count primitives",
+      "status": "FEASIBLE_NOW"
     },
     {
-      "id": "M-MO-XS", "family": "momentum", "name": "Cross-sectional momentum (12-1)",
+      "id": "M-MO-XS",
+      "family": "momentum",
+      "name": "Cross-sectional momentum (12-1)",
       "mechanism": "Under-reaction and slow diffusion of information; continuation over 3-12 months.",
-      "refs": ["Jegadeesh, Titman (1993) Journal of Finance 48(1)", "S-IIMA-4F", "S-GKX2020"],
+      "refs": [
+        "Jegadeesh, Titman (1993) Journal of Finance 48(1)",
+        "S-IIMA-4F",
+        "S-GKX2020",
+        "S-INDIA-ANOMALY-DECAY"
+      ],
       "definition_disclosed": "Rank by return from t-12 to t-1 months; hold winners (long-only) or winners minus losers.",
-      "primitives": ["rank(ts_return(close, 252, skip=21))"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "adjusted closes (held)"}],
-      "horizon": "1-12 months", "conditions": "crashes after market rebounds", "published_results": "India long-short ~21.9%/yr 1994-2014 (IIMA); Nifty200 Momentum 30 index +4.5%/yr vs Nifty 500 (backfilled)", "limitations": "post-publication decay; crashes; backfill",
-      "costs_capacity": "monthly turnover moderate", "india_suitability": "HIGH",
-      "quantterm_prior_tests": ["12-1 momentum portfolio prereg: NOT_SIGNIFICANT (beta 1.18)", "XS8 F1 6-1, F4 vol-adjusted, F8 regime-conditioned: running"],
-      "new_information": false, "grammar_expressible": "YES", "status": "TESTED_OR_IN_TEST"
+      "primitives": [
+        "rank(ts_return(close, 252, skip=21))"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "adjusted closes (held)"
+        }
+      ],
+      "horizon": "1-12 months",
+      "conditions": "crashes after market rebounds",
+      "published_results": "India long-short ~21.9%/yr 1994-2014 (IIMA); Nifty200 Momentum 30 index +4.5%/yr vs Nifty 500 (backfilled)",
+      "limitations": "post-publication decay; crashes; backfill; India: momentum weakened 2005-2016 in one study, persisted post-publication in another",
+      "costs_capacity": "monthly turnover moderate",
+      "india_suitability": "HIGH",
+      "quantterm_prior_tests": [
+        "12-1 momentum portfolio prereg: NOT_SIGNIFICANT (beta 1.18)",
+        "XS8 F1 6-1, F4 vol-adjusted, F8 regime-conditioned: running"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES",
+      "status": "TESTED_OR_IN_TEST"
     },
     {
-      "id": "M-MO-RESID", "family": "momentum", "name": "Residual (idiosyncratic) momentum",
+      "id": "M-MO-RESID",
+      "family": "momentum",
+      "name": "Residual (idiosyncratic) momentum",
       "mechanism": "Momentum in firm-specific returns after removing market/factor exposure has fewer crashes and less factor timing.",
-      "refs": ["Blitz, Huij, Martens (2011) Journal of Empirical Finance 18(3)"],
+      "refs": [
+        "Blitz, Huij, Martens (2011) Journal of Empirical Finance 18(3)"
+      ],
       "definition_disclosed": "Regress 36-month returns on factors; rank on the sum of the last 11 residual months scaled by residual volatility.",
-      "primitives": ["rank(ts_sum(residual(ret, market), 231, skip=21) / ts_std(residual(ret, market), 231))"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}, {"dataset": "D-INDEX-LEVELS", "pit": "held"}],
-      "horizon": "1-12 months", "conditions": "fewer crashes than plain momentum", "published_results": "US/Europe: higher Sharpe than plain momentum", "limitations": "decay",
-      "costs_capacity": "monthly", "india_suitability": "MEDIUM-HIGH",
-      "quantterm_prior_tests": ["E3 H-XS-E3: residual momentum IC ~0.024 (nominal p 0.031), returns no better than EW after costs; 2018-2025 consumed"],
-      "new_information": false, "grammar_expressible": "YES (needs residualize operator)", "status": "TESTED_ON_CONSUMED_DATA"
+      "primitives": [
+        "rank(ts_sum(residual(ret, market), 231, skip=21) / ts_std(residual(ret, market), 231))"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        },
+        {
+          "dataset": "D-INDEX-LEVELS",
+          "pit": "held"
+        }
+      ],
+      "horizon": "1-12 months",
+      "conditions": "fewer crashes than plain momentum",
+      "published_results": "US/Europe: higher Sharpe than plain momentum",
+      "limitations": "decay",
+      "costs_capacity": "monthly",
+      "india_suitability": "MEDIUM-HIGH",
+      "quantterm_prior_tests": [
+        "E3 H-XS-E3: residual momentum IC ~0.024 (nominal p 0.031), returns no better than EW after costs; 2018-2025 consumed"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES (needs residualize operator)",
+      "status": "TESTED_ON_CONSUMED_DATA"
     },
     {
-      "id": "M-MO-52WH", "family": "momentum", "name": "52-week-high anchoring",
+      "id": "M-MO-52WH",
+      "family": "momentum",
+      "name": "52-week-high anchoring",
       "mechanism": "Investors anchor on the 52-week high and under-react near it.",
-      "refs": ["George, Hwang (2004) Journal of Finance 59(5)", "S-QUANTPEDIA"],
+      "refs": [
+        "George, Hwang (2004) Journal of Finance 59(5)",
+        "S-QUANTPEDIA"
+      ],
       "definition_disclosed": "close / max(high over 252 sessions); long the highest ratios.",
-      "primitives": ["rank(close / ts_max(high, 252))"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "6-12 months", "conditions": "", "published_results": "US: comparable to momentum", "limitations": "overlaps momentum",
-      "costs_capacity": "monthly", "india_suitability": "MEDIUM",
-      "quantterm_prior_tests": ["prereg_52wh: frozen prospective test awaiting owner wiring"],
-      "new_information": "partly (anchoring vs return)", "grammar_expressible": "YES", "status": "REGISTERED_PROSPECTIVE"
+      "primitives": [
+        "rank(close / ts_max(high, 252))"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "6-12 months",
+      "conditions": "",
+      "published_results": "US: comparable to momentum",
+      "limitations": "overlaps momentum",
+      "costs_capacity": "monthly",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "prereg_52wh: frozen prospective test awaiting owner wiring"
+      ],
+      "new_information": "partly (anchoring vs return)",
+      "grammar_expressible": "YES",
+      "status": "REGISTERED_PROSPECTIVE"
     },
     {
-      "id": "M-MO-INDLEADLAG", "family": "momentum", "name": "Industry momentum and lead-lag",
+      "id": "M-MO-INDLEADLAG",
+      "family": "momentum",
+      "name": "Industry momentum and lead-lag",
       "mechanism": "Information diffuses slowly across related firms and sectors; large or bellwether firms lead.",
-      "refs": ["Moskowitz, Grinblatt (1999) Journal of Finance 54(4)", "Hou (2007) Review of Financial Studies 20(4)", "Cohen, Frazzini (2008) Journal of Finance 63(4)"],
+      "refs": [
+        "Moskowitz, Grinblatt (1999) Journal of Finance 54(4)",
+        "Hou (2007) Review of Financial Studies 20(4)",
+        "Cohen, Frazzini (2008) Journal of Finance 63(4)"
+      ],
       "definition_disclosed": "Past sector return predicts member returns; big-firm sector return predicts small-firm members.",
-      "primitives": ["sector_mean(ts_return(close, 21..126))", "lag(sector_big_minus_small)", "cs_rank"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}, {"dataset": "D-SECTOR-MAP", "pit": "needs dated sector history"}],
-      "horizon": "weeks to months", "conditions": "", "published_results": "US evidence; customer-supplier links need relationship data", "limitations": "sector map is current, not dated",
-      "costs_capacity": "moderate", "india_suitability": "MEDIUM",
-      "quantterm_prior_tests": ["H-SR-01 top-3 of 10 sector indices: FAIL", "XS8 F2 sector-relative and F3 sector momentum: running"],
-      "new_information": "lead-lag within sector (big leads small) not yet tested", "grammar_expressible": "YES", "status": "PARTIAL_DUPLICATE"
+      "primitives": [
+        "sector_mean(ts_return(close, 21..126))",
+        "lag(sector_big_minus_small)",
+        "cs_rank"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        },
+        {
+          "dataset": "D-SECTOR-MAP",
+          "pit": "needs dated sector history"
+        }
+      ],
+      "horizon": "weeks to months",
+      "conditions": "",
+      "published_results": "US evidence; customer-supplier links need relationship data",
+      "limitations": "sector map is current, not dated",
+      "costs_capacity": "moderate",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "H-SR-01 top-3 of 10 sector indices: FAIL",
+        "XS8 F2 sector-relative and F3 sector momentum: running"
+      ],
+      "new_information": "lead-lag within sector (big leads small) not yet tested",
+      "grammar_expressible": "YES",
+      "status": "PARTIAL_DUPLICATE"
     },
     {
-      "id": "M-RV-STR", "family": "reversal", "name": "Short-term reversal",
+      "id": "M-RV-STR",
+      "family": "reversal",
+      "name": "Short-term reversal",
       "mechanism": "Liquidity provision: prices overshoot on order-flow shocks and revert over days to a month.",
-      "refs": ["Jegadeesh (1990) Journal of Finance 45(3)", "Lehmann (1990) Quarterly Journal of Economics 105(1)", "S-GKX2020"],
+      "refs": [
+        "Jegadeesh (1990) Journal of Finance 45(3)",
+        "Lehmann (1990) Quarterly Journal of Economics 105(1)",
+        "S-GKX2020"
+      ],
       "definition_disclosed": "Rank on last month (or week) return; buy losers.",
-      "primitives": ["rank(-ts_return(close, 5..21))", "residual(ret, sector)"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "1-21 sessions", "conditions": "high-volatility periods", "published_results": "strong gross, weak net in large studies", "limitations": "turnover and costs dominate (S-NMV2016); circuit limits in India",
-      "costs_capacity": "very high turnover; low capacity", "india_suitability": "LOW-MEDIUM (costs)", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES", "status": "FEASIBLE_NOW_LOW_PRIOR"
+      "primitives": [
+        "rank(-ts_return(close, 5..21))",
+        "residual(ret, sector)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "1-21 sessions",
+      "conditions": "high-volatility periods",
+      "published_results": "strong gross, weak net in large studies",
+      "limitations": "turnover and costs dominate (S-NMV2016); circuit limits in India",
+      "costs_capacity": "very high turnover; low capacity",
+      "india_suitability": "LOW-MEDIUM (costs)",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES",
+      "status": "FEASIBLE_NOW_LOW_PRIOR"
     },
     {
-      "id": "M-MS-OVERNIGHT", "family": "microstructure", "name": "Overnight versus intraday return components",
+      "id": "M-MS-OVERNIGHT",
+      "family": "microstructure",
+      "name": "Overnight versus intraday return components",
       "mechanism": "Different clienteles trade at the open and intraday; persistent overnight and intraday components predict future returns in opposite ways (tug of war).",
-      "refs": ["Lou, Polk, Skouras (2019) Journal of Financial Economics 134(1)"],
+      "refs": [
+        "Lou, Polk, Skouras (2019) Journal of Financial Economics 134(1)",
+        "S-TUGOFWAR"
+      ],
       "definition_disclosed": "overnight = open_t / close_{t-1} - 1; intraday = close_t / open_t - 1; rank on past averages of each component.",
-      "primitives": ["ts_mean(open/lag(close)-1, 21..252)", "ts_mean(close/open-1, 21..252)", "cs_rank"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "open and close held (adjust for corporate actions)"}],
-      "horizon": "weeks to months", "conditions": "", "published_results": "US: persistent and strong", "limitations": "India: pre-open auction and circuit limits change the open; untested here",
-      "costs_capacity": "monthly rebalancing possible", "india_suitability": "MEDIUM (new for QuantTerm)", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES", "status": "FEASIBLE_NOW"
+      "primitives": [
+        "ts_mean(open/lag(close)-1, 21..252)",
+        "ts_mean(close/open-1, 21..252)",
+        "cs_rank"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "open and close held (adjust for corporate actions)"
+        }
+      ],
+      "horizon": "weeks to months",
+      "conditions": "",
+      "published_results": "US: persistent and strong; no Indian cash-equity study found (novel for India)",
+      "limitations": "India: pre-open auction and circuit limits change the open; untested here",
+      "costs_capacity": "monthly rebalancing possible",
+      "india_suitability": "MEDIUM (new for QuantTerm)",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES",
+      "status": "FEASIBLE_NOW"
     },
     {
-      "id": "M-MS-DELIVERY", "family": "microstructure", "name": "Delivery-percentage shocks",
+      "id": "M-MS-DELIVERY",
+      "family": "microstructure",
+      "name": "Delivery-percentage shocks",
       "mechanism": "Hypothesis: rising delivered share of volume indicates conviction buying rather than intraday speculation.",
-      "refs": ["S-INDIA-DELIVERY", "S-MOMENTUMPRO", "PRACTITIONER_HEURISTIC"],
+      "refs": [
+        "S-INDIA-DELIVERY",
+        "S-MOMENTUMPRO",
+        "PRACTITIONER_HEURISTIC"
+      ],
       "definition_disclosed": "deliv_qty / traded_qty; shock = value relative to the stock's own trailing history.",
-      "primitives": ["deliv_qty / volume", "zscore_ts(deliv_pct, 60)", "interaction(delta(deliv_pct), ret)"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "delivery fields held"}],
-      "horizon": "days to weeks", "conditions": "thin-float distortion in small caps", "published_results": "one small study found no predictive power", "limitations": "weak evidence",
-      "costs_capacity": "moderate", "india_suitability": "INDIA-SPECIFIC", "quantterm_prior_tests": ["DELIVERY_SPIKE setup: LOSER in the 7 Dec walk-forward (as a buy-stop setup)"],
-      "new_information": "as a continuous cross-sectional feature, yes; as the setup, rejected", "grammar_expressible": "YES", "status": "FEASIBLE_NOW_LOW_PRIOR"
+      "primitives": [
+        "deliv_qty / volume",
+        "zscore_ts(deliv_pct, 60)",
+        "interaction(delta(deliv_pct), ret)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "delivery fields held"
+        }
+      ],
+      "horizon": "days to weeks",
+      "conditions": "thin-float distortion in small caps",
+      "published_results": "one small study found no predictive power",
+      "limitations": "weak evidence",
+      "costs_capacity": "moderate",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [
+        "DELIVERY_SPIKE setup: LOSER in the 7 Dec walk-forward (as a buy-stop setup)"
+      ],
+      "new_information": "as a continuous cross-sectional feature, yes; as the setup, rejected",
+      "grammar_expressible": "YES",
+      "status": "FEASIBLE_NOW_LOW_PRIOR"
     },
     {
-      "id": "M-VOL-LOWVOL", "family": "volatility", "name": "Low volatility / betting against beta",
+      "id": "M-VOL-LOWVOL",
+      "family": "volatility",
+      "name": "Low volatility / betting against beta",
       "mechanism": "Leverage constraints and lottery preferences push investors to high-beta stocks, lowering their risk-adjusted returns.",
-      "refs": ["Frazzini, Pedersen (2014) Journal of Financial Economics 111(1)", "S-IIMA-BAB"],
+      "refs": [
+        "Frazzini, Pedersen (2014) Journal of Financial Economics 111(1)",
+        "S-IIMA-BAB"
+      ],
       "definition_disclosed": "Rank on trailing volatility or beta; long the lowest (long-only).",
-      "primitives": ["rank(-ts_std(ret, 252))", "rank(-beta(ret, market, 252))"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "months", "conditions": "smaller drawdowns", "published_results": "India BAB significant (IIMA); NIFTY100 Low Vol 30 +2.0%/yr, t 3.71 (backfilled)", "limitations": "backfill; QuantTerm holdout failed",
-      "costs_capacity": "low turnover; good capacity", "india_suitability": "HIGH (evidence), but see prior tests",
-      "quantterm_prior_tests": ["LOWVOL prereg: discovery p 0.049, held-out p 0.70: CLOSED"],
-      "new_information": false, "grammar_expressible": "YES", "status": "REJECTED_AS_TESTED"
+      "primitives": [
+        "rank(-ts_std(ret, 252))",
+        "rank(-beta(ret, market, 252))"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "months",
+      "conditions": "smaller drawdowns",
+      "published_results": "India BAB significant (IIMA); NIFTY100 Low Vol 30 +2.0%/yr, t 3.71 (backfilled)",
+      "limitations": "backfill; QuantTerm holdout failed",
+      "costs_capacity": "low turnover; good capacity",
+      "india_suitability": "HIGH (evidence), but see prior tests",
+      "quantterm_prior_tests": [
+        "LOWVOL prereg: discovery p 0.049, held-out p 0.70: CLOSED"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES",
+      "status": "REJECTED_AS_TESTED"
     },
     {
-      "id": "M-VOL-MAX", "family": "volatility", "name": "Lottery demand (MAX) and idiosyncratic volatility",
+      "id": "M-VOL-MAX",
+      "family": "volatility",
+      "name": "Lottery demand (MAX) and idiosyncratic volatility",
       "mechanism": "Retail investors overpay for lottery-like stocks (extreme recent daily gains, high idiosyncratic volatility), which subsequently under-perform.",
-      "refs": ["Bali, Cakici, Whitelaw (2011) Journal of Financial Economics 99(2)", "Ang, Hodrick, Xing, Zhang (2006) Journal of Finance 61(1)"],
+      "refs": [
+        "Bali, Cakici, Whitelaw (2011) Journal of Financial Economics 99(2)",
+        "Ang, Hodrick, Xing, Zhang (2006) Journal of Finance 61(1)",
+        "S-SHARMA-CHAKRABORTY-2021",
+        "S-GUPTA-JACOB-2021"
+      ],
       "definition_disclosed": "MAX = mean of the 5 highest daily returns in the past month; IVOL = std of residuals from a market/factor regression over the past month.",
-      "primitives": ["ts_mean(top_k(ret, 5), 21)", "ts_std(residual(ret, market), 21)", "cs_rank"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "1 month", "conditions": "retail-heavy markets (India: high retail participation)", "published_results": "US: strong negative relation, concentrated in small, illiquid names", "limitations": "overlaps low-vol; costs in small names",
-      "costs_capacity": "as an AVOID filter or underweight, low cost", "india_suitability": "MEDIUM-HIGH (behavioural fit)",
-      "quantterm_prior_tests": ["overlaps LOWVOL (closed); MAX itself untested"], "new_information": "must show incremental information over low-vol",
-      "grammar_expressible": "YES (needs top_k operator)", "status": "FEASIBLE_NOW"
+      "primitives": [
+        "ts_mean(top_k(ret, 5), 21)",
+        "ts_std(residual(ret, market), 21)",
+        "cs_rank",
+        "regime_conditional(cs_rank(max5), sentiment_regime)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "1 month",
+      "conditions": "retail-heavy markets (India: high retail participation)",
+      "published_results": "US: strong negative relation. INDIA CONFLICTING: 2003-2017 high-MAX deciles OUT-perform (Sharma & Chakraborty 2021); high-MAX overpriced with lower alpha in high-sentiment markets (Gupta & Jacob 2021)",
+      "limitations": "overlaps low-vol; costs in small names",
+      "costs_capacity": "as an AVOID filter or underweight, low cost",
+      "india_suitability": "UNCERTAIN: test as MAX x sentiment regime, not as an unconditional avoid filter",
+      "quantterm_prior_tests": [
+        "overlaps LOWVOL (closed); MAX itself untested"
+      ],
+      "new_information": "must show incremental information over low-vol",
+      "grammar_expressible": "YES (needs top_k operator)",
+      "status": "FEASIBLE_NOW (prior downgraded; conditional form)"
     },
     {
-      "id": "M-VOL-MANAGED", "family": "portfolio_construction", "name": "Volatility-managed exposure",
+      "id": "M-VOL-MANAGED",
+      "family": "portfolio_construction",
+      "name": "Volatility-managed exposure",
       "mechanism": "Volatility is persistent but does not raise expected returns proportionally, so scaling exposure inversely to recent volatility improves Sharpe.",
-      "refs": ["Moreira, Muir (2017) Journal of Finance 72(4)", "Cederburg, O'Doherty, Wang, Yan (2020) Journal of Financial Economics 138(1)"],
+      "refs": [
+        "Moreira, Muir (2017) Journal of Finance 72(4)",
+        "Cederburg, O'Doherty, Wang, Yan (2020) Journal of Financial Economics 138(1)"
+      ],
       "definition_disclosed": "weight_t = c / realized_variance_{t-1}.",
-      "primitives": ["c / ts_var(ret_portfolio, 21)"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "monthly", "conditions": "", "published_results": "In-sample gains; out-of-sample gains weak in Cederburg et al.", "limitations": "may reduce returns with cash drag",
-      "costs_capacity": "allocation, not alpha", "india_suitability": "MEDIUM", "quantterm_prior_tests": ["H-TS-01 trend filter on Nifty 500: FAIL (drawdown halved, CAGR -2 to -3.5 pp)", "D9 structure: cash drag 4-9 pp/yr"],
-      "new_information": false, "grammar_expressible": "YES (portfolio layer)", "status": "ALLOCATION_QUESTION"
+      "primitives": [
+        "c / ts_var(ret_portfolio, 21)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "monthly",
+      "conditions": "",
+      "published_results": "In-sample gains; out-of-sample gains weak in Cederburg et al.",
+      "limitations": "may reduce returns with cash drag",
+      "costs_capacity": "allocation, not alpha",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "H-TS-01 trend filter on Nifty 500: FAIL (drawdown halved, CAGR -2 to -3.5 pp)",
+        "D9 structure: cash drag 4-9 pp/yr"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES (portfolio layer)",
+      "status": "ALLOCATION_QUESTION"
     },
     {
-      "id": "M-LIQ-AMIHUD", "family": "liquidity", "name": "Illiquidity premium",
+      "id": "M-LIQ-AMIHUD",
+      "family": "liquidity",
+      "name": "Illiquidity premium",
       "mechanism": "Investors demand compensation for holding illiquid stocks.",
-      "refs": ["Amihud (2002) Journal of Financial Markets 5(1)", "S-GKX2020"],
+      "refs": [
+        "Amihud (2002) Journal of Financial Markets 5(1)",
+        "S-GKX2020"
+      ],
       "definition_disclosed": "ILLIQ = mean(|ret| / rupee volume) over the past year.",
-      "primitives": ["ts_mean(abs(ret) / value_traded, 252)"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "months", "conditions": "", "published_results": "positive premium gross", "limitations": "the premium is largely the cost of trading it (S-NMV2016)",
-      "costs_capacity": "low capacity by construction", "india_suitability": "LOW-MEDIUM", "quantterm_prior_tests": ["XS8 F6 Amihud: running"],
-      "new_information": false, "grammar_expressible": "YES", "status": "IN_TEST"
+      "primitives": [
+        "ts_mean(abs(ret) / value_traded, 252)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "months",
+      "conditions": "",
+      "published_results": "positive premium gross",
+      "limitations": "the premium is largely the cost of trading it (S-NMV2016)",
+      "costs_capacity": "low capacity by construction",
+      "india_suitability": "LOW-MEDIUM",
+      "quantterm_prior_tests": [
+        "XS8 F6 Amihud: running"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES",
+      "status": "IN_TEST"
     },
     {
-      "id": "M-LIQ-VOLSHOCK", "family": "liquidity", "name": "High-volume return premium / attention",
+      "id": "M-LIQ-VOLSHOCK",
+      "family": "liquidity",
+      "name": "High-volume return premium / attention",
       "mechanism": "Unusual volume raises visibility, attracting buyers.",
-      "refs": ["Gervais, Kaniel, Mingelgrin (2001) Journal of Finance 56(3)"],
+      "refs": [
+        "Gervais, Kaniel, Mingelgrin (2001) Journal of Finance 56(3)"
+      ],
       "definition_disclosed": "Stocks with extreme volume relative to their own history over a short window out-perform over the next month.",
-      "primitives": ["zscore_ts(volume, 50)", "cs_rank"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "1 month", "conditions": "", "published_results": "US evidence", "limitations": "",
-      "costs_capacity": "moderate", "india_suitability": "MEDIUM", "quantterm_prior_tests": ["XS8 F7 turnover trend: running", "volume-shock scanner rules (various setups): LOSER"],
-      "new_information": "partly", "grammar_expressible": "YES", "status": "PARTIAL_DUPLICATE"
+      "primitives": [
+        "zscore_ts(volume, 50)",
+        "cs_rank"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "1 month",
+      "conditions": "",
+      "published_results": "US evidence",
+      "limitations": "",
+      "costs_capacity": "moderate",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [
+        "XS8 F7 turnover trend: running",
+        "volume-shock scanner rules (various setups): LOSER"
+      ],
+      "new_information": "partly",
+      "grammar_expressible": "YES",
+      "status": "PARTIAL_DUPLICATE"
     },
     {
-      "id": "M-FUN-QUALITY", "family": "fundamental", "name": "Quality / profitability (QMJ)",
+      "id": "M-FUN-QUALITY",
+      "family": "fundamental",
+      "name": "Quality / profitability (QMJ)",
       "mechanism": "Markets under-price safe, profitable, growing, well-paying firms (or quality carries a risk premium).",
-      "refs": ["S-IIMA-QUALITY", "Asness, Frazzini, Pedersen (2019) Review of Accounting Studies 24(1)", "Novy-Marx (2013) Journal of Financial Economics 108(1)"],
+      "refs": [
+        "S-IIMA-QUALITY",
+        "Asness, Frazzini, Pedersen (2019) Review of Accounting Studies 24(1)",
+        "Novy-Marx (2013) Journal of Financial Economics 108(1)"
+      ],
       "definition_disclosed": "Composite of profitability, growth, safety, payout z-scores (QMJ); gross profits / assets (Novy-Marx).",
-      "primitives": ["zscore_cs(gross_profit / assets)", "zscore_cs(roe)", "zscore_cs(-leverage)", "zscore_cs(payout)"],
-      "data_required": [{"dataset": "D-PIT-FUNDAMENTALS", "pit": "first-release values with filing date"}, {"dataset": "D-MCAP-HISTORY", "pit": "for size neutrality"}],
-      "horizon": "months to years", "conditions": "long-only viable mainly in large caps (IIMA)", "published_results": "India QMJ four-factor alpha 0.92%/month; long-only 0.69%/month", "limitations": "working paper; definitions and period not read",
-      "costs_capacity": "low churn, good capacity", "india_suitability": "HIGH (strongest Indian academic evidence in this survey)", "quantterm_prior_tests": [],
-      "new_information": true, "grammar_expressible": "YES once PIT fundamental fields exist", "status": "BLOCKED_ON_DATA"
+      "primitives": [
+        "zscore_cs(gross_profit / assets)",
+        "zscore_cs(roe)",
+        "zscore_cs(-leverage)",
+        "zscore_cs(payout)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-PIT-FUNDAMENTALS",
+          "pit": "first-release values with filing date"
+        },
+        {
+          "dataset": "D-MCAP-HISTORY",
+          "pit": "for size neutrality"
+        }
+      ],
+      "horizon": "months to years",
+      "conditions": "long-only viable mainly in large caps (IIMA)",
+      "published_results": "India QMJ four-factor alpha 0.92%/month; long-only 0.69%/month",
+      "limitations": "working paper; definitions and period not read",
+      "costs_capacity": "low churn, good capacity",
+      "india_suitability": "HIGH (strongest Indian academic evidence in this survey)",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES once PIT fundamental fields exist",
+      "status": "BLOCKED_ON_DATA"
     },
     {
-      "id": "M-FUN-VALUE", "family": "fundamental", "name": "Value",
+      "id": "M-FUN-VALUE",
+      "family": "fundamental",
+      "name": "Value",
       "mechanism": "Over-extrapolation of past growth or a distress premium.",
-      "refs": ["S-IIMA-4F", "Fama, French (1992) Journal of Finance 47(2)"],
+      "refs": [
+        "S-IIMA-4F",
+        "Fama, French (1992) Journal of Finance 47(2)"
+      ],
       "definition_disclosed": "Book equity / market equity, with book equity known by the decision date.",
-      "primitives": ["rank(book_equity / mcap)"],
-      "data_required": [{"dataset": "D-PIT-FUNDAMENTALS", "pit": "filing date"}, {"dataset": "D-MCAP-HISTORY", "pit": "daily"}],
-      "horizon": "months to years", "conditions": "long periods of under-performance", "published_results": "India HML in the IIMA library; Nifty50 Value 20 +1.2%/yr (backfilled)", "limitations": "",
-      "costs_capacity": "low turnover", "india_suitability": "MEDIUM", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES once fields exist", "status": "BLOCKED_ON_DATA"
+      "primitives": [
+        "rank(book_equity / mcap)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-PIT-FUNDAMENTALS",
+          "pit": "filing date"
+        },
+        {
+          "dataset": "D-MCAP-HISTORY",
+          "pit": "daily"
+        }
+      ],
+      "horizon": "months to years",
+      "conditions": "long periods of under-performance",
+      "published_results": "India HML in the IIMA library; Nifty50 Value 20 +1.2%/yr (backfilled)",
+      "limitations": "",
+      "costs_capacity": "low turnover",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES once fields exist",
+      "status": "BLOCKED_ON_DATA"
     },
     {
-      "id": "M-FUN-ACCRUALS", "family": "fundamental", "name": "Accruals and investment (asset growth)",
+      "id": "M-FUN-ACCRUALS",
+      "family": "fundamental",
+      "name": "Accruals and investment (asset growth)",
       "mechanism": "Investors fixate on earnings rather than cash flows; high-investment firms earn lower returns.",
-      "refs": ["Sloan (1996) The Accounting Review 71(3)", "Cooper, Gulen, Schill (2008) Journal of Finance 63(4)"],
+      "refs": [
+        "Sloan (1996) The Accounting Review 71(3)",
+        "Cooper, Gulen, Schill (2008) Journal of Finance 63(4)"
+      ],
       "definition_disclosed": "Accruals = (net income - operating cash flow) / assets; asset growth = assets_t / assets_{t-1} - 1.",
-      "primitives": ["(net_income - cfo) / assets", "assets / lag(assets) - 1"],
-      "data_required": [{"dataset": "D-PIT-FUNDAMENTALS", "pit": "filing date"}],
-      "horizon": "months to a year", "conditions": "", "published_results": "US evidence; decayed post-publication (S-MP2016)", "limitations": "",
-      "costs_capacity": "low turnover", "india_suitability": "MEDIUM", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES once fields exist", "status": "BLOCKED_ON_DATA"
+      "primitives": [
+        "(net_income - cfo) / assets",
+        "assets / lag(assets) - 1"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-PIT-FUNDAMENTALS",
+          "pit": "filing date"
+        }
+      ],
+      "horizon": "months to a year",
+      "conditions": "",
+      "published_results": "US evidence; decayed post-publication (S-MP2016)",
+      "limitations": "",
+      "costs_capacity": "low turnover",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES once fields exist",
+      "status": "BLOCKED_ON_DATA"
     },
     {
-      "id": "M-SEA-TOM", "family": "seasonality", "name": "Turn of the month",
+      "id": "M-SEA-TOM",
+      "family": "seasonality",
+      "name": "Turn of the month",
       "mechanism": "Salary and fund flows concentrate at month ends.",
-      "refs": ["Lakonishok, Smidt (1988) Review of Financial Studies 1(4)", "S-QUANTPEDIA"],
+      "refs": [
+        "Lakonishok, Smidt (1988) Review of Financial Studies 1(4)",
+        "S-QUANTPEDIA"
+      ],
       "definition_disclosed": "Index return from the last session of a month through the 3rd session of the next.",
-      "primitives": ["calendar_window(month_end, -1..+3)"],
-      "data_required": [{"dataset": "D-INDEX-LEVELS", "pit": "held"}],
-      "horizon": "days", "conditions": "", "published_results": "", "limitations": "",
-      "costs_capacity": "index futures or ETF", "india_suitability": "TESTED",
-      "quantterm_prior_tests": ["H-TOM-01: PASS by registered rule (dev +0.79%/window; holdout +0.34%, p 0.054) but DECAYED (2024-2025 windows negative)"],
-      "new_information": false, "grammar_expressible": "YES", "status": "PASSED_THEN_DECAYED: monitor forward only"
+      "primitives": [
+        "calendar_window(month_end, -1..+3)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-INDEX-LEVELS",
+          "pit": "held"
+        }
+      ],
+      "horizon": "days",
+      "conditions": "",
+      "published_results": "",
+      "limitations": "",
+      "costs_capacity": "index futures or ETF",
+      "india_suitability": "TESTED",
+      "quantterm_prior_tests": [
+        "H-TOM-01: PASS by registered rule (dev +0.79%/window; holdout +0.34%, p 0.054) but DECAYED (2024-2025 windows negative)"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES",
+      "status": "PASSED_THEN_DECAYED: monitor forward only"
     },
     {
-      "id": "M-SEA-SAMEMONTH", "family": "seasonality", "name": "Same-calendar-month return seasonality",
+      "id": "M-SEA-SAMEMONTH",
+      "family": "seasonality",
+      "name": "Same-calendar-month return seasonality",
       "mechanism": "Recurring seasonal flows or information cycles at the stock level.",
-      "refs": ["Heston, Sadka (2008) Journal of Financial Economics 87(2)", "S-QUANTCONNECT"],
+      "refs": [
+        "Heston, Sadka (2008) Journal of Financial Economics 87(2)",
+        "S-QUANTCONNECT"
+      ],
       "definition_disclosed": "Rank on the average return in the same calendar month over the prior 1-5 years.",
-      "primitives": ["mean(ret_month[t-12k] for k in 1..5)", "cs_rank"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held (needs long history: 2010+)"}],
-      "horizon": "1 month", "conditions": "", "published_results": "US: persistent", "limitations": "needs long history; results-season confounding in India",
-      "costs_capacity": "monthly turnover", "india_suitability": "MEDIUM", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "YES (needs seasonal-lag operator)", "status": "FEASIBLE_NOW"
+      "primitives": [
+        "mean(ret_month[t-12k] for k in 1..5)",
+        "cs_rank"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held (needs long history: 2010+)"
+        }
+      ],
+      "horizon": "1 month",
+      "conditions": "",
+      "published_results": "US: persistent",
+      "limitations": "needs long history; results-season confounding in India",
+      "costs_capacity": "monthly turnover",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "YES (needs seasonal-lag operator)",
+      "status": "FEASIBLE_NOW"
     },
     {
-      "id": "M-CHART-SETUPS", "family": "technical_patterns", "name": "Chart setups (SEPA/VCP/CAN SLIM technical parts, breakouts, flags, NR7, pocket pivot)",
+      "id": "M-CHART-SETUPS",
+      "family": "technical_patterns",
+      "name": "Chart setups (SEPA/VCP/CAN SLIM technical parts, breakouts, flags, NR7, pocket pivot)",
       "mechanism": "Claimed: supply-demand footprints and institutional accumulation.",
-      "refs": ["PRACTITIONER_HEURISTIC", "S-KALPI", "S-MOMENTUMPRO"],
+      "refs": [
+        "PRACTITIONER_HEURISTIC",
+        "S-KALPI",
+        "S-MOMENTUMPRO"
+      ],
       "definition_disclosed": "QuantTerm's own 17 definitions (scan/unified_scanner.py).",
-      "primitives": ["breakout_pivot", "vol_contraction", "rel_volume"],
-      "data_required": [{"dataset": "D-BHAV", "pit": "held"}],
-      "horizon": "1-60 sessions", "conditions": "", "published_results": "commercial claims only", "limitations": "",
-      "costs_capacity": "", "india_suitability": "TESTED",
-      "quantterm_prior_tests": ["7 Dec walk-forward: all 17 signals <= 0R except HIGH_TIGHT_FLAG (n=16); 0 Holm survivors", "8 Dec autopsy (12,038 trades): no selection information at 1-60 sessions vs EW/sector/liquidity/beta; buy-stop entry -0.39R"],
-      "new_information": false, "grammar_expressible": "YES", "status": "REJECTED_AS_SELECTION_SOURCE (scope: these definitions, 2019-2025, buy-stop and decision-close entries)"
+      "primitives": [
+        "breakout_pivot",
+        "vol_contraction",
+        "rel_volume"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "1-60 sessions",
+      "conditions": "",
+      "published_results": "commercial claims only",
+      "limitations": "",
+      "costs_capacity": "",
+      "india_suitability": "TESTED",
+      "quantterm_prior_tests": [
+        "7 Dec walk-forward: all 17 signals <= 0R except HIGH_TIGHT_FLAG (n=16); 0 Holm survivors",
+        "8 Dec autopsy (12,038 trades): no selection information at 1-60 sessions vs EW/sector/liquidity/beta; buy-stop entry -0.39R"
+      ],
+      "new_information": false,
+      "grammar_expressible": "YES",
+      "status": "REJECTED_AS_SELECTION_SOURCE (scope: these definitions, 2019-2025, buy-stop and decision-close entries)"
     },
     {
-      "id": "M-DERIV-OPTIONS", "family": "derivatives", "name": "Option-implied information (skew, IV spread, put-call)",
+      "id": "M-DERIV-OPTIONS",
+      "family": "derivatives",
+      "name": "Option-implied information (skew, IV spread, put-call)",
       "mechanism": "Informed traders use options first; implied skew and IV changes lead stock returns.",
-      "refs": ["Xing, Zhang, Zhao (2010) Journal of Financial and Quantitative Analysis 45(3)", "An, Ang, Bali, Cakici (2014) Journal of Finance 69(5)"],
+      "refs": [
+        "Xing, Zhang, Zhao (2010) Journal of Financial and Quantitative Analysis 45(3)",
+        "An, Ang, Bali, Cakici (2014) Journal of Finance 69(5)"
+      ],
       "definition_disclosed": "Skew = IV(OTM put) - IV(ATM call); delta-IV of calls minus puts.",
-      "primitives": ["iv_otm_put - iv_atm_call", "delta(iv_call) - delta(iv_put)"],
-      "data_required": [{"dataset": "D-OPTIONS-HISTORY", "pit": "end-of-day chains"}],
-      "horizon": "weeks", "conditions": "F&O stocks only", "published_results": "US evidence", "limitations": "India option liquidity concentrated in indices and near expiries",
-      "costs_capacity": "signal for cash equities", "india_suitability": "MEDIUM", "quantterm_prior_tests": [], "new_information": true,
-      "grammar_expressible": "NO until option fields exist", "status": "BLOCKED_ON_DATA"
+      "primitives": [
+        "iv_otm_put - iv_atm_call",
+        "delta(iv_call) - delta(iv_put)"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-OPTIONS-HISTORY",
+          "pit": "end-of-day chains"
+        }
+      ],
+      "horizon": "weeks",
+      "conditions": "F&O stocks only",
+      "published_results": "US evidence",
+      "limitations": "India option liquidity concentrated in indices and near expiries",
+      "costs_capacity": "signal for cash equities",
+      "india_suitability": "MEDIUM",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "NO until option fields exist",
+      "status": "BLOCKED_ON_DATA"
     },
     {
-      "id": "M-PORT-STRUCTURE", "family": "portfolio_construction", "name": "Core plus overlay; cash drag",
+      "id": "M-PORT-STRUCTURE",
+      "family": "portfolio_construction",
+      "name": "Core plus overlay; cash drag",
       "mechanism": "Idle cash and small fixed-slot sleeves cost the market return; a passive core captures beta cheaply.",
-      "refs": ["QuantTerm D9 structure re-run (1 Dec 2026)"],
+      "refs": [
+        "QuantTerm D9 structure re-run (1 Dec 2026)"
+      ],
       "definition_disclosed": "Approved 5 x Rs 10k slots with the rest in cash vs passive core variants.",
-      "primitives": ["core_weight", "sleeve_slots", "fill_share"],
-      "data_required": [{"dataset": "D-INDEX-LEVELS", "pit": "held"}],
-      "horizon": "years", "conditions": "", "published_results": "QuantTerm: approved structure trails the proxy by 3.7-6.0 pp/yr (W1) to 8.4-11.0 (W2)", "limitations": "Upstox-only index model",
-      "costs_capacity": "", "india_suitability": "MEASURED", "quantterm_prior_tests": ["D9: structural drag holds on every row"],
-      "new_information": false, "grammar_expressible": "N/A (allocation)", "status": "OWNER_ALLOCATION_DECISION"
+      "primitives": [
+        "core_weight",
+        "sleeve_slots",
+        "fill_share"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-INDEX-LEVELS",
+          "pit": "held"
+        }
+      ],
+      "horizon": "years",
+      "conditions": "",
+      "published_results": "QuantTerm: approved structure trails the proxy by 3.7-6.0 pp/yr (W1) to 8.4-11.0 (W2)",
+      "limitations": "Upstox-only index model",
+      "costs_capacity": "",
+      "india_suitability": "MEASURED",
+      "quantterm_prior_tests": [
+        "D9: structural drag holds on every row"
+      ],
+      "new_information": false,
+      "grammar_expressible": "N/A (allocation)",
+      "status": "OWNER_ALLOCATION_DECISION"
+    },
+    {
+      "id": "M-MS-CIRCUIT",
+      "family": "microstructure",
+      "name": "Price-band (circuit) hits and delayed price discovery",
+      "mechanism": "Daily price limits stop trading at the band; unexecuted demand carries into the next session, so prices may continue after an upper-band hit (and fall after a lower-band hit).",
+      "refs": [
+        "S-INDIA-CIRCUIT"
+      ],
+      "definition_disclosed": "Event: close at the stock's upper (lower) price band; abnormal return from the NEXT session's open over k sessions (no fill is possible at a locked band).",
+      "primitives": [
+        "event_window(band_hit_up, 1, k)",
+        "close == band_upper(prev_close, band)",
+        "rank(count(band_hits, 21))"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held (prices)"
+        },
+        {
+          "dataset": "D-PRICE-BANDS",
+          "pit": "per-stock band history needed for exact hits"
+        }
+      ],
+      "horizon": "1-10 sessions",
+      "conditions": "small and mid caps; manipulation risk in illiquid names",
+      "published_results": "Mixed: continuation after upper-band hits in one NSE study; no impairment of price discovery in another",
+      "limitations": "band history not held (approximate from price moves); entry only at next open",
+      "costs_capacity": "low capacity; gap risk",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "PARTIAL (needs band field or approximation)",
+      "status": "FEASIBLE_APPROXIMATE"
+    },
+    {
+      "id": "M-BEH-RETAIL",
+      "family": "behavioural",
+      "name": "Uninformed retail order flow (counterparty insight)",
+      "mechanism": "A large, persistently losing retail derivatives and intraday population supplies liquidity demand; strategies that provide liquidity or fade retail-driven extremes are the structural counterparty.",
+      "refs": [
+        "S-SEBI-RETAIL",
+        "S-GUPTA-JACOB-2021"
+      ],
+      "definition_disclosed": null,
+      "primitives": [
+        "retail-attention proxies: zscore_ts(volume), MAX, delivery share, F&O ban proximity"
+      ],
+      "data_required": [
+        {
+          "dataset": "D-BHAV",
+          "pit": "held"
+        }
+      ],
+      "horizon": "days to weeks",
+      "conditions": "high-sentiment regimes",
+      "published_results": "Loss statistics only; not a tested signal",
+      "limitations": "a context insight, not a hypothesis by itself",
+      "costs_capacity": "",
+      "india_suitability": "INDIA-SPECIFIC",
+      "quantterm_prior_tests": [],
+      "new_information": true,
+      "grammar_expressible": "N/A (motivates conditional hypotheses)",
+      "status": "CONTEXT_INSIGHT"
     }
   ],
   "primitives": {
     "fields": [
-      {"id": "open", "source": "D-BHAV", "clock": "session open"}, {"id": "high", "source": "D-BHAV", "clock": "close"},
-      {"id": "low", "source": "D-BHAV", "clock": "close"}, {"id": "close", "source": "D-BHAV", "clock": "close (adjusted on read)"},
-      {"id": "volume", "source": "D-BHAV", "clock": "close"}, {"id": "value_traded", "source": "D-BHAV", "clock": "close"},
-      {"id": "deliv_qty", "source": "D-BHAV", "clock": "published after close"}, {"id": "index_level", "source": "D-INDEX-LEVELS", "clock": "close"},
-      {"id": "ca_event", "source": "D-CA", "clock": "announcement / ex date"}, {"id": "results_release", "source": "D-RESULTS-TIMESTAMPS", "clock": "first dissemination time"},
-      {"id": "insider_trade", "source": "D-SEBI-PIT", "clock": "disclosure time"}, {"id": "sector", "source": "D-SECTOR-MAP", "clock": "CURRENT ONLY (needs dating)"}
+      {
+        "id": "open",
+        "source": "D-BHAV",
+        "clock": "session open"
+      },
+      {
+        "id": "high",
+        "source": "D-BHAV",
+        "clock": "close"
+      },
+      {
+        "id": "low",
+        "source": "D-BHAV",
+        "clock": "close"
+      },
+      {
+        "id": "close",
+        "source": "D-BHAV",
+        "clock": "close (adjusted on read)"
+      },
+      {
+        "id": "volume",
+        "source": "D-BHAV",
+        "clock": "close"
+      },
+      {
+        "id": "value_traded",
+        "source": "D-BHAV",
+        "clock": "close"
+      },
+      {
+        "id": "deliv_qty",
+        "source": "D-BHAV",
+        "clock": "published after close"
+      },
+      {
+        "id": "index_level",
+        "source": "D-INDEX-LEVELS",
+        "clock": "close"
+      },
+      {
+        "id": "ca_event",
+        "source": "D-CA",
+        "clock": "announcement / ex date"
+      },
+      {
+        "id": "results_release",
+        "source": "D-RESULTS-TIMESTAMPS",
+        "clock": "first dissemination time"
+      },
+      {
+        "id": "insider_trade",
+        "source": "D-SEBI-PIT",
+        "clock": "disclosure time"
+      },
+      {
+        "id": "sector",
+        "source": "D-SECTOR-MAP",
+        "clock": "CURRENT ONLY (needs dating)"
+      }
     ],
     "operators": [
-      "lag(x,k)", "delta(x,k)", "ts_return(x,n,skip)", "ts_mean(x,n)", "ts_std(x,n)", "ts_var(x,n)", "ts_max(x,n)", "ts_min(x,n)", "ts_sum(x,n)",
-      "top_k(x,k,n)", "zscore_ts(x,n)", "decay_linear(x,n)", "seasonal_lag(x,months)", "cs_rank(x)", "zscore_cs(x)", "ratio(a,b) [safe division]",
-      "residual(x, market|sector, n)", "beta(x, market, n)", "sector_mean(x)", "sector_neutral(x)", "event_window(event, a, b)", "event_return(event, a, b)",
-      "count(events, window)", "regime_conditional(x, regime)", "interaction(a,b)"
+      "lag(x,k)",
+      "delta(x,k)",
+      "ts_return(x,n,skip)",
+      "ts_mean(x,n)",
+      "ts_std(x,n)",
+      "ts_var(x,n)",
+      "ts_max(x,n)",
+      "ts_min(x,n)",
+      "ts_sum(x,n)",
+      "top_k(x,k,n)",
+      "zscore_ts(x,n)",
+      "decay_linear(x,n)",
+      "seasonal_lag(x,months)",
+      "cs_rank(x)",
+      "zscore_cs(x)",
+      "ratio(a,b) [safe division]",
+      "residual(x, market|sector, n)",
+      "beta(x, market, n)",
+      "sector_mean(x)",
+      "sector_neutral(x)",
+      "event_window(event, a, b)",
+      "event_return(event, a, b)",
+      "count(events, window)",
+      "regime_conditional(x, regime)",
+      "interaction(a,b)"
     ],
     "constraints": "depth <= 3; window set fixed {5,10,21,63,126,252}; every operator declares units and the earliest usable time; no operator reads data after the decision time"
   },
   "methods": [
-    {"id": "X-SCREEN", "name": "Single-feature statistical screening", "refs": ["research/factor_eval.py", "research/overlap_inference.py"], "principle": "Cheap overlap-robust IC and spread tests for each primitive by mechanism family first; establishes information before any search", "use": "P3 first stage", "risks": "multiple testing: every screen is a counted trial"},
-    {"id": "X-GP", "name": "Genetic programming over a typed grammar", "refs": ["S-AUTOALPHA", "S-ALPHA101", "S-PYSR"], "principle": "Mutation and crossover of expression trees; quality-diversity (AutoAlpha's PCA-QD) keeps the search from re-mining one region; complexity-accuracy Pareto front (PySR)", "use": "P3 bounded search on the discovery partition", "risks": "overfits fast; must deflate by all trials"},
-    {"id": "X-CFG-MCTS", "name": "Grammar-guided tree search", "refs": ["S-ALPHACFG"], "principle": "A context-free grammar guarantees syntactic and unit validity and bounds size; tree search allocates effort to promising sub-grammars", "use": "Principle adopted: the grammar itself constrains validity; MCTS with learned value/policy networks is optional and heavier", "risks": "complex; needs much data"},
-    {"id": "X-SYNERGY", "name": "Set-level (synergistic) objective", "refs": ["S-ALPHAGEN"], "principle": "Reward a candidate by its marginal contribution to the existing validated set, not standalone IC; prevents mining correlated duplicates", "use": "P3 fitness = incremental information over baselines and the validated set", "risks": "combination model must itself be validated"},
-    {"id": "X-ML-CHALLENGER", "name": "Nonlinear ML combination", "refs": ["S-GKX2020"], "principle": "Trees and neural nets gain mainly from interactions among strong characteristics; low signal-to-noise limits deep models", "use": "P4 challenger over validated features only", "risks": "India panel is small; E3 models hurt"},
-    {"id": "X-MULTITEST", "name": "Cumulative and adaptive multiple testing", "refs": ["S-HLZ2016", "S-BLdP2014", "S-PBO2017", "S-WHITE2000", "S-ONLINEFDR"], "principle": "Global trial count; deflated Sharpe; reality check/SPA for families; online FDR (alpha-investing, LORD) for the sequential stream", "use": "P3/P4 verifier", "risks": "dependence between trials; calibrate on autocorrelated nulls"},
-    {"id": "X-DECAY", "name": "Decay expectations and monitoring", "refs": ["S-MP2016", "S-JKP2023", "S-HXZ2020"], "principle": "Expect published effects to shrink (about 58% post-publication in the US); favour less-arbitraged information; monitor forward IC with a change detector", "use": "P5 decay and replacement", "risks": "false alarms; use predeclared bounds"},
-    {"id": "X-COSTS", "name": "Cost-aware evaluation", "refs": ["S-NMV2016"], "principle": "High-turnover signals rarely survive costs; buy/hold spreads and rank buffers reduce turnover", "use": "P4 economics gate (core.costs, capacity)", "risks": "under-estimated slippage in small caps"},
-    {"id": "X-VOI", "name": "Value-of-information experiment selection", "refs": ["research/autonomy/experiment_selection.py"], "principle": "Spend scarce confirmatory looks only where power is adequate and the result would change a decision", "use": "P3 planner", "risks": ""}
+    {
+      "id": "X-SCREEN",
+      "name": "Single-feature statistical screening",
+      "refs": [
+        "research/factor_eval.py",
+        "research/overlap_inference.py"
+      ],
+      "principle": "Cheap overlap-robust IC and spread tests for each primitive by mechanism family first; establishes information before any search",
+      "use": "P3 first stage",
+      "risks": "multiple testing: every screen is a counted trial"
+    },
+    {
+      "id": "X-GP",
+      "name": "Genetic programming over a typed grammar",
+      "refs": [
+        "S-AUTOALPHA",
+        "S-ALPHA101",
+        "S-PYSR"
+      ],
+      "principle": "Mutation and crossover of expression trees; quality-diversity (AutoAlpha's PCA-QD) keeps the search from re-mining one region; complexity-accuracy Pareto front (PySR)",
+      "use": "P3 bounded search on the discovery partition",
+      "risks": "overfits fast; must deflate by all trials"
+    },
+    {
+      "id": "X-CFG-MCTS",
+      "name": "Grammar-guided tree search",
+      "refs": [
+        "S-ALPHACFG"
+      ],
+      "principle": "A context-free grammar guarantees syntactic and unit validity and bounds size; tree search allocates effort to promising sub-grammars",
+      "use": "Principle adopted: the grammar itself constrains validity; MCTS with learned value/policy networks is optional and heavier",
+      "risks": "complex; needs much data"
+    },
+    {
+      "id": "X-SYNERGY",
+      "name": "Set-level (synergistic) objective",
+      "refs": [
+        "S-ALPHAGEN"
+      ],
+      "principle": "Reward a candidate by its marginal contribution to the existing validated set, not standalone IC; prevents mining correlated duplicates",
+      "use": "P3 fitness = incremental information over baselines and the validated set",
+      "risks": "combination model must itself be validated"
+    },
+    {
+      "id": "X-ML-CHALLENGER",
+      "name": "Nonlinear ML combination",
+      "refs": [
+        "S-GKX2020",
+        "S-LALWANI-MESHRAM-2022",
+        "S-HANAUER-KALSBACH-2023"
+      ],
+      "principle": "Trees and neural nets gain mainly from interactions among strong characteristics; low signal-to-noise limits deep models; India (1994-2019) and emerging markets also show ML beating OLS out of sample",
+      "use": "P4 challenger over validated features only",
+      "risks": "India panel is small; E3 models hurt"
+    },
+    {
+      "id": "X-MULTITEST",
+      "name": "Cumulative and adaptive multiple testing",
+      "refs": [
+        "S-HLZ2016",
+        "S-BLdP2014",
+        "S-PBO2017",
+        "S-WHITE2000",
+        "S-ONLINEFDR"
+      ],
+      "principle": "Global trial count; deflated Sharpe; reality check/SPA for families; online FDR (alpha-investing, LORD) for the sequential stream",
+      "use": "P3/P4 verifier",
+      "risks": "dependence between trials; calibrate on autocorrelated nulls"
+    },
+    {
+      "id": "X-DECAY",
+      "name": "Decay expectations and monitoring",
+      "refs": [
+        "S-MP2016",
+        "S-JKP2023",
+        "S-HXZ2020"
+      ],
+      "principle": "Expect published effects to shrink (about 58% post-publication in the US); favour less-arbitraged information; monitor forward IC with a change detector",
+      "use": "P5 decay and replacement",
+      "risks": "false alarms; use predeclared bounds"
+    },
+    {
+      "id": "X-COSTS",
+      "name": "Cost-aware evaluation",
+      "refs": [
+        "S-NMV2016"
+      ],
+      "principle": "High-turnover signals rarely survive costs; buy/hold spreads and rank buffers reduce turnover",
+      "use": "P4 economics gate (core.costs, capacity)",
+      "risks": "under-estimated slippage in small caps"
+    },
+    {
+      "id": "X-VOI",
+      "name": "Value-of-information experiment selection",
+      "refs": [
+        "research/autonomy/experiment_selection.py"
+      ],
+      "principle": "Spend scarce confirmatory looks only where power is adequate and the result would change a decision",
+      "use": "P3 planner",
+      "risks": ""
+    },
+    {
+      "id": "X-MINING-LESSONS",
+      "name": "What formulaic alpha-mining papers do and do not show",
+      "refs": [
+        "S-AUTOALPHA",
+        "S-ALPHAGEN",
+        "S-ALPHACFG"
+      ],
+      "principle": "All three mine daily OHLCV/vwap formulas for 1-20 day horizons on Chinese large caps (plus S&P 500 for AlphaCFG); none deflates for the number of formulas tried; AlphaGen and AlphaCFG report no costs and AutoAlpha uses 0.3%. Adopt the mechanics (grammar-enforced validity, length budget, diversity cap ~0.7 correlation or subtree similarity, set-level reward with smallest-weight pruning, train/validation/test splits); do not expect their headline returns to transfer to India net of costs",
+      "use": "P3 search design",
+      "risks": "short-horizon OHLCV alphas are high-turnover: India costs and the 8 Dec autopsy argue against them"
+    }
   ],
   "rejected_or_duplicate": [
-    {"id": "R-SETUPS", "idea": "17 chart setups as stock selection", "status": "REJECTED", "scope": "QuantTerm definitions, 2019-2025, buy-stop and decision-close entries", "evidence": "walk-forward 7 Dec; autopsy 8 Dec"},
-    {"id": "R-MOM121", "idea": "12-1 momentum portfolio (as preregistered)", "status": "NOT_SIGNIFICANT", "scope": "QuantTerm study window", "evidence": "loss_attribution_2026-11-21"},
-    {"id": "R-LOWVOL", "idea": "Low-volatility portfolio (as preregistered)", "status": "CLOSED", "scope": "discovery p 0.049, held-out p 0.70", "evidence": "loss_attribution_2026-11-21"},
-    {"id": "R-E2D", "idea": "Long after dividend announcements >= 2% of price", "status": "FAIL", "scope": "Nov 2025-Dec 2026 Upstox panel", "evidence": "results_register E2-D: -3.6% net, t -2.44"},
-    {"id": "R-TS01", "idea": "Weekly 100/150/200-session trend filter on Nifty 500", "status": "FAIL", "scope": "development 2000-2018", "evidence": "e3_research_cycle_1"},
-    {"id": "R-SR01", "idea": "Top-3 of 10 sector indices by 3/6/12-month return", "status": "FAIL", "scope": "development", "evidence": "e3_research_cycle_1"},
-    {"id": "R-EAR01", "idea": "Price response to results releases", "status": "INCONCLUSIVE", "scope": "Sep 2019-Oct 2025; look spent", "evidence": "h_ear_01_result"},
-    {"id": "R-INS", "idea": "Insider purchases (H-INS-01) and persistence (H-INS-02)", "status": "INCONCLUSIVE", "scope": "SEBI-PIT; 2015-2019 for H-INS-02", "evidence": "takeover memory, h_ins protocols"},
-    {"id": "R-TOM", "idea": "Turn of the month", "status": "PASSED_THEN_DECAYED", "scope": "Nifty 50/500", "evidence": "e3_research_cycle_1"},
-    {"id": "R-E3ML", "idea": "Ridge / LightGBM stock selection (E3)", "status": "FAIL (hurt vs EW)", "scope": "2018-2025 consumed", "evidence": "E3 research cycle 2"},
-    {"id": "R-BLOCKED", "idea": "Bonus/split drift (E2-B), rights avoidance (E2-R), buyback tender (B1)", "status": "BLOCKED", "scope": "too few events or missing acceptance data", "evidence": "results_register"},
-    {"id": "R-PENDING", "idea": "Learning ON vs OFF (scanner features); XS8 family", "status": "RUNNING (12-13 Dec)", "scope": "", "evidence": "tonight.log"}
+    {
+      "id": "R-SETUPS",
+      "idea": "17 chart setups as stock selection",
+      "status": "REJECTED",
+      "scope": "QuantTerm definitions, 2019-2025, buy-stop and decision-close entries",
+      "evidence": "walk-forward 7 Dec; autopsy 8 Dec"
+    },
+    {
+      "id": "R-MOM121",
+      "idea": "12-1 momentum portfolio (as preregistered)",
+      "status": "NOT_SIGNIFICANT",
+      "scope": "QuantTerm study window",
+      "evidence": "loss_attribution_2026-11-21"
+    },
+    {
+      "id": "R-LOWVOL",
+      "idea": "Low-volatility portfolio (as preregistered)",
+      "status": "CLOSED",
+      "scope": "discovery p 0.049, held-out p 0.70",
+      "evidence": "loss_attribution_2026-11-21"
+    },
+    {
+      "id": "R-E2D",
+      "idea": "Long after dividend announcements >= 2% of price",
+      "status": "FAIL",
+      "scope": "Nov 2025-Dec 2026 Upstox panel",
+      "evidence": "results_register E2-D: -3.6% net, t -2.44"
+    },
+    {
+      "id": "R-TS01",
+      "idea": "Weekly 100/150/200-session trend filter on Nifty 500",
+      "status": "FAIL",
+      "scope": "development 2000-2018",
+      "evidence": "e3_research_cycle_1"
+    },
+    {
+      "id": "R-SR01",
+      "idea": "Top-3 of 10 sector indices by 3/6/12-month return",
+      "status": "FAIL",
+      "scope": "development",
+      "evidence": "e3_research_cycle_1"
+    },
+    {
+      "id": "R-EAR01",
+      "idea": "Price response to results releases",
+      "status": "INCONCLUSIVE",
+      "scope": "Sep 2019-Oct 2025; look spent",
+      "evidence": "h_ear_01_result"
+    },
+    {
+      "id": "R-INS",
+      "idea": "Insider purchases (H-INS-01) and persistence (H-INS-02)",
+      "status": "INCONCLUSIVE",
+      "scope": "SEBI-PIT; 2015-2019 for H-INS-02",
+      "evidence": "takeover memory, h_ins protocols"
+    },
+    {
+      "id": "R-TOM",
+      "idea": "Turn of the month",
+      "status": "PASSED_THEN_DECAYED",
+      "scope": "Nifty 50/500",
+      "evidence": "e3_research_cycle_1"
+    },
+    {
+      "id": "R-E3ML",
+      "idea": "Ridge / LightGBM stock selection (E3)",
+      "status": "FAIL (hurt vs EW)",
+      "scope": "2018-2025 consumed",
+      "evidence": "E3 research cycle 2"
+    },
+    {
+      "id": "R-BLOCKED",
+      "idea": "Bonus/split drift (E2-B), rights avoidance (E2-R), buyback tender (B1)",
+      "status": "BLOCKED",
+      "scope": "too few events or missing acceptance data",
+      "evidence": "results_register"
+    },
+    {
+      "id": "R-PENDING",
+      "idea": "Learning ON vs OFF (scanner features); XS8 family",
+      "status": "RUNNING (12-13 Dec)",
+      "scope": "",
+      "evidence": "tonight.log"
+    }
   ],
   "datasets": [
-    {"id": "D-BHAV", "name": "NSE CM bhavcopy incl. delivery, 2010-2026", "status": "AVAILABLE", "note": "Held; D2 confirmed for private research; 2014+ panels built; 2010-2013 held but not admitted (needs validator)", "value": "Primary source for all price, volume and delivery primitives"},
-    {"id": "D-CA", "name": "Corporate actions", "status": "AVAILABLE", "note": "Held 2019-2025 plus legacy; parser defects fixed in research", "value": "Adjustment and CA events"},
-    {"id": "D-INDEX-LEVELS", "name": "NSE index levels (Nifty 50/500, sectors, VIX)", "status": "PARTIAL", "note": "Index store ends 2026-10-01 on the research copy; VIX gaps", "value": "Market, regime and benchmark series"},
-    {"id": "D-RESULTS-TIMESTAMPS", "name": "Results dissemination times", "status": "AVAILABLE", "note": "78,567 filings held (Sep 2019-Oct 2025)", "value": "Event clocks for PEAD/timing studies"},
-    {"id": "D-SEBI-PIT", "name": "SEBI-PIT insider disclosures", "status": "AVAILABLE", "note": "2015-2019 history + recent; successor feed logged by collector (off by default)", "value": "Insider mechanisms"},
-    {"id": "D-PIT-FUNDAMENTALS", "name": "First-release fundamentals with filing dates", "status": "NEEDS_VENDOR", "note": "XBRL pilot parser v3 on 878 filings; bulk NSE collection barred by NSE terms; vendor quotes (LSEG Worldscope PIT, CMIE, S&P) pending", "value": "HIGHEST: unlocks quality, value, accruals, true SUE"},
-    {"id": "D-MCAP-HISTORY", "name": "Market-cap / shares-outstanding history", "status": "NEEDS_VENDOR", "note": "Partly derivable from filings x price; not held", "value": "Size control, index-inclusion prediction, value"},
-    {"id": "D-INDEX-CHANGES", "name": "Index constituent changes with announcement dates", "status": "PERMISSION_REQUIRED", "note": "NSE circulars; automated NSE collection not permitted", "value": "Forced-flow events"},
-    {"id": "D-FO-BAN", "name": "Daily F&O ban list history", "status": "PERMISSION_REQUIRED", "note": "NSE; not held", "value": "India-specific forced-flow events"},
-    {"id": "D-FO-OI", "name": "F&O bhavcopy (OI, futures)", "status": "NEEDS_VALIDATION", "note": "Check whether held archives include F&O files", "value": "OI-based primitives; ban reconstruction"},
-    {"id": "D-SURVEILLANCE", "name": "ASM/GSM list history", "status": "PERMISSION_REQUIRED", "note": "NSE/BSE", "value": "Forced-flow events"},
-    {"id": "D-BULK-BLOCK", "name": "Bulk and block deals history", "status": "PERMISSION_REQUIRED", "note": "NSE/BSE", "value": "Large-trader events"},
-    {"id": "D-SHAREHOLDING", "name": "Shareholding pattern and pledges (SAST)", "status": "PERMISSION_REQUIRED", "note": "Exchange filings", "value": "Pledge risk, ownership changes"},
-    {"id": "D-AMFI-PORTFOLIOS", "name": "Monthly mutual-fund portfolios", "status": "PERMISSION_REQUIRED", "note": "Public monthly disclosures; terms to check", "value": "Flow-induced trading"},
-    {"id": "D-OPTIONS-HISTORY", "name": "Option chain history (IV, skew)", "status": "NEEDS_VENDOR", "note": "Not held", "value": "Option-implied information"},
-    {"id": "D-SECTOR-MAP", "name": "Dated sector classification", "status": "PARTIAL", "note": "Current map only (scan/sector_heat); needs point-in-time history", "value": "Sector-relative and lead-lag primitives"},
-    {"id": "D-UPSTOX", "name": "Upstox daily candles and quotes", "status": "AVAILABLE", "note": "Permitted for private research; survivorship-biased (delisted ISINs not served)", "value": "Forward collection and index series"},
-    {"id": "D-ESTIMATES", "name": "Analyst consensus estimates", "status": "UNAVAILABLE", "note": "No free source identified", "value": "True earnings surprise"}
+    {
+      "id": "D-BHAV",
+      "name": "NSE CM bhavcopy incl. delivery, 2010-2026",
+      "status": "AVAILABLE",
+      "note": "Held; D2 confirmed for private research; 2014+ panels built; 2010-2013 held but not admitted (needs validator)",
+      "value": "Primary source for all price, volume and delivery primitives"
+    },
+    {
+      "id": "D-CA",
+      "name": "Corporate actions",
+      "status": "AVAILABLE",
+      "note": "Held 2019-2025 plus legacy; parser defects fixed in research",
+      "value": "Adjustment and CA events"
+    },
+    {
+      "id": "D-INDEX-LEVELS",
+      "name": "NSE index levels (Nifty 50/500, sectors, VIX)",
+      "status": "PARTIAL",
+      "note": "Index store ends 2026-10-01 on the research copy; VIX gaps",
+      "value": "Market, regime and benchmark series"
+    },
+    {
+      "id": "D-RESULTS-TIMESTAMPS",
+      "name": "Results dissemination times",
+      "status": "AVAILABLE",
+      "note": "78,567 filings held (Sep 2019-Oct 2025)",
+      "value": "Event clocks for PEAD/timing studies"
+    },
+    {
+      "id": "D-SEBI-PIT",
+      "name": "SEBI-PIT insider disclosures",
+      "status": "AVAILABLE",
+      "note": "2015-2019 history + recent; successor feed logged by collector (off by default)",
+      "value": "Insider mechanisms"
+    },
+    {
+      "id": "D-PIT-FUNDAMENTALS",
+      "name": "First-release fundamentals with filing dates",
+      "status": "NEEDS_VENDOR",
+      "note": "XBRL pilot parser v3 on 878 filings; bulk NSE collection barred by NSE terms; vendor quotes (LSEG Worldscope PIT, CMIE, S&P) pending",
+      "value": "HIGHEST: unlocks quality, value, accruals, true SUE"
+    },
+    {
+      "id": "D-MCAP-HISTORY",
+      "name": "Market-cap / shares-outstanding history",
+      "status": "NEEDS_VENDOR",
+      "note": "Partly derivable from filings x price; not held",
+      "value": "Size control, index-inclusion prediction, value"
+    },
+    {
+      "id": "D-INDEX-CHANGES",
+      "name": "Index constituent changes with announcement dates",
+      "status": "PERMISSION_REQUIRED",
+      "note": "NSE circulars; automated NSE collection not permitted",
+      "value": "Forced-flow events"
+    },
+    {
+      "id": "D-FO-BAN",
+      "name": "Daily F&O ban list history",
+      "status": "PERMISSION_REQUIRED",
+      "note": "NSE; not held",
+      "value": "India-specific forced-flow events"
+    },
+    {
+      "id": "D-FO-OI",
+      "name": "F&O bhavcopy (OI, futures)",
+      "status": "NOT_HELD",
+      "note": "Checked 13 Dec: the held bhav directory has 1,778 CM files only; no F&O bhavcopy in the research archives. Needs permission or a vendor",
+      "value": "OI-based primitives; ban reconstruction"
+    },
+    {
+      "id": "D-SURVEILLANCE",
+      "name": "ASM/GSM list history",
+      "status": "PERMISSION_REQUIRED",
+      "note": "NSE/BSE",
+      "value": "Forced-flow events"
+    },
+    {
+      "id": "D-BULK-BLOCK",
+      "name": "Bulk and block deals history",
+      "status": "PERMISSION_REQUIRED",
+      "note": "NSE/BSE",
+      "value": "Large-trader events"
+    },
+    {
+      "id": "D-SHAREHOLDING",
+      "name": "Shareholding pattern and pledges (SAST)",
+      "status": "PERMISSION_REQUIRED",
+      "note": "Exchange filings",
+      "value": "Pledge risk, ownership changes"
+    },
+    {
+      "id": "D-AMFI-PORTFOLIOS",
+      "name": "Monthly mutual-fund portfolios",
+      "status": "PERMISSION_REQUIRED",
+      "note": "Public monthly disclosures; terms to check",
+      "value": "Flow-induced trading"
+    },
+    {
+      "id": "D-OPTIONS-HISTORY",
+      "name": "Option chain history (IV, skew)",
+      "status": "NEEDS_VENDOR",
+      "note": "Not held",
+      "value": "Option-implied information"
+    },
+    {
+      "id": "D-SECTOR-MAP",
+      "name": "Dated sector classification",
+      "status": "PARTIAL",
+      "note": "Current map only (scan/sector_heat); needs point-in-time history",
+      "value": "Sector-relative and lead-lag primitives"
+    },
+    {
+      "id": "D-UPSTOX",
+      "name": "Upstox daily candles and quotes",
+      "status": "AVAILABLE",
+      "note": "Permitted for private research; survivorship-biased (delisted ISINs not served)",
+      "value": "Forward collection and index series"
+    },
+    {
+      "id": "D-ESTIMATES",
+      "name": "Analyst consensus estimates",
+      "status": "UNAVAILABLE",
+      "note": "No free source identified",
+      "value": "True earnings surprise"
+    },
+    {
+      "id": "D-JKP-FACTORS",
+      "name": "JKP global factor returns (153 characteristics)",
+      "status": "LICENCE_REVIEW",
+      "note": "Free download; CC BY-NC 4.0 (non-commercial) - owner must judge whether private trading research qualifies; India coverage unconfirmed",
+      "value": "External prior on which factor families work in India; benchmark factor returns"
+    },
+    {
+      "id": "D-PRICE-BANDS",
+      "name": "Per-stock price-band history",
+      "status": "NOT_HELD",
+      "note": "Band changes are exchange circulars; approximate band hits from prices meanwhile",
+      "value": "Exact circuit-hit events"
+    }
   ],
   "backlog": [
-    {"rank": 1, "id": "B-ADMIT-2010", "title": "Admit the 2010-2013 panel through the validator", "kind": "ENABLER", "evidence": "n/a", "novelty": "n/a", "feasibility": "HIGH (data held)", "info_value": "HIGHEST: the only unconsumed historical sample besides the XS8 holdout", "next_step": "P1 data truth: CA and identity checks, prior-use review"},
-    {"rank": 2, "id": "B-OVERNIGHT", "title": "Overnight vs intraday return components (M-MS-OVERNIGHT)", "kind": "HYPOTHESIS", "evidence": "strong US peer-reviewed", "novelty": "HIGH for QuantTerm", "feasibility": "HIGH (open/close held)", "info_value": "HIGH", "next_step": "P3 single-field screen on the discovery partition; confirmation on 2010-2013 or forward"},
-    {"rank": 3, "id": "B-MAX", "title": "Lottery demand (MAX/IVOL) as an avoid filter (M-VOL-MAX)", "kind": "HYPOTHESIS", "evidence": "strong US; behavioural fit for India", "novelty": "MEDIUM (must beat low-vol)", "feasibility": "HIGH", "info_value": "MEDIUM-HIGH", "next_step": "screen with low-vol as a baseline to beat"},
-    {"rank": 4, "id": "B-QUALITY-DATA", "title": "Acquire PIT fundamentals to test quality (M-FUN-QUALITY)", "kind": "DATA_DECISION", "evidence": "India working paper: QMJ alpha 0.92%/month", "novelty": "HIGH for QuantTerm", "feasibility": "NEEDS_VENDOR (owner approval)", "info_value": "HIGHEST among mechanisms", "next_step": "owner decision on vendor quotes; no purchase without approval"},
-    {"rank": 5, "id": "B-TIMING", "title": "Announcement timing and attention (M-DR-TIMING)", "kind": "HYPOTHESIS", "evidence": "US peer-reviewed", "novelty": "MEDIUM-HIGH", "feasibility": "HIGH (timestamps held)", "info_value": "MEDIUM", "next_step": "conditional event study; distinct from H-EAR-01's unconditional response"},
-    {"rank": 6, "id": "B-SAMEMONTH", "title": "Same-calendar-month seasonality (M-SEA-SAMEMONTH)", "kind": "HYPOTHESIS", "evidence": "US peer-reviewed", "novelty": "HIGH for QuantTerm", "feasibility": "MEDIUM (needs long history)", "info_value": "MEDIUM", "next_step": "after B-ADMIT-2010"},
-    {"rank": 7, "id": "B-LEADLAG", "title": "Within-sector big-to-small lead-lag (M-MO-INDLEADLAG)", "kind": "HYPOTHESIS", "evidence": "US peer-reviewed", "novelty": "MEDIUM", "feasibility": "MEDIUM (sector map not dated)", "info_value": "MEDIUM", "next_step": "await XS8 F2/F3 outcome to avoid duplication"},
-    {"rank": 8, "id": "B-FOBAN", "title": "F&O ban entry/exit event study (M-FF-FOBAN)", "kind": "HYPOTHESIS", "evidence": "liquidity/volatility effect documented; return effect untested", "novelty": "HIGH (India-specific)", "feasibility": "BLOCKED (permission) unless held F&O files allow reconstruction", "info_value": "MEDIUM-HIGH", "next_step": "check D-FO-OI in held archives"},
-    {"rank": 9, "id": "B-INDEX", "title": "Index reconstitution pressure (M-FF-INDEX)", "kind": "HYPOTHESIS", "evidence": "India studies: temporary pressure", "novelty": "HIGH", "feasibility": "BLOCKED (data/permission)", "info_value": "MEDIUM", "next_step": "data permission decision"},
-    {"rank": 10, "id": "B-INSIDER-ROUTINE", "title": "Opportunistic vs routine insider trades (M-DR-INSIDER)", "kind": "HYPOTHESIS", "evidence": "US peer-reviewed", "novelty": "MEDIUM (refinement of INCONCLUSIVE H-INS)", "feasibility": "HIGH", "info_value": "LOW-MEDIUM (power limited)", "next_step": "only with a power analysis and a fresh sample"},
-    {"rank": 11, "id": "B-DELIVERY", "title": "Delivery-percentage shock as a continuous feature (M-MS-DELIVERY)", "kind": "HYPOTHESIS", "evidence": "weak", "novelty": "INDIA-SPECIFIC", "feasibility": "HIGH", "info_value": "LOW (low prior) but cheap", "next_step": "include in the P3 screen; no dedicated look"},
-    {"rank": 12, "id": "B-STR", "title": "Short-term reversal (M-RV-STR)", "kind": "HYPOTHESIS", "evidence": "strong gross, weak net", "novelty": "MEDIUM", "feasibility": "HIGH", "info_value": "LOW (costs)", "next_step": "screen only with full costs and circuit-limit fills"}
+    {
+      "rank": 1,
+      "id": "B-ADMIT-2010",
+      "title": "Admit the 2010-2013 panel through the validator",
+      "kind": "ENABLER",
+      "evidence": "n/a",
+      "novelty": "n/a",
+      "feasibility": "HIGH (data held)",
+      "info_value": "HIGHEST: the only unconsumed historical sample besides the XS8 holdout",
+      "next_step": "P1 data truth"
+    },
+    {
+      "rank": 2,
+      "id": "B-OVERNIGHT",
+      "title": "Overnight vs intraday return components (M-MS-OVERNIGHT)",
+      "kind": "HYPOTHESIS",
+      "evidence": "strong US; no India study",
+      "novelty": "HIGH",
+      "feasibility": "HIGH",
+      "info_value": "HIGH",
+      "next_step": "P3 screen on discovery data; confirm on 2010-2013 or forward"
+    },
+    {
+      "rank": 3,
+      "id": "B-TIMING",
+      "title": "Announcement timing and attention (M-DR-TIMING)",
+      "kind": "HYPOTHESIS",
+      "evidence": "US peer-reviewed",
+      "novelty": "MEDIUM-HIGH",
+      "feasibility": "HIGH (timestamps held)",
+      "info_value": "MEDIUM",
+      "next_step": "conditional event study distinct from H-EAR-01"
+    },
+    {
+      "rank": 4,
+      "id": "B-QUALITY-DATA",
+      "title": "PIT fundamentals to test quality (M-FUN-QUALITY)",
+      "kind": "DATA_DECISION",
+      "evidence": "India QMJ alpha 0.92%/month (working paper)",
+      "novelty": "HIGH",
+      "feasibility": "NEEDS_VENDOR (owner approval)",
+      "info_value": "HIGHEST among mechanisms",
+      "next_step": "owner decision; no purchase without approval"
+    },
+    {
+      "rank": 5,
+      "id": "B-MAX-SENT",
+      "title": "MAX x sentiment regime (M-VOL-MAX, conditional)",
+      "kind": "HYPOTHESIS",
+      "evidence": "India conflicting, sentiment-dependent",
+      "novelty": "MEDIUM",
+      "feasibility": "HIGH",
+      "info_value": "MEDIUM",
+      "next_step": "two-sided, regime-conditional screen; low-vol as baseline"
+    },
+    {
+      "rank": 6,
+      "id": "B-SAMEMONTH",
+      "title": "Same-calendar-month seasonality (M-SEA-SAMEMONTH)",
+      "kind": "HYPOTHESIS",
+      "evidence": "US peer-reviewed",
+      "novelty": "HIGH",
+      "feasibility": "MEDIUM (needs 2010+)",
+      "info_value": "MEDIUM",
+      "next_step": "after B-ADMIT-2010"
+    },
+    {
+      "rank": 7,
+      "id": "B-CIRCUIT",
+      "title": "Circuit-hit continuation, entry next open (M-MS-CIRCUIT)",
+      "kind": "HYPOTHESIS",
+      "evidence": "mixed India studies",
+      "novelty": "HIGH (India-specific)",
+      "feasibility": "MEDIUM (approximate bands)",
+      "info_value": "MEDIUM",
+      "next_step": "approximate-band event screen; liquidity floor"
+    },
+    {
+      "rank": 8,
+      "id": "B-LEADLAG",
+      "title": "Within-sector big-to-small lead-lag (M-MO-INDLEADLAG)",
+      "kind": "HYPOTHESIS",
+      "evidence": "US peer-reviewed",
+      "novelty": "MEDIUM",
+      "feasibility": "MEDIUM (sector map undated)",
+      "info_value": "MEDIUM",
+      "next_step": "await XS8 F2/F3"
+    },
+    {
+      "rank": 9,
+      "id": "B-INDEX",
+      "title": "Index reconstitution pressure (M-FF-INDEX)",
+      "kind": "HYPOTHESIS",
+      "evidence": "India: temporary pressure",
+      "novelty": "HIGH",
+      "feasibility": "BLOCKED (data/permission)",
+      "info_value": "MEDIUM",
+      "next_step": "permission decision"
+    },
+    {
+      "rank": 10,
+      "id": "B-FOBAN",
+      "title": "F&O ban entry/exit (M-FF-FOBAN)",
+      "kind": "HYPOTHESIS",
+      "evidence": "liquidity effect only",
+      "novelty": "HIGH",
+      "feasibility": "BLOCKED (F&O files not held)",
+      "info_value": "MEDIUM-HIGH",
+      "next_step": "permission or vendor decision"
+    },
+    {
+      "rank": 11,
+      "id": "B-INSIDER-ROUTINE",
+      "title": "Opportunistic vs routine insider trades (M-DR-INSIDER)",
+      "kind": "HYPOTHESIS",
+      "evidence": "US peer-reviewed",
+      "novelty": "MEDIUM",
+      "feasibility": "HIGH",
+      "info_value": "LOW-MEDIUM",
+      "next_step": "power analysis first"
+    },
+    {
+      "rank": 12,
+      "id": "B-DELIVERY",
+      "title": "Delivery-percentage shock as a feature (M-MS-DELIVERY)",
+      "kind": "HYPOTHESIS",
+      "evidence": "weak",
+      "novelty": "INDIA-SPECIFIC",
+      "feasibility": "HIGH",
+      "info_value": "LOW (cheap)",
+      "next_step": "include in the P3 screen"
+    },
+    {
+      "rank": 13,
+      "id": "B-STR",
+      "title": "Short-term reversal (M-RV-STR)",
+      "kind": "HYPOTHESIS",
+      "evidence": "strong gross, weak net",
+      "novelty": "MEDIUM",
+      "feasibility": "HIGH",
+      "info_value": "LOW (costs)",
+      "next_step": "screen only with full costs and band-aware fills"
+    }
+  ],
+  "revision": 2,
+  "changelog": [
+    {
+      "revision": 1,
+      "date": "2026-12-13",
+      "note": "Initial survey"
+    },
+    {
+      "revision": 2,
+      "date": "2026-12-13",
+      "note": "Full-text method details for AlphaGen, AlphaCFG, AutoAlpha; India evidence on MAX/lottery (conflicting), ML in India, anomaly decay, circuit limits, retail losses; JKP licence; F&O files not held; backlog re-ranked"
+    }
   ]
 }
