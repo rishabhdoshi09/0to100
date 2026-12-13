@@ -67,9 +67,16 @@ def test_a_different_market_lineage_is_fresh(ledger):
 
 
 def test_unknown_bounds_consume_the_whole_lineage(ledger):
-    # MOM12-1-PREREG has no recorded window: conservative, so any period is consumed
-    d = G.check(P("portfolio:mom_12_1_prereg_2026_11", "2008-01-01", "2009-12-31"))
+    # H-INS-01's window is "per protocol" (no recorded dates): conservative, any period is consumed
+    d = G.check(P("event:insider_purchases_v1", "2008-01-01", "2009-12-31"))
     assert not d.allowed and d.code == G.SETTLED_ON_THIS_DATA
+
+
+def test_documented_bounds_leave_other_periods_fresh(ledger):
+    # the 12-1 prereg consumed 2021-08-28..2025-11-30 only: forward data after the holdout is fresh
+    assert not G.check(P("portfolio:mom_12_1_prereg_2026_11", "2023-01-01", "2023-12-31")).allowed
+    fwd = G.check(P("portfolio:mom_12_1_prereg_2026_11", "2026-12-01", "2027-11-30"))
+    assert fwd.allowed and fwd.code == G.REPLICATION_ON_FRESH_DATA
 
 
 def test_inconclusive_spent_looks_and_exploratory_leads_consume_their_data(ledger):
