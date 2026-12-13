@@ -115,3 +115,24 @@ def test_outcome_windows_never_reach_validation(stores, tmp_path):
     rep = ENG.run_cycle(pdir, tmp_path / "native", budget=1, n_boot=50)
     for t in rep["trials"]:
         assert t["last_date"] <= "2024-10-31"
+
+
+def test_search_selects_on_part_a_and_tests_once_on_part_b(stores, tmp_path):
+    pdir = _panel(tmp_path, n=60, start="2021-01-01", end="2024-10-31")
+    root = tmp_path / "native"
+    rep = ENG.run_search(pdir, root, budget=60, generations=2, seed=3, n_boot=50)
+    assert rep["winner"] is not None
+    assert any(f in rep["winner"]["expr"] for f in ("ret", "gap_ret", "intraday"))   # the planted mechanism
+    assert rep["status"] == "PROMISING"
+    assert rep["first_date"] >= "2023-01-02" and rep["last_date"] <= "2024-10-31"     # part B only
+    assert FDR.load(root / "lord.json").tests == 1                                      # one counted trial
+    row = next(r for r in REG.list_experiments() if r["name"].startswith("Native search"))
+    w = json.loads(row["data_window"])
+    assert w["search"]["evaluated"] == rep["search"]["evaluated"] and w["search"]["part_a_end"] == "2022-12-30"
+    assert json.loads(row["result"])["promotion_eligible"] is False
+
+
+def test_search_on_pure_noise_is_not_promoted(stores, tmp_path):
+    pdir = _panel(tmp_path, n=60, start="2021-01-01", end="2024-10-31", strength=0.0, seed=11)
+    rep = ENG.run_search(pdir, tmp_path / "native", budget=60, generations=2, seed=5, n_boot=50)
+    assert rep.get("status") in (None, "INCONCLUSIVE")                # selection on A does not survive B

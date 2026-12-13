@@ -164,3 +164,73 @@ def main(argv=None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+SEARCH_PROGRAMME = "native-search-v1"
+
+
+def run_search(panel_dir, root, *, budget: int = 160, generations: int = 3, seed: int = 7,
+               n_boot: int = 500, existing: dict | None = None) -> dict:
+    """One bounded search (part A) and ONE counted test of its winner (part B), under LORD++."""
+    from research import registry
+    from research import scientific_memory as SM
+    from research.factor_eval import evaluate_factor
+    from research.knowledge_ledger import gate as G
+    from research.native_discovery import search as SR
+
+    root = Path(root)
+    root.mkdir(parents=True, exist_ok=True)
+    integ = json.loads((Path(panel_dir) / "integrity.json").read_text())
+    returns, wide = PR.load_panel(panel_dir, DEV_END)
+    found = SR.search(wide, budget=budget, generations=generations, seed=seed, existing=existing)
+    report = {"programme": SEARCH_PROGRAMME, "search": {k: v for k, v in found.items() if k != "winner"}}
+    win = found["winner"]
+    if win is None:
+        report["result"] = "no diverse candidate"
+        return report
+    expr = win["obj"]
+    report["winner"] = {k: v for k, v in win.items() if k != "obj"}
+    definition_hash = hashlib.sha256(json.dumps({"expr": str(expr), "grammar": "v1", "horizon": HORIZON},
+                                                sort_keys=True).encode()).hexdigest()[:16]
+    proposal = G.Proposal(signature=f"expr:{expr.key()}:h{HORIZON}", stage=G.DISCOVERY,
+                          dataset_id=Path(panel_dir).name, start=SR.B_START, end=DEV_END,
+                          definition_hash=definition_hash)
+    decision = G.check(proposal)
+    if not decision.allowed:
+        report["result"] = f"gate: {decision.code}"
+        return report
+    lord = FDR.load(root / "lord.json")
+    window = {"stage": "DISCOVERY", "programme": SEARCH_PROGRAMME, "expr": str(expr), "gate": proposal.as_dict(),
+              "search": {"evaluated": found["evaluated"], "seed": seed, "budget": budget, "part_a_end": SR.A_END,
+                         "top": found["top"]},
+              "test_window": [SR.B_START, DEV_END], "fdr": f"LORD++ alpha {lord.alpha}",
+              "panel_content_sha256": integ.get("content_sha256")}
+    hid = registry.register_hypothesis(f"Native search · {expr}", {"fdr_rejected": {"==": 1}}, window,
+                                       description="selected on development part A; tested once on part B",
+                                       code_hash=definition_hash)
+    registry.start_discovery(hid)
+    feat = SR.evaluate(expr, SR.grammar_inputs(wide))
+    factor = PR.to_long(feat)
+    factor = factor[factor["date"] >= SR.B_START]
+    rep = evaluate_factor(factor, returns, HORIZON, eligible=PR.eligible(wide), n_boot=n_boot,
+                          reserve_boundary=RESERVE)
+    ric = rep.get("rank_ic_overlap_robust") or {}
+    pval = ric.get("p_two_sided")
+    if pval is None:
+        status, rejected, level = "INCONCLUSIVE", False, None
+    else:
+        rejected, level = lord.test(hid, float(pval))
+        status = "PROMISING" if rejected else "INCONCLUSIVE"
+    result = _finite({"status": status, "promotion_eligible": False, "p_two_sided": pval, "lord_level": level,
+                      "rank_ic_mean": ric.get("mean"), "rank_ic_se": ric.get("se"),
+                      "independent_sessions": ric.get("independent_sessions"),
+                      "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
+                      "part_a_mean_ic": win["part_a_mean_ic"], "search_evaluated": found["evaluated"]})
+    registry.record_discovery_result(hid, result)
+    SM.record_belief(f"Expression {expr} ranks executable {HORIZON}-session forward returns ({SR.B_START}..{DEV_END})",
+                     f"expr:{expr.key()}:h{HORIZON}", status=SM.WATCH, confidence="LOW", hypothesis_id=hid,
+                     drift_status="", notes=("search winner confirmed on part B under LORD++; lead only"
+                                             if rejected else "search winner not confirmed on part B"))
+    FDR.save(lord, root / "lord.json")
+    report.update({"hypothesis_id": hid, **result})
+    return report

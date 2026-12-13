@@ -62,6 +62,13 @@ def test_an_interrupted_look_stays_spent(stores, tmp_path):
         C.run(PREREG, pdir, _evaluate=crash)
     with pytest.raises(C.Refused, match="interrupted"):
         C.run(PREREG, pdir, _evaluate=_report(-0.04, 0.002))
+    # resuming the SAME registered look needs a written note, and the note is recorded (disclosed)
+    out = C.run(PREREG, pdir, _evaluate=_report(-0.04, 0.002),
+                resume_interrupted="killed by the resource guard while loading data; no statistic computed")
+    assert out["attempt"] == 2 and "resource guard" in out["interruption"]
+    assert len([r for r in REG.list_experiments() if "Confirm" in r["name"]]) == 1
+    with pytest.raises(C.Refused, match="one look only"):
+        C.run(PREREG, pdir, _evaluate=_report(-0.04, 0.002), resume_interrupted="again")
 
 
 def test_definition_drift_is_refused_before_anything_is_written(stores, tmp_path):

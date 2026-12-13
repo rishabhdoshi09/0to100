@@ -24,7 +24,11 @@ def _sha(path: Path) -> str:
     return hashlib.sha256(path.read_bytes()).hexdigest()
 
 
-def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _evaluate=None) -> dict:
+def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _evaluate=None,
+        resume_interrupted: str = "") -> dict:
+    """`resume_interrupted`: a written note (when, what interrupted it, that no statistic had been
+    computed). Allowed only for this pre-registration's own look that is RUNNING with no result; the
+    note and the attempt count are recorded in the result (disclosed). Never re-runs a finished look."""
     from research import registry
     from research import scientific_memory as SM
     from research.knowledge_ledger import gate as G
@@ -51,17 +55,24 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
               "preregistration_sha256": _sha(prereg_path), "freeze_commit": freeze_commit}
     criteria = {"confirmed": {"==": 1}}
     name = f"Confirm · {pre['id']}"
-    for row in registry.list_experiments():                      # this pre-registration's own look, any run
-        w = json.loads(row.get("data_window") or "{}")
-        if w.get("preregistration") == pre["id"]:
+    own = [row for row in registry.list_experiments()
+           if json.loads(row.get("data_window") or "{}").get("preregistration") == pre["id"]]
+    resumed = None
+    if own:
+        row = own[0]
+        if row.get("result") or row.get("status") != "RUNNING" or not resume_interrupted:
             raise Refused(f"look already spent or interrupted ({row['hypothesis_id']}, {row.get('status')}): "
-                          "one look only")
-    decision = G.check(proposal)
-    if not decision.allowed:
-        raise Refused(f"gate: {decision.code}: " + "; ".join(decision.reasons))
-    hid = registry.register_hypothesis(name, criteria, window, description=pre["hypothesis"],
-                                       code_hash=definition["definition_hash"])
-    registry.start_confirmatory(hid)
+                          "one look only" + ("" if row.get("result") else
+                                             "; an interrupted look resumes only with a disclosed note"))
+        hid, resumed = row["hypothesis_id"], resume_interrupted
+        decision = G.Decision(True, "RESUMED_REGISTERED_LOOK", [], [f"resumed: {resume_interrupted}"])
+    else:
+        decision = G.check(proposal)
+        if not decision.allowed:
+            raise Refused(f"gate: {decision.code}: " + "; ".join(decision.reasons))
+        hid = registry.register_hypothesis(name, criteria, window, description=pre["hypothesis"],
+                                           code_hash=definition["definition_hash"])
+        registry.start_confirmatory(hid)
     # ── only now is data read ─────────────────────────────────────────────────────────────────
     evaluate = _evaluate
     if evaluate is None:
@@ -83,7 +94,8 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                            "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
                            "mean_names_per_date": rep.get("mean_names_per_date"),
                            "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
-                           "gate": decision.code, "disclosures": decision.disclosures})
+                           "gate": decision.code, "disclosures": decision.disclosures,
+                           "attempt": 2 if resumed else 1, "interruption": resumed or None})
     out = registry.record_result(hid, metrics)
     statement = f"{pre['hypothesis']} (confirmatory, {first}..{last})"
     if confirmed:
