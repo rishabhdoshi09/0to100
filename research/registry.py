@@ -275,6 +275,23 @@ def record_historical_verdict(hypothesis_id_: str, metrics: dict, status: str) -
     return {"status": status, "changed": True}
 
 
+def start_confirmatory(hypothesis_id_: str) -> None:
+    """Mark a pre-registered CONFIRMATORY look as spent BEFORE its data is read: an interrupted run
+    can never be silently repeated (the row stays RUNNING until its result is recorded)."""
+    c = _conn()
+    try:
+        updated = c.execute(
+            """UPDATE experiments SET status='RUNNING'
+               WHERE hypothesis_id=? AND status='REGISTERED' AND result IS NULL
+               AND json_extract(data_window, '$.stage')='CONFIRMATORY'""", (hypothesis_id_,),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("Confirmatory look is unavailable to start (already started or spent)")
+        c.commit()
+    finally:
+        c.close()
+
+
 def start_discovery(hypothesis_id_: str) -> None:
     """Record a spent discovery slot before computation, including interrupted runs."""
     c = _conn()
