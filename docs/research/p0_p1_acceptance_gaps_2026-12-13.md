@@ -258,6 +258,42 @@ and 1 collection error in 8 files.
 
 All 8 learning suites pass.
 
-## CI
+## CI (gap 5)
 
-See the commit and the push record (filled after the workflows finish).
+**On this branch (`80c3864f`, `17e0ada1`):** CI (12 hermetic shards and the partition audit), Terminal UI, Host
+Migration Gate and the Dependency Advisory all pass.
+
+**Product Acceptance (real-data lane) cannot pass on this line by design:**
+- `operations/market_ops.py` installs the E3 egress guard, and `nse_web` is UNRESOLVED;
+- every official bhavcopy download in the runner is refused, so official history never becomes current ("Official NSE
+  history is stale and the data refresh did not become current");
+- the owner's D2 (12 Dec) covers private research on held archives, not new automated NSE collection.
+
+A longer readiness wait was tried (`17e0ada1`, 46 minutes), failed the same way, and was reverted (`6692ffb6`).
+
+**The sanctioned route is the labelled fixture lane** built by the cloud routine on `claude/cloud-20261208` (lease
+to 16 Dec). It runs the full product on deterministic synthetic history labelled FIXTURE: mechanics only, never
+evidence.
+
+**Combined check:** a separate check branch merges this branch with `claude/cloud-20261208` cleanly, with no
+conflicts. On that merged tree, under the Mac guard, the P0/P1 suites and the fixture-lane tests pass:
+- `test_acceptance_fixture` 15;
+- `test_paper_autonomy` 24;
+- `test_autonomy_closure` 13;
+- `test_intelligence_runtime` 18.
+
+The only local failures are `fastapi` missing from the guard's virtualenv. CI installs it. On the merged tree, CI first failed: `test_fintel_source_gate`. This line registered `dalalos_api` (`fe960688`),
+and the cloud branch's FinTel copy of the registry predates that. One integration commit adds the row (`29a9145f`).
+
+**Result on `claude/p0p1-cloud-merge-check-1797169958` @ `29a9145f`:** every workflow passes:
+- CI;
+- **Product Acceptance (fixture lane)**;
+- Terminal UI;
+- Host Migration Gate;
+- Dependency Vulnerability Advisory;
+- FinTel Source Gate.
+
+Only "Product Acceptance (real data)" is red, by its design: "D2 covers held-archive research only, not CI
+acquisition".
+
+**When the cloud lease ends (or on the owner's word), merge the two lines with that integration commit.**
