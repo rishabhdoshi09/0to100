@@ -21,6 +21,7 @@ from typing import Optional
 import numpy as np
 import pandas as pd
 import yfinance as yf
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 logger = logging.getLogger(__name__)
 

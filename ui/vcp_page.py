@@ -7,6 +7,7 @@ from __future__ import annotations
 from typing import Optional
 
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # ── Category colours / icons ──────────────────────────────────────────────────
 _CAT_COLOR = {

@@ -11,6 +11,7 @@ from typing import Any
 
 import pandas as pd
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # ── Theme ──────────────────────────────────────────────────────────────────────
 _CYAN   = "#00d4ff"

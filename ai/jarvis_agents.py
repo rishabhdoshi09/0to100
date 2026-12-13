@@ -23,6 +23,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from ai.agent_bus import AgentBus, AgentMessage
 from core.runtime_paths import logs_dir
 

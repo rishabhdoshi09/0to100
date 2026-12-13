@@ -121,6 +121,7 @@ def test_fixture_runtime_never_downloads(tmp_path):
 import json, sys, types
 from datetime import date
 calls = []
+import data   # loads the egress guard with the real requests before the fake replaces it
 fake = types.ModuleType("requests")
 def get(*a, **k):
     calls.append(a)
@@ -158,6 +159,7 @@ def test_fixture_runtime_never_downloads_index_archives(tmp_path):
 import json, sys, types
 from datetime import date
 calls = []
+import data   # loads the egress guard with the real requests before the fake replaces it
 fake = types.ModuleType("requests")
 def get(*a, **k):
     calls.append(a)

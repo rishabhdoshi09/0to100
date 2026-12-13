@@ -24,6 +24,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from research.intelligence.data.nse_calendar import (  # noqa: E402
     MANIFEST_PATH, VERIFIED_COMPLETE, load_manifest, weekday_holiday_digest)
 

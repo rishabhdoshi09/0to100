@@ -16,8 +16,10 @@ is guarded before any of its own code runs.
 
 This file shadows any other ``sitecustomize`` on the path, so it runs the next
 one afterwards (interpreter builds often ship their own).
-Not covered by design: ``python -I``/``-E``/``-S`` and children given an empty
-environment; network-capable entry points also call ``install()`` themselves.
+Not covered by this hook: ``python -I``/``-E``/``-S`` and children given an empty
+environment. Those are guarded once they import QuantTerm's ``data`` package, which
+installs the guard on import (13 Dec 2026), and network-capable entry points also call
+``install()`` themselves.
 """
 import os
 import sys

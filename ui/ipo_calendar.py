@@ -8,6 +8,7 @@ from typing import List, Optional
 
 import requests
 import streamlit as st
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 # ── NSE endpoints ─────────────────────────────────────────────────────────────
 _NSE_HOME     = "https://www.nseindia.com/"

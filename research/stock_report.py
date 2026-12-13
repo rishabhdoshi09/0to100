@@ -18,6 +18,7 @@ partial report, never an error. Sections:
   • context      — sector strength, market mood, market health
 """
 from __future__ import annotations
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 
 
 def _safe(fn, default=None):

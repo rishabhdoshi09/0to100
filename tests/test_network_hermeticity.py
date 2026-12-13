@@ -47,17 +47,19 @@ def test_dns_for_an_external_host_is_refused():
 
 def test_urllib_is_refused_the_same_way_on_every_machine():
     """Deterministic offline, not 'whatever error this network happens to give'."""
+    # A PERMITTED registry host: importing QuantTerm's data layer installs the egress guard in
+    # this process (13 Dec 2026), which refuses nse_web before this stub would see it.
     with pytest.raises(urllib.error.URLError, match="offline"):
-        urllib.request.urlopen("https://api.nseindia.com/", timeout=1)
-    assert any("nseindia" in row for row in network_policy.take_stubbed())
+        urllib.request.urlopen("https://api.upstox.com/", timeout=1)
+    assert any("api.upstox.com" in row for row in network_policy.take_stubbed())
 
 
 def test_requests_is_refused_with_the_exception_production_expects():
     """Production catches ConnectionError; the stub must not change that shape."""
     requests = pytest.importorskip("requests")
     with pytest.raises(requests.exceptions.ConnectionError, match="offline"):
-        requests.get("https://www.nseindia.com/api/marketStatus", timeout=1)
-    assert any("nseindia" in row for row in network_policy.take_stubbed())
+        requests.get("https://api.upstox.com/v2/market/status", timeout=1)   # permitted: see above
+    assert any("api.upstox.com" in row for row in network_policy.take_stubbed())
 
 
 def test_a_client_that_bypasses_the_stub_still_trips_the_guard():

@@ -7,7 +7,7 @@ no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESyQ3GXKARVvwiMCqKq3
-lease_expires_utc: 2026-12-13T11:30:00Z
+lease_expires_utc: 2026-12-13T13:45:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -90,6 +90,20 @@ Refresh the lease on every push.
   -> core/trading_signal.py); the stock-workspace XGBoost news lookup no longer uses OpenAI embeddings
   (news/keyword_match.py); tests/test_no_llm_native_path.py. Decision table and Upstox/Kite EOD verification
   recorded (proposals only; no source newly permitted).
+- T10 Entry points that reach a refused source through an import (found 13 Dec by a transitive import sweep; the
+  script-main sweep only saw literal URLs): `python -m scan.signal_backtest` and `python -m gauntlet.momentum` call
+  bhavcopy_store.build_store() unguarded; against a recording stub transport (no network) each sent 795
+  nsearchives.nseindia.com requests to the transport. 82 runnable modules had a refused source in their import
+  closure with no install. Fixed structurally: `data/__init__.py` installs the guard on import, and the 64 modules
+  outside `data` that name a refused source or import yfinance/curl_cffi import the `data` package at top level.
+  This also closes the T6 known gap (python -I/-E/-S and empty-env children are guarded once they import `data`).
+  Pinned by tests/test_egress_guard_on_import.py (python -I child, owner override, both reproduced mains under
+  QT_EGRESS_STRICT=1 with a loopback positive control, static rule + negative control); failing-first verified.
+  Two tests adjusted for the in-process guard: test_acceptance_fixture's fake `requests` is installed after
+  `import data`; test_network_hermeticity's harness-stub tests use a PERMITTED host (api.upstox.com) because
+  nse_web is now refused before the test stub. Under opt-in QT_EGRESS_STRICT=1 the RSS-fallback hermeticity test
+  is refused earlier (expected; CI does not set strict). Every commit touching these files changes the shadow
+  ledger's code identity for future checkouts; frozen ledgers are unaffected.
 - T5 Next unblocked work for scheduled sessions:
   a) DONE: the curl_cffi guard follows redirects itself and checks every hop.
   b) DONE: acceptance asserts the guard flags from the running stack (source_permissions.json evidence).

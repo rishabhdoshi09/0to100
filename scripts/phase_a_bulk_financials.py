@@ -14,6 +14,7 @@ from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlencode, urlsplit
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from core.atomic_io import atomic_write_text
 from core.live_volume import on_live_volume
 from core.runtime_paths import runtime_root

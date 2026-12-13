@@ -22,6 +22,7 @@ import pandas as pd
 import streamlit as st
 import yfinance as yf
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from paper_trading import init_db, open_position
 
 logger = logging.getLogger("devbloom.live_runner")

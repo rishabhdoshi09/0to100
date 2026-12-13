@@ -26,6 +26,7 @@ import pandas as pd
 # Add simplequant to path for cleaner imports
 sys.path.insert(0, str(Path(__file__).parent))
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from config import settings
 from logger import configure_logging, get_logger
 from core.runtime_paths import logs_path

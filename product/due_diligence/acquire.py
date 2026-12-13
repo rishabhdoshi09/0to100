@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any, Mapping, Sequence
 from urllib.parse import urljoin, urlparse
 
+from data import egress_guard as _egress_guard  # noqa: E402,F401  importing data installs the source-registry guard
 from product.due_diligence.extract import (
     extract_from_uploads,
     extract_guidance,
