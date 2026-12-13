@@ -12,8 +12,8 @@ Rules:
 - the reserved holdout is excluded at the source: no row dated on or after 2025-11-01 is written;
 - prices are split/bonus BACK-ADJUSTED with the panel's own applied factors (pre-ex prices / F,
   volume x F); dividends are NOT adjusted (disclosed in the manifest);
-- an entity's history is cut into separate series at an UNRESOLVED_ACTION or SUSPECT_UNEXPLAINED_MOVE
-  row: the earlier part becomes '<entity>~<n>', so an unexplained gap can never create a signal;
+- an entity's history is cut into separate series at an UNRESOLVED_ACTION, SUSPECT_UNEXPLAINED_MOVE or
+  PREV_CLOSE_MISMATCH row: the earlier part becomes '<entity>~<n>', so an unexplained gap can never create a signal;
 - every bar passes OHLC sanity (positive, low <= open/close <= high) or is quarantined and counted;
 - the benchmark is NIFTY 50 from the held NSE index archive (file-name date authoritative);
 - the manifest carries the panel's content hashes, the adjustment policy and the validation report.
@@ -28,7 +28,9 @@ from datetime import date
 from pathlib import Path
 
 HOLDOUT_START = "2025-11-01"
-BREAK_STATUSES = frozenset({"UNRESOLVED_ACTION", "SUSPECT_UNEXPLAINED_MOVE"})
+# PREV_CLOSE_MISMATCH: the official previous close disagrees with the last held close (often a resumption
+# after a long suspension, possibly an unrecorded action) - a discontinuity, so the series is cut there too.
+BREAK_STATUSES = frozenset({"UNRESOLVED_ACTION", "SUSPECT_UNEXPLAINED_MOVE", "PREV_CLOSE_MISMATCH"})
 SERIES_RANK = {"EQ": 0, "BE": 1, "BZ": 2}
 
 
