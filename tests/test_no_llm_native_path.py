@@ -38,6 +38,9 @@ CANONICAL_ENTRIES = (
     "research.auto_research.evidence_verifier", "research.knowledge_ledger.gate", "research.knowledge_ledger.ingest",
     "research.native_discovery.engine", "research.native_discovery.search", "research.native_discovery.confirm",
     "research.intelligence.data.research_snapshot",
+    # the prospective half (14 Dec): the shadow research ledgers the research supervisor runs, incl. v5's lanes
+    "research.prospective.shadow_research", "research.prospective.shadow_research_v4",
+    "research.prospective.shadow_research_v5", "research.prospective.ops_supervisor",
 )
 
 LLM_PACKAGES = ("llm", "ai", "agents")
