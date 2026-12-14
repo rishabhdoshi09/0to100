@@ -2,12 +2,12 @@
 
 Read by every session of the scheduled task "QuantTerm cloud cycle 2". Window: 2026-12-12 20:55 IST to
 2026-12-16 21:00 IST. Branch: `claude/cloud-20261208`. Live trading HARD-LOCKED. No deploy, no purchase,
-no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in CI). No fabricated results.
+no restricted data (D2, per the owner on 14 Dec: held-archive research only; `nse_web` is never allowed, not even in CI; `corrections_2026-12-14.md` C3). No fabricated results.
 
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESySretYJg9F6FKgfSbz (owner directive 14 Dec: prospective lanes for the four native leads)
-lease_expires_utc: 2026-12-14T06:00:00Z
+lease_expires_utc: 2026-12-14T07:00:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -237,3 +237,10 @@ Refresh the lease on every push.
   Migration Gate 49123990541, Dependency Advisory 49123990522, FinTel Source Gate (browser) 49123990596); real data
   49123990504 BLOCKED_NO_PERMITTED_EOD_SOURCE as designed (log checked). Recorded handover: READY. No new owner relay
   comments on #333 (newest still 7486802573). Lease released; no further work on this branch until handover: MERGED.
+- 2026-12-14 ~08:30-10:30 IST (interactive, session_01JGESySretYJg9F6FKgfSbz, owner directive 14 Dec): merged
+  claude/p0-canonical-20261213 (07121d70). Registered spec v5 (`research/prospective/shadow_research_v5.py`,
+  spec f95ef644…; `prospective_native_leads_v5_2026-12-14.md`): prospective lanes N1 MAX (avoid), N2 overnight
+  (avoid), N3 delivery (DATA_UNAVAILABLE: no permitted prospective source), N4 reversal, vs plain 12-1 momentum,
+  beta-matched and equal-weight baskets at 45.6 bp; checkpoints 12/24/36/48; daily interim report; checkpoint
+  verdicts feed native discovery learning. Owner corrections C1-C3 recorded (`corrections_2026-12-14.md`) with
+  errata banners. Activation on the host needs "approve research v5". Nothing deployed.

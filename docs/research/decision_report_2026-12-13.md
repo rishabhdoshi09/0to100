@@ -10,6 +10,8 @@
 Every job ran its frozen command; no threshold, period or rule was changed. Live trading stayed locked. The store
 repair was planned, not applied. No new experiment was started.
 
+> **Errata, 14 Dec 2026 (owner):** momentum is promising, not a confirmed profitable edge (C1). The 2010–2013 panel is neither admissible nor unseen for momentum (C2), so §10's sample and §12 P4's first confirmatory use are withdrawn; momentum's fresh sample is forward-only, after its own freeze. D2 permits held-archive research only (C3). See `corrections_2026-12-14.md`. The text below is unchanged.
+
 **Verdict: we are closer in knowledge, not in profitability.** The setups, the learner and the eight
 cross-sectional formulas all failed their pre-registered tests. The only demonstrated return source is still
 market exposure. One family, momentum, keeps showing a weak positive sign that no single test has confirmed.

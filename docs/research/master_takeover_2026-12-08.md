@@ -1,5 +1,7 @@
 # Master takeover work package: economic validation and multi-agent integration (8 Dec 2026)
 
+> **Errata, 14 Dec 2026 (owner):** D2 is no longer pending. It permits private research on the held NSE archives and does not permit automated NSE collection, including in CI (C3). Momentum is promising, not a confirmed edge (C1). See `corrections_2026-12-14.md`. The text below is unchanged.
+
 **Statuses:**
 - **VERIFIED:** reproduced or read here, with evidence.
 - **FAILED:** tested, and does not meet the bar.
