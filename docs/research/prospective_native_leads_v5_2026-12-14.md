@@ -15,7 +15,7 @@ treating interim performance as confirmation.
 | Spec SHA-256 | `f95ef6445d326b5a0b4079f2005fc144f12fc82c0e9fc3e5df48fa313a69c2c3` |
 | Code identity | SHA-256 over the module's full import closure, recorded in the ledger's `SPEC.json` from the frozen host checkout at the first on-time prediction |
 | Definitions | `research/native_discovery/primitives.py`, the bytes frozen for discovery (`be889f08…`), with each primitive's engine definition hash |
-| Tests | `tests/test_shadow_research_v5.py` (13), including an end-to-end run on the collector's own store pipeline |
+| Tests | `tests/test_shadow_research_v5.py` (14), including end-to-end runs on the collector's own store pipeline; `tests/test_ops_supervisor.py` (automatic daily report) |
 
 ## Lanes
 
@@ -87,19 +87,38 @@ and never changes capital or limits.**
 **Power, stated honestly.** At discovery-sized effects, a long-only top-5 book may well end INCONCLUSIVE. That is
 a valid result, not a failure of the method.
 
-## Daily operations (interim, never confirmation)
+## Daily operations (interim, never confirmation): generated automatically
 
-`python -m research.prospective.shadow_research_v5 daily-report --collector-root … --out-root …` writes
-`reports/<date>.json` in the ledger root (private, host only). Per lane, it reports:
-- today's prediction status, eligible and scored names, book size, and the avoided count;
-- next-open simulated fills for the last five predictions (filled / `NO_ENTRY`);
-- scored formations and skips by reason;
-- compounded net equity and maximum drawdown for the lane book, plain momentum and the overlay;
-- interim mean paired difference, rank IC and incremental IC;
-- per formation, dropped-vs-replacement outcomes.
+**Automation.** The research supervisor runs v5 as an extra ledger with `"report": true`.
+- After each session's on-time prediction, it runs the ledger's own `daily-report` from the same frozen,
+  identity-checked checkout, once per session.
+- The report is written to `shadow-research-v5/reports/<session>.json` and `.md` on the host.
+- The alert channel gets one line saying where the report is. **Stock names and prices never leave the host.**
+- A moved or dirty checkout refuses the report as it refuses the ledger.
 
-Every report is labelled *"OPERATIONAL INTERIM RESULTS - not statistical confirmation"*. The status it shows is
-the registered one, which moves only at checkpoints.
+**What it shows, per lane:**
+- **Today's picks:** stock name and ISIN; the primitive's value; rank among the scored names; momentum
+  percentile; and the selection reason in words. Also the plain 12-1 momentum benchmark book. For AVOID
+  lanes, the overlay rule, the momentum names it dropped with their values, and what replaced them.
+- **The open formation:**
+  - the entry session;
+  - each name's simulated entry price (the entry session's open from the collector's bars);
+  - its fill (`FILLED`, `NO_ENTRY`, other refusals, or awaiting confirmation);
+  - a corporate-action-aware gross mark to the latest close;
+  - unrealised gross for the lane book, plain momentum, the overlay and the eligible basket.
+- **Completed formations:**
+  - per-name exit status and gross;
+  - net ₹ on ₹10k slots;
+  - refusals, with the registered worst-gross rule named;
+  - book net %, plain momentum net %, and the differences vs momentum, vs the basket and vs beta-matched.
+- **Portfolio:** scored formations; realised net ₹ for the lane and for plain momentum; compounded curves and
+  maximum drawdown; mean difference vs momentum; mean rank IC and incremental IC; the next checkpoint.
+
+Every report carries the label *"OPERATIONAL INTERIM RESULTS - experimental shadow research, not statistical
+confirmation and not a recommendation ... No authority"*.
+- When too few names have 12-1 history, the momentum benchmark is reported unavailable and that formation is
+  not scored. It is never invented.
+- N3 shows `DATA_UNAVAILABLE` with its reason every session.
 
 ## Learning (native, no LLM)
 
@@ -111,7 +130,11 @@ Interim statuses teach nothing and are never recorded. The posterior then orders
 of information), so QuantTerm's own prospective results steer what it tests next. `tests/test_no_llm_native_path.py`
 now covers v3, v4, v5 and the research supervisor.
 
-## Activation (host; needs the owner's word, as v4 did: "approve research v5")
+## Activation (host): APPROVED by the owner on 14 Dec, subject to all six required CI workflows passing
+
+Owner's words: *"Approve research v5, subject to all six required CI workflows passing ... This approval is
+strictly for experimental shadow research activation. It does not authorize production deployment, capital
+allocation changes or live trading."*
 
 Nothing runs until a frozen checkout is added to the research supervisor as an extra ledger:
 
@@ -120,11 +143,14 @@ V5=/Users/apple/QuantTermResearch/code-research-v5-<sha>; git -C /Users/apple/0t
 (cd $V5 && PYTHONPATH=$V5 $PY -c "from research.prospective import shadow_research_v5 as V; print(V.code_sha256(), V.spec_sha256())")
 # add to the supervisor's extra ledgers (as v4):
 #   {"name": "v5", "module": "research.prospective.shadow_research_v5",
-#    "root": "/Users/apple/QuantTermResearch/shadow-research-v5", "code": "$V5", "store_arg": true,
+#    "root": "/Users/apple/QuantTermResearch/shadow-research-v5", "code": "$V5", "store_arg": true, "report": true,
 #    "expected": {"git_head": "<sha>", "code_sha256": "<printed>", "spec_sha256": "f95ef644…"}}
-# evening, after the collector's freeze: daily operations
-(cd $V5 && PYTHONPATH=$V5 $PY -m research.prospective.shadow_research_v5 daily-report \
-   --collector-root /Users/apple/QuantTermResearch/prospective-upstox --out-root /Users/apple/QuantTermResearch/shadow-research-v5)
+# the supervisor must itself run from a checkout that contains this commit (it gained the "report" flag):
+#   re-pin its frozen checkout to <sha> the same way, then one dry tick:
+#   PYTHONPATH=$PWD $PY -m research.prospective.ops_supervisor tick --state-root $ST --dry-run
+# manual report, if ever needed:
+#   (cd $V5 && PYTHONPATH=$V5 $PY -m research.prospective.shadow_research_v5 daily-report \
+#      --collector-root <collector> --out-root <shadow-research-v5> --store-root <collector>)
 ```
 
 **Sessions before activation are not predicted.** They are lost forward data, not backfilled. Activation adds no

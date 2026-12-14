@@ -220,13 +220,28 @@ def test_curve_and_drawdown():
 def test_daily_report_is_operational_and_labelled_interim(tmp_path, monkeypatch):
     assert V.daily_report(tmp_path / "c", tmp_path / "none")["status"] == "NOT_REGISTERED"
     c, starts = _book_run(tmp_path, monkeypatch, k=3)
+    monkeypatch.setattr(V, "session_calendar", lambda root: _sessions()[:40])
     rep = V.daily_report(c, tmp_path / "v5", today="2027-01-20")
-    assert "not statistical confirmation" in rep["label"]
+    assert "not statistical confirmation" in rep["label"] and "No authority" in rep["label"]
     n1 = rep["lanes"]["N1_max_avoid"]
-    assert n1["status_registered"] == "COLLECTING" and n1["today"]["avoided"] == 8
-    assert n1["recent_fills_next_open"]["filled"] == 15 and n1["interim"]["scored_formations"] == 3
-    assert rep["lanes"]["N3_delivery_long"]["today"]["prediction"] == "DATA_UNAVAILABLE"
-    assert (tmp_path / "v5" / "reports" / "2027-01-20.json").exists()
+    assert n1["status_registered"] == "COLLECTING"
+    t = n1["today"]
+    assert [p["symbol"] for p in t["picks"]] and all(p["symbol"].startswith("S") for p in t["picks"])
+    assert all("max5_of_21 =" in p["reason"] and p["rank"] <= 5 for p in t["picks"])
+    assert t["overlay"]["avoided_count"] == 8 and len(t["overlay"]["book"]) == 5
+    assert len(t["benchmark_B1_mom_12_1"]) == 5
+    done = n1["completed_formations"]
+    assert len(done) == 3 and all(f["scored_in_evaluation"] for f in done)
+    assert all(p["fill"] == "FILLED" for f in done for p in f["positions"])
+    f0 = done[0]
+    assert f0["book_net_rupees"] == pytest.approx(5 * 10000 * (f0["book_net_pct"] / 100), abs=0.05)
+    assert {"vs_B1_pct", "vs_basket_pct", "vs_beta_matched_pct", "overlay_vs_B1_pct"} <= set(f0)
+    P = n1["portfolio"]
+    assert P["scored_formations"] == 3 and P["next_checkpoint"] == 12 and P["capital_per_formation_rupees"] == 50000
+    n3 = rep["lanes"]["N3_delivery_long"]
+    assert n3["today"]["prediction"] == "DATA_UNAVAILABLE" and "no delivery data" in n3["today"]["reason"]
+    md = (tmp_path / "v5" / "reports" / "2027-01-20.md").read_text()
+    assert "not statistical confirmation" in md and "N3_delivery_long" in md and "DATA_UNAVAILABLE" in md
 
 
 def test_learning_records_checkpoint_verdicts_only_and_once(tmp_path, monkeypatch):
@@ -270,3 +285,43 @@ def test_end_to_end_on_the_collector_store_pipeline(tmp_path, monkeypatch):
     st = rep["statuses"][last]
     assert st["N3_delivery_long"] == "DATA_UNAVAILABLE"
     assert st["N1_max_avoid"] == st["N2_overnight_avoid"] == st["N4_reversal_long"] == "PREDICTED"
+
+
+def test_daily_report_on_the_real_store_shows_names_entry_prices_fills_and_marks(tmp_path, monkeypatch):
+    """A formation predicted on time (before its outcomes existed), then entered and confirmed: the report
+    carries real fixture names, the entry session's open as the simulated entry price, the fill, and a
+    corporate-action-aware mark to the latest close."""
+    import shutil
+    from tests import test_prospective_upstox as TU
+    monkeypatch.setattr(TU.X, "SEED_DAYS", 125)
+    monkeypatch.setattr(TU.c, "HttpSource", lambda *a, **k: (_ for _ in ()).throw(AssertionError("NSE contacted")))
+    clock = TU.Clock()
+    root, _ = TU.setup(tmp_path, clock)
+    TU.run(root, TU.PROSPECTIVE, clock)
+    s = max(p.name for p in (root / "outcomes").iterdir())             # the latest session with a matured h01
+    cal = [str(d) for d in TU.X.UpstoxStore(root).sessions()]
+    entry, held = cal[cal.index(s) + 1], len([d for d in cal if d > s])
+    saved = tmp_path / "saved-outcomes"
+    shutil.move(str(root / "outcomes" / s), str(saved))                # as it was when the prediction was made
+    monkeypatch.setitem(V.SPEC, "first_session", s)
+    assert V.run(root, tmp_path / "v5", store_root=root, now=clock.t)["written"][0] == s
+    shutil.move(str(saved), str(root / "outcomes" / s))                # the next sessions then matured h01
+    rep = V.daily_report(root, tmp_path / "v5", store_root=root)
+    o = rep["lanes"]["N4_reversal_long"]["open_formation"]
+    assert o["formed"] == s and o["entry_session"] == entry and o["sessions_held"] == held
+    freeze = json.loads((root / "freezes" / f"{s}.json").read_text())
+    sym = {r["isin"]: r["symbol"] for r in freeze["rows"]}
+    from datetime import date as _d
+    bars = TU.X.UpstoxStore(root).bars(_d.fromisoformat(entry)).set_index("isin")
+    for p in o["positions"]:
+        assert p["symbol"] == sym[p["isin"]] and p["fill"] == "FILLED"
+        assert p["simulated_entry_price"] == pytest.approx(float(bars.loc[p["isin"], "open"]))
+        assert p["mark_gross_to_date"] is not None
+    assert o["unrealised_gross_pct"]["lane"] is not None and o["unrealised_gross_pct"]["eligible_basket"] is not None
+    # the fixture seeds ~85 sessions: too little for 12-1 momentum, so the benchmark is reported unavailable,
+    # never invented, and such a formation is never scored
+    t = rep["lanes"]["N4_reversal_long"]["today"]
+    assert t["benchmark_B1_mom_12_1"] == [] and "unavailable" in t["benchmark_note"]
+    assert o["unrealised_gross_pct"]["B1_mom_12_1"] is None
+    md = (tmp_path / "v5" / "reports" / f"{rep['as_of']}.md").read_text()
+    assert o["positions"][0]["symbol"] in md and "Open formation" in md

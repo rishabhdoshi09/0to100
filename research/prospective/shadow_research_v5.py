@@ -314,6 +314,8 @@ def _formation(pred: dict, lid: str, res: dict, freeze: dict) -> dict | None:
     book = list(m["book"])
     g, missing = v3._book_gross(book, gross, worst)
     b1 = list(pred["baseline_book_B1"])
+    if len(b1) < SPEC["top_k"]:
+        return None                       # no plain-momentum comparison possible (12-1 history too short)
     g_b1, _ = v3._book_gross(b1, gross, worst)
     beta = float(feats["beta_60"].reindex(book).mean()) if "beta_60" in feats else float("nan")
     status = {r["isin"]: r.get("status") for r in res["rows"]}
@@ -418,7 +420,7 @@ def _scored(croot: Path, oroot: Path, lid: str, h: int) -> tuple[list, dict]:
         freeze = json.loads((croot / "freezes" / f"{session}.json").read_bytes())
         row = _formation(pred, lid, res, freeze)
         if row is None:
-            skipped["no_basket"] += 1
+            skipped["no_basket"] += 1               # no basket, < 10 outcomes, or no momentum benchmark
             continue
         last_end = res["window"][-1]
         per.append(row)
@@ -454,63 +456,303 @@ def evaluate(collector_root, out_root) -> dict:
 
 
 # -------------------------------------------------------------- daily report --
-def daily_report(collector_root, out_root, *, today: str | None = None) -> dict:
-    """Operational, per session: opportunities, books, avoided names, simulated fills, interim returns and
-    drawdown. NOT statistical confirmation: the status shown is the registered one, which moves only at
-    checkpoints."""
+REPORT_LABEL = ("OPERATIONAL INTERIM RESULTS - experimental shadow research, not statistical confirmation and not a "
+                "recommendation. Statuses change only at the registered checkpoints (12, 24, 36, 48 formations). "
+                "No authority: nothing here is a BUY, a validated recommendation or an allocation")
+
+
+def _lane_reason(lane: dict, raw: float, rank: int, n: int) -> str:
+    what = {"max5_of_21": "mean of the 5 largest daily returns in 21 sessions",
+            "overnight_mean_21": "mean overnight (close to next open) return over 21 sessions",
+            "delivery_z_60": "delivery-share z-score vs the prior 60 sessions",
+            "reversal_5": "minus the 5-session log return"}[lane["primitive"]]
+    side = "lowest" if lane["direction"] < 0 else "highest"
+    return (f"{lane['primitive']} = {raw:+.4f} ({what}); rank {rank} of {n} by the signed score, i.e. among the 5 "
+            f"{side} values of the eligible names")
+
+
+def _ops_chain(preds: list[dict], lid: str, sessions: list[str]) -> list[dict]:
+    """The operational formation chain: same non-overlap rule as the evaluation (a new formation starts only after
+    the previous one's 10-session window has ended), built from predictions and the store's session calendar."""
+    chain, last_end = [], ""
+    for p in preds:
+        s = p["freeze_session"]
+        if p["lanes"].get(lid, {}).get("status") != "PREDICTED" or s <= last_end:
+            continue
+        after = [x for x in sessions if x > s][:HORIZON]
+        end = after[-1] if len(after) == HORIZON else "9999-12-31"
+        chain.append({"prediction": p, "window": after, "complete": len(after) == HORIZON})
+        last_end = end
+    return chain
+
+
+def _marks(wide: dict, names: list, entry: str) -> dict:
+    """Corporate-action-aware gross return to date from the entry OPEN: (1 + intraday on the entry session) x
+    product of (1 + ret) afterwards, from the collector's own return pipeline. None when unknown."""
+    out = {}
+    if not wide or "ret" not in wide or pd.Timestamp(entry) not in wide["ret"].index:
+        return {i: None for i in names}
+    ret, intra = wide["ret"], wide["intraday"]
+    e = pd.Timestamp(entry)
+    for i in names:
+        if i not in ret.columns or not np.isfinite(intra.loc[e, i]):
+            out[i] = None
+            continue
+        path = ret.loc[ret.index > e, i]
+        out[i] = None if path.isna().any() else float((1 + intra.loc[e, i]) * float((1 + path).prod()) - 1)
+    return out
+
+
+def _rupees(gross: float | None, slots: int) -> float | None:
+    if gross is None:
+        return None
+    return round(slots * SPEC["slot_rupees"] * (gross - SPEC["round_trip_cost"]), 2)
+
+
+def session_calendar(store_root) -> list[str]:
+    """The collector's receipted sessions (the calendar the formation windows are counted on)."""
+    from research.prospective import upstox_collector as X
+    return [str(s) for s in X.UpstoxStore(Path(store_root)).sessions()]
+
+
+def daily_report(collector_root, out_root, *, store_root=None, today: str | None = None) -> dict:
+    """Operational daily report (private, host only): per lane, today's picks with names and selection reasoning,
+    the avoid filter's drops, the open formation's next-open entry prices, fills, refusals and marks, completed
+    formations with Rs P&L on Rs 10k slots, and the comparisons against plain 12-1 momentum, the eligible basket
+    and the beta-matched basket. Interim, never confirmation; the registered status moves only at checkpoints."""
+    from research.prospective import upstox_collector as X
     croot, oroot = Path(collector_root), Path(out_root)
+    sroot = Path(store_root) if store_root is not None else croot
     if not (oroot / "SPEC.json").exists():
         return {"schema": SPEC["schema"] + "/daily-report", "status": "NOT_REGISTERED",
                 "note": "no prediction has been made yet; registration happens at the first on-time prediction"}
-    preds = sorted((oroot / "predictions").glob("*.json"))
-    latest = json.loads(preds[-1].read_text()) if preds else None
+    preds = [json.loads(p.read_text()) for p in sorted((oroot / "predictions").glob("*.json"))]
+    latest = preds[-1] if preds else None
     ev = evaluate(croot, oroot)
+    store = X.UpstoxStore(sroot)
+    sessions = session_calendar(sroot)
+    last_session = sessions[-1] if sessions else None
+    freezes = {}
+
+    def freeze_of(s):
+        if s not in freezes:
+            freezes[s] = json.loads((croot / "freezes" / f"{s}.json").read_bytes())
+        return freezes[s]
+
+    def symbols(s):
+        return {r["isin"]: r.get("symbol") or r["isin"] for r in freeze_of(s)["rows"]}
+
+    def entry_opens(entry):
+        try:
+            b = store.bars(date.fromisoformat(entry))
+            return {r.isin: float(r.open) for r in b.itertuples() if pd.notna(r.open)}
+        except (OSError, KeyError, ValueError):          # no bars for that session yet
+            return {}
+
     lanes = {}
     for lid, lane in SPEC["lanes"].items():
         e = ev["lanes"][lid]
-        today_lane = (latest or {}).get("lanes", {}).get(lid, {})
-        fills = {"filled": 0, "no_entry": 0, "book": 0}
-        for pf in preds[-5:]:                                     # the last five predictions' next-open fills
-            p = json.loads(pf.read_text())
-            h1 = croot / "outcomes" / p["freeze_session"] / "h01.json"
-            if p["lanes"].get(lid, {}).get("status") == "PREDICTED" and h1.exists():
-                st = {r["isin"]: r.get("status") for r in json.loads(h1.read_text())["rows"]}
-                for i in p["lanes"][lid]["book"]:
-                    fills["book"] += 1
-                    if st.get(i) == "NO_ENTRY":
-                        fills["no_entry"] += 1
-                    elif st.get(i) is not None:
-                        fills["filled"] += 1
+        rep = {"role": lane["role"], "primitive": lane["primitive"], "data": lane["data"],
+               "status_registered": e["status"]}
+        # -- today's prediction: names and reasoning
+        if latest is not None:
+            m = latest["lanes"].get(lid, {})
+            s = latest["freeze_session"]
+            today_rep = {"session": s, "enter_at": "next session open", "prediction": m.get("status"),
+                         "eligible": latest.get("eligible"), "scored": m.get("scored", 0)}
+            if m.get("status") == "PREDICTED":
+                sym = symbols(s)
+                score = pd.Series({r["isin"]: r["score"] for r in m["rows"]}, dtype="float64")
+                order = _top(score, len(score))
+                rank = {i: k + 1 for k, i in enumerate(order)}
+                mom = _momentum(freeze_of(s))
+                mom_pct = (mom.rank(pct=True) * 100).round(1)
+                today_rep["picks"] = [{"symbol": sym.get(i, i), "isin": i,
+                                       "value": round(lane["direction"] * float(score[i]), 6),
+                                       "rank": rank[i], "of": len(score),
+                                       "momentum_percentile": float(mom_pct.get(i, np.nan)) if i in mom_pct else None,
+                                       "reason": _lane_reason(lane, lane["direction"] * float(score[i]), rank[i],
+                                                              len(score))}
+                                      for i in sorted(m["book"], key=lambda x: rank[x])]
+                b1 = list(latest["baseline_book_B1"])
+                if len(b1) < SPEC["top_k"]:
+                    today_rep["benchmark_note"] = ("plain 12-1 momentum unavailable: too few names with 12-1 "
+                                                   "history; this formation cannot be compared or scored")
+                today_rep["benchmark_B1_mom_12_1"] = [{"symbol": sym.get(i, i), "isin": i,
+                                                       "mom_12_1": float(mom[i]) if i in mom else None} for i in b1]
+                if lane["role"] == "AVOID":
+                    cut = score.quantile(SPEC["avoid_quantile"])
+                    avoided = set(m.get("avoided") or [])
+                    today_rep["overlay"] = {
+                        "rule": f"plain 12-1 momentum top 5 among names outside the worst "
+                                f"{int(SPEC['avoid_quantile'] * 100)}% by the signed score "
+                                f"({lane['primitive']} above {lane['direction'] * cut:+.4f} is avoided)",
+                        "avoided_count": len(avoided),
+                        "book": [sym.get(i, i) for i in m["overlay_book"]],
+                        "dropped_from_momentum": [{"symbol": sym.get(i, i), "isin": i,
+                                                   "value": round(lane["direction"] * float(score[i]), 6),
+                                                   "reason": f"{lane['primitive']} {lane['direction'] * float(score[i]):+.4f}"
+                                                             f" is in the avoided worst quintile"}
+                                                  for i in b1 if i in avoided],
+                        "added_instead": [sym.get(i, i) for i in m["overlay_book"] if i not in b1]}
+            else:
+                today_rep["reason"] = (lane["data"] if m.get("status") == DATA_UNAVAILABLE else
+                                       "fewer than half the eligible names have the feature: nothing predicted, "
+                                       "nothing imputed")
+            rep["today"] = today_rep
+        # -- the operational chain: the open formation and completed ones
+        chain = _ops_chain(preds, lid, sessions)
+        open_f, done = [], []
+        for f in chain:
+            p, s = f["prediction"], f["prediction"]["freeze_session"]
+            sym = symbols(s)
+            m = p["lanes"][lid]
+            books = {"lane": list(m["book"]), "B1_mom_12_1": list(p["baseline_book_B1"])}
+            if "overlay_book" in m:
+                books["overlay"] = list(m["overlay_book"])
+            entry = f["window"][0] if f["window"] else None
+            opens = entry_opens(entry) if entry else {}
+            h1f = croot / "outcomes" / s / "h01.json"
+            h1 = {r["isin"]: r.get("status") for r in json.loads(h1f.read_text())["rows"]} if h1f.exists() else {}
+            positions = []
+            for i in books["lane"]:
+                st = h1.get(i) or ("PENDING_ENTRY" if entry is None or entry not in sessions else "AWAITING_CONFIRMATION")
+                positions.append({"symbol": sym.get(i, i), "isin": i, "entry_session": entry,
+                                  "simulated_entry_price": opens.get(i), "fill": "FILLED" if st == "OK" else st})
+            hf = croot / "outcomes" / s / f"h{HORIZON:02d}.json"
+            if f["complete"] and hf.exists():
+                res = json.loads(hf.read_text())
+                gross = {r["isin"]: r.get("gross") for r in res["rows"]}
+                stat = {r["isin"]: r.get("status") for r in res["rows"]}
+                for pos in positions:
+                    g = gross.get(pos["isin"])
+                    pos.update({"exit_status": stat.get(pos["isin"]), "gross": g,
+                                "net_rupees": _rupees(g, 1) if g is not None else None,
+                                "refusal": None if stat.get(pos["isin"]) == "OK" else
+                                "no usable outcome: scored at the formation's worst gross (registered rule)"})
+                row = next((r for r in e["formations"] if r["session"] == s), None)
+                done.append({"formed": s, "window": [f["window"][0], f["window"][-1]], "positions": positions,
+                             "scored_in_evaluation": row is not None,
+                             **({"book_net_pct": round(100 * row["book_net"], 3),
+                                 "book_net_rupees": _rupees(row["book_gross"], len(books["lane"])),
+                                 "B1_net_pct": round(100 * row["b1_net"], 3),
+                                 "vs_B1_pct": round(100 * row["vs_b1_net"], 3),
+                                 "vs_basket_pct": round(100 * row["equal_weight_net_excess"], 3),
+                                 "vs_beta_matched_pct": None if row["exposure_matched_net_excess"] is None else
+                                 round(100 * row["exposure_matched_net_excess"], 3),
+                                 **({"overlay_net_pct": round(100 * row["overlay"]["net"], 3),
+                                     "overlay_vs_B1_pct": round(100 * row["overlay"]["vs_b1_net"], 3)}
+                                    if "overlay" in row else {})} if row else
+                                {"note": "matured but not admissible for scoring (see skipped counts)"})})
+            else:
+                marks_at = last_session if (entry and last_session and entry <= last_session) else None
+                marks = {}
+                if marks_at:
+                    all_names = sorted({*books["lane"], *books["B1_mom_12_1"], *books.get("overlay", []),
+                                        *[r["isin"] for r in freeze_of(s)["rows"] if r.get("eligible")]})
+                    marks = _marks(wide_frames(sroot, marks_at, all_names), all_names, entry)
+                for pos in positions:
+                    pos["mark_gross_to_date"] = marks.get(pos["isin"])
+
+                def book_mark(names):
+                    v = [marks.get(i) for i in names]
+                    return None if not v or any(x is None for x in v) else round(100 * float(np.mean(v)), 3)
+                elig = [r["isin"] for r in freeze_of(s)["rows"] if r.get("eligible")]
+                basket = [marks.get(i) for i in elig if marks.get(i) is not None]
+                open_f.append({"formed": s, "entry_session": entry,
+                               "sessions_held": len([x for x in f["window"] if x <= (last_session or "")]),
+                               "of": HORIZON, "marked_at": marks_at, "positions": positions,
+                               "unrealised_gross_pct": {k: book_mark(v) for k, v in books.items()} |
+                               {"eligible_basket": round(100 * float(np.mean(basket)), 3) if basket else None},
+                               "note": "gross mark to the latest close (corporate-action aware), before the exit "
+                                       "cost; the registered result is the official exit close of session 10"})
         per = e["formations"]
-        lanes[lid] = {
-            "role": lane["role"], "status_registered": e["status"],
-            "today": {"session": (latest or {}).get("freeze_session"), "prediction": today_lane.get("status"),
-                      "eligible": (latest or {}).get("eligible"), "scored": today_lane.get("scored", 0),
-                      "book_size": len(today_lane.get("book") or []),
-                      "avoided": len(today_lane.get("avoided") or []) if lane["role"] == "AVOID" else None},
-            "recent_fills_next_open": fills,
-            "interim": {"scored_formations": len(per), "skipped": e["skipped"], "curves": e["curves"],
-                        "mean_vs_b1_net": float(np.mean([r["vs_b1_net"] for r in per])) if per else None,
-                        "mean_rank_ic": float(np.mean([r["rank_ic"] for r in per if r["rank_ic"] is not None]))
-                        if any(r["rank_ic"] is not None for r in per) else None,
-                        "mean_incremental_ic": float(np.mean([r["incremental_ic"] for r in per
-                                                              if r["incremental_ic"] is not None]))
-                        if any(r["incremental_ic"] is not None for r in per) else None,
-                        "overlay_dropped_vs_replacement": [
-                            {"session": r["session"], "dropped_mean_gross": r["overlay"]["dropped_mean_gross"],
-                             "replacement_mean_gross": r["overlay"]["replacement_mean_gross"]}
-                            for r in per if "overlay" in r and r["overlay"]["dropped"]]},
-        }
-    rep = {"schema": SPEC["schema"] + "/daily-report", "spec_sha256": spec_sha256(),
-           "as_of": today or datetime.now(timezone.utc).date().isoformat(),
-           "label": "OPERATIONAL INTERIM RESULTS - not statistical confirmation; statuses change only at the "
-                    "registered checkpoints (12, 24, 36, 48 formations); no authority",
-           "lanes": lanes}
+        rep["open_formation"] = open_f[-1] if open_f else None
+        rep["completed_formations"] = done
+        rep["portfolio"] = {
+            "capital_per_formation_rupees": SPEC["top_k"] * SPEC["slot_rupees"],
+            "scored_formations": len(per), "skipped": e["skipped"],
+            "realised_net_rupees": round(sum(_rupees(r["book_gross"], SPEC["top_k"]) for r in per), 2) if per else 0.0,
+            "B1_realised_net_rupees": round(sum(_rupees(r["b1_gross"], SPEC["top_k"]) for r in per), 2) if per else 0.0,
+            "curves": e["curves"],
+            "mean_vs_B1_pct": round(100 * float(np.mean([r["vs_b1_net"] for r in per])), 3) if per else None,
+            "mean_rank_ic": float(np.mean([r["rank_ic"] for r in per if r["rank_ic"] is not None]))
+            if any(r["rank_ic"] is not None for r in per) else None,
+            "mean_incremental_ic": float(np.mean([r["incremental_ic"] for r in per if r["incremental_ic"] is not None]))
+            if any(r["incremental_ic"] is not None for r in per) else None,
+            "next_checkpoint": next((c for c in SPEC["checkpoints"] if c > len(per)), None)}
+        lanes[lid] = rep
+    out = {"schema": SPEC["schema"] + "/daily-report", "spec_sha256": spec_sha256(),
+           "as_of": today or (last_session or datetime.now(timezone.utc).date().isoformat()),
+           "label": REPORT_LABEL, "lanes": lanes}
     from core.atomic_io import atomic_write_text
     (oroot / "reports").mkdir(exist_ok=True)
-    atomic_write_text(oroot / "reports" / f"{rep['as_of']}.json", json.dumps(rep, indent=1, sort_keys=True,
+    atomic_write_text(oroot / "reports" / f"{out['as_of']}.json", json.dumps(out, indent=1, sort_keys=True,
                                                                              default=str))
-    return rep
+    atomic_write_text(oroot / "reports" / f"{out['as_of']}.md", render_markdown(out))
+    return out
+
+
+def _fmt(x, nd=2, pct=False):
+    if x is None:
+        return "-"
+    return f"{x:+.{nd}f}%" if pct else (f"{x:,.{nd}f}" if isinstance(x, float) else str(x))
+
+
+def render_markdown(rep: dict) -> str:
+    """The daily report for a person: one section per lane."""
+    out = [f"# v5 experimental lanes, {rep['as_of']}", "", f"> {rep['label']}", ""]
+    for lid, L in rep["lanes"].items():
+        out += [f"## {lid} ({L['role']}, `{L['primitive']}`): {L['status_registered']}", ""]
+        t = L.get("today") or {}
+        if t:
+            out.append(f"**Session {t['session']}:** {t['prediction']}; {t['scored']} of {t['eligible']} eligible "
+                       f"names scored; enter at the {t['enter_at']}.")
+            if t.get("reason"):
+                out.append(f"Reason: {t['reason']}.")
+            if t.get("picks"):
+                out += ["", "| Pick | Value | Rank | Momentum pct | Why |", "| --- | --- | --- | --- | --- |"]
+                out += [f"| {p['symbol']} | {p['value']:+.4f} | {p['rank']}/{p['of']} | "
+                        f"{_fmt(p['momentum_percentile'], 1)} | {p['reason']} |" for p in t["picks"]]
+                out.append("")
+                out.append("Plain 12-1 momentum benchmark: " + (", ".join(b["symbol"] for b in t["benchmark_B1_mom_12_1"])
+                                                                  or t.get("benchmark_note", "-")))
+            if t.get("overlay"):
+                ov = t["overlay"]
+                out += ["", f"Momentum overlay: {ov['rule']}. Book: {', '.join(ov['book'])}."]
+                for d in ov["dropped_from_momentum"]:
+                    out.append(f"- dropped {d['symbol']}: {d['reason']}")
+                if ov["added_instead"]:
+                    out.append(f"- added instead: {', '.join(ov['added_instead'])}")
+            out.append("")
+        o = L.get("open_formation")
+        if o:
+            out += [f"**Open formation** (formed {o['formed']}, entered {o['entry_session']}, day "
+                    f"{o['sessions_held']}/{o['of']}, marked {o['marked_at']}):", "",
+                    "| Name | Entry price | Fill | Mark (gross) |", "| --- | --- | --- | --- |"]
+            out += [f"| {p['symbol']} | {_fmt(p['simulated_entry_price'])} | {p['fill']} | "
+                    f"{_fmt(None if p.get('mark_gross_to_date') is None else 100 * p['mark_gross_to_date'], 2, True)} |"
+                    for p in o["positions"]]
+            u = o["unrealised_gross_pct"]
+            out += ["", "Unrealised gross: " + "; ".join(f"{k} {_fmt(v, 2, True)}" for k, v in u.items()) + ".",
+                    f"_{o['note']}_", ""]
+        P = L["portfolio"]
+        out += [f"**Portfolio:** {P['scored_formations']} scored formations of Rs "
+                f"{P['capital_per_formation_rupees']:,}; realised net Rs {P['realised_net_rupees']:,.2f} "
+                f"(plain momentum Rs {P['B1_realised_net_rupees']:,.2f}); max drawdown "
+                f"{_fmt(None if P['curves']['book']['max_drawdown'] is None else 100 * P['curves']['book']['max_drawdown'], 2, True)}; "
+                f"mean vs momentum {_fmt(P['mean_vs_B1_pct'], 3, True)}; next checkpoint at {P['next_checkpoint']} "
+                f"formations.", ""]
+        if L["completed_formations"]:
+            out += ["| Formed | Book net | Rs | vs momentum | vs basket | vs beta-matched | Refusals |",
+                    "| --- | --- | --- | --- | --- | --- | --- |"]
+            for f in L["completed_formations"]:
+                ref = sum(1 for p in f["positions"] if p.get("refusal"))
+                out.append(f"| {f['formed']} | {_fmt(f.get('book_net_pct'), 3, True)} | {_fmt(f.get('book_net_rupees'))} | "
+                           f"{_fmt(f.get('vs_B1_pct'), 3, True)} | {_fmt(f.get('vs_basket_pct'), 3, True)} | "
+                           f"{_fmt(f.get('vs_beta_matched_pct'), 3, True)} | {ref} |")
+            out.append("")
+    return "\n".join(out) + "\n"
 
 
 # ------------------------------------------------------------------- learning --
@@ -558,7 +800,7 @@ def main(argv=None) -> int:
     elif a.cmd == "evaluate":
         out = evaluate(a.collector_root, a.out_root)
     elif a.cmd == "daily-report":
-        out = daily_report(a.collector_root, a.out_root)
+        out = daily_report(a.collector_root, a.out_root, store_root=a.store_root)
     else:
         if not a.discovery_root:
             raise SystemExit("learn needs --discovery-root")
