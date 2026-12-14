@@ -1,5 +1,7 @@
 # Cloud continuation progress (8 Dec 2026 onward)
 
+> **Errata, 14 Dec 2026 (owner):** D2 permits held-archive research only. Allowing `nse_web` or `nse_indices` in CI is not a D2 option, and Product Acceptance (real data) needs a permitted EOD source (C3, `corrections_2026-12-14.md`). The text below is unchanged.
+
 Branch `claude/cloud-20261208`, started from `claude/integration-20261208` at `2584f0f5`.
 Statuses: VERIFIED, FAILED, BLOCKED, UNVERIFIED. Live trading HARD-LOCKED; nothing deployed;
 no market data acquired or committed; no broker contact. No profitability claim is made anywhere here.

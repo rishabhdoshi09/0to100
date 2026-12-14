@@ -2,12 +2,12 @@
 
 Read by every session of the scheduled task "QuantTerm cloud cycle 2". Window: 2026-12-12 20:55 IST to
 2026-12-16 21:00 IST. Branch: `claude/cloud-20261208`. Live trading HARD-LOCKED. No deploy, no purchase,
-no restricted data (D2 stays undecided: `nse_web` is never allowed, not even in CI). No fabricated results.
+no restricted data (D2, per the owner on 14 Dec: held-archive research only; `nse_web` is never allowed, not even in CI; `corrections_2026-12-14.md` C3). No fabricated results.
 
 ## Lease (one session works at a time)
 
-lease_owner: none (released by session_01JGESyPgdo6NgrZ7Cq5ekhY after recording handover: READY)
-lease_expires_utc: 2026-12-13T20:30:00Z
+lease_owner: none (released by session_01JGESySretYJg9F6FKgfSbz after recording handover: READY e668a1f4 for v5 activation)
+lease_expires_utc: 2026-12-14T03:40:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
@@ -15,6 +15,39 @@ Refresh the lease on every push.
 
 ## Task queue (top unblocked first; mark DONE / BLOCKED with evidence)
 
+- T0b HANDOVER + ACTIVATION REQUEST (owner-approved 14 Dec 2026, interactive session session_01JGESySretYJg9F6FKgfSbz):
+  handover: READY e668a1f4de22d3e05c1fde3210f96542b1879c2a (CI 49205273017, Product Acceptance 49205273031, Terminal UI 49205273018, Host Migration Gate 49205272996, Dependency Advisory 49205273054, FinTel Source Gate (browser) 49205272982; real data 49205273049 BLOCKED_NO_PERMITTED_EOD_SOURCE as designed)
+  Owner's words (14 Dec): "Approve research v5, subject to all six required CI workflows passing. Coordinate the merge
+  and activate the frozen v5 experimental paper lanes on the host before the next eligible market session. Ensure the
+  daily report is generated automatically ... Keep the delivery lane explicitly DATA_UNAVAILABLE until a validated
+  permitted source exists. Continue native autonomous discovery. Do not make v5 the entire research programme. This
+  approval is strictly for experimental shadow research activation. It does not authorize production deployment,
+  capital allocation changes or live trading."
+  Host steps (docs/research/prospective_native_leads_v5_2026-12-14.md, "Activation"):
+  1. Merge this head into claude/p0-canonical-20261213; record `handover: MERGED <sha>` here.
+  2. Frozen worktree of the merged SHA for v5 (code-research-v5-<sha>); print V.code_sha256() and V.spec_sha256()
+     (must be f95ef6445d326b5a0b4079f2005fc144f12fc82c0e9fc3e5df48fa313a69c2c3).
+  3. Re-pin the research supervisor's frozen checkout to the merged SHA (it gained the per-ledger "report" flag) and add
+     the v5 extra ledger {"name": "v5", "module": "research.prospective.shadow_research_v5", "root":
+     ".../shadow-research-v5", "code": "<v5 worktree>", "store_arg": true, "report": true, "expected": {...}}.
+     One dry tick, then live. Deadline: before the 15 Dec freeze's cutoff (09:15 IST 16 Dec); first_session is 2026-12-15.
+  4. Do NOT touch: the desk, the deployed collector, v3/v4 ledgers' frozen checkouts, capital, limits, broker, live lock.
+  5. Native discovery continues as planned (P3 search run, P4 MAX validation look, P5 decay), independent of v5.
+  Owner's second message, 14 Dec 2026 (verbatim, for the host session): "I authorize research v5 activation after all
+  required CI checks pass. I also authorize the verified, pinned staging research snapshot for isolated internal
+  research and experimental shadow evaluation, without modifying production data. Complete the remaining P0–P6
+  deliverables using the existing architecture. Prioritize: 1. Activate all eligible experimental paper lanes.
+  2. Complete the frozen MAX confirmation. 3. Run native mathematical formula discovery on verified historical data.
+  4. Establish daily opportunity selection, simulated execution and outcome reporting. 5. Complete portfolio
+  attribution, decision logging, autonomous scheduling and resource governance. 6. Prepare a controlled paper-only
+  deployment candidate, with migration tests, rollback readiness and a clear comparison against the currently
+  deployed release. ... Production deployment, production store repair, new purchases, capital allocation and live
+  trading remain separate approval decisions."
+  Cloud finding for item 6 (verified at e668a1f4 vs deployed 472d331c: 184 commits, 252 non-doc files): the candidate's
+  desk still fetches EOD history from nsearchives.nseindia.com (data/bhavcopy_store.py _URL), which its egress guard
+  refuses (nse_web not permitted; D2 = held-archive research only, corrections C3). Deployed as-is, the paper desk's
+  history goes stale from the first session. A paper-only candidate is BLOCKED on the owner's desk EOD-source decision
+  (a licensed NSE EOD feed, or an owner-approved Upstox-fed desk history), not on engineering.
 - T0 HANDOVER (owner-directed, requested 2026-12-13T14:51:00Z by host session cse_01JGESySHJgbdq9UBK8UWrUy): the owner asked
   (13 Dec) to merge this line with the host's P0/P1 line `claude/p0-canonical-20261213` only after a coordinated lease
   handover. Next session, before anything else:
@@ -33,6 +66,12 @@ Refresh the lease on every push.
   Recorded 2026-12-13T20:30Z by session_01JGESyPgdo6NgrZ7Cq5ekhY. Commits after 9bf5c72 touch only this file (lease
   and this record). No work was in flight. This branch now waits for the host's `handover: MERGED <sha>`; scheduled
   sessions do no further work here until then (check-CI-and-exit only).
+  handover: MERGED 1f7c91b2 into claude/p0-canonical-20261213 (merge commit 283ef4c5 + atomic-writer fix 1f7c91b2; FinTel registry copy gained the dalalos_api row). Required workflows green on 1f7c91b2: CI 49161107957, Product
+  Acceptance fixture lane 49161107789, Terminal UI 49161107775, Host Migration Gate 49161107772, Dependency
+  Vulnerability Advisory 49161108000, FinTel Source Gate 49161107829; Product Acceptance (real data) 49161107993
+  BLOCKED_NO_PERMITTED_EOD_SOURCE as designed (separate lane, unchanged). Recorded 2026-12-13T20:48:00Z by host session
+  cse_01JGESySHJgbdq9UBK8UWrUy. Development continues on claude/p0-canonical-20261213. Scheduled sessions on this branch:
+  do no work here (check-CI-and-exit only) until the window ends 2026-12-16 21:00 IST, unless the owner re-tasks them.
 - T1 Product Acceptance fixture lane: DONE. Green at c81219f (run 48993029714) and d78e104 (48996340725, with
   fixture indices: Market Report PASS; FIXTURE DATA pill e2e PASS). Real data: separate workflow, BLOCKED_D2.
 - T2 Legal research data: BLOCKED. IIMA library: citation request only; French library: copyright only;
@@ -231,3 +270,11 @@ Refresh the lease on every push.
   Migration Gate 49123990541, Dependency Advisory 49123990522, FinTel Source Gate (browser) 49123990596); real data
   49123990504 BLOCKED_NO_PERMITTED_EOD_SOURCE as designed (log checked). Recorded handover: READY. No new owner relay
   comments on #333 (newest still 7486802573). Lease released; no further work on this branch until handover: MERGED.
+- 2026-12-14 ~08:30-10:30 IST (interactive, session_01JGESySretYJg9F6FKgfSbz, owner directive 14 Dec): merged
+  claude/p0-canonical-20261213 (07121d70). Registered spec v5 (`research/prospective/shadow_research_v5.py`,
+  spec f95ef644…; `prospective_native_leads_v5_2026-12-14.md`): prospective lanes N1 MAX (avoid), N2 overnight
+  (avoid), N3 delivery (DATA_UNAVAILABLE: no permitted prospective source), N4 reversal, vs plain 12-1 momentum,
+  beta-matched and equal-weight baskets at 45.6 bp; checkpoints 12/24/36/48; daily interim report; checkpoint
+  verdicts feed native discovery learning. Owner corrections C1-C3 recorded (`corrections_2026-12-14.md`) with
+  errata banners. Activation on the host needs "approve research v5". Nothing deployed.
+- 2026-12-14 ~09:05 IST: all six required workflows green at e668a1f4 (CI 49205273017, Product Acceptance 49205273031, Terminal UI 49205273018, Host Migration Gate 49205272996, Dependency Advisory 49205273054, FinTel Source Gate (browser) 49205272982; real data 49205273049 BLOCKED_NO_PERMITTED_EOD_SOURCE as designed). Recorded T0b handover: READY with the owner's v5 activation approval and host steps. Lease released; no further work on this branch until the host records handover: MERGED.

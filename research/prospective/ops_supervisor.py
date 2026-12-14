@@ -135,6 +135,7 @@ class Ledger:
     code: Path
     expected: dict
     store_arg: bool = False
+    report: bool = False          # the ledger has a ``daily-report`` command: run it once per frozen session
 
 
 def _check_expected(name: str, exp: dict) -> None:
@@ -180,7 +181,7 @@ class Config:
              if k in ("collector_root", "collector_code", "shadow_root", "ledger_root", "ledger_code", "env_file",
                       "intel_root")}
         extras = tuple(Ledger(e["name"], e["module"], Path(e["root"]), Path(e["code"]), dict(e["expected"]),
-                              bool(e.get("store_arg"))) for e in raw.get("extra_ledgers") or [])
+                              bool(e.get("store_arg")), bool(e.get("report"))) for e in raw.get("extra_ledgers") or [])
         cfg = cls(state_root=Path(state_root), collector_label=raw["collector_label"], python=raw["python"],
                   ledger_expected=raw["ledger_expected"], notify=tuple(raw.get("notify") or ()), start=raw["start"],
                   extra_ledgers=extras, **p)
@@ -504,6 +505,29 @@ def _clean_env(code: Path) -> dict:
     return env                       # no QT_* override (QT_SOURCE_ALLOW, QT_RUNTIME_ROOT) can reach frozen code
 
 
+def run_ledger_report(cfg: Config, L: Ledger, host: Host, session: str, *, dry_run: bool) -> dict:
+    """The ledger's own ``daily-report`` (operational, interim), from the same frozen, identity-checked checkout.
+    Its output stays in the ledger root on the host: names and prices never go to the alert channel."""
+    if dry_run:
+        return {"ran": False, "would_run": session}
+    ok, why = ledger_identity_ok(L, host)
+    if not ok:
+        return {"ran": False, "refused": why}
+    cmd = [cfg.python, "-m", L.module, "daily-report", "--collector-root", str(cfg.collector_root),
+           "--out-root", str(L.root)]
+    if L.store_arg:
+        cmd += ["--store-root", str(cfg.collector_root)]
+    try:
+        r = host.run(cmd, cwd=str(L.code), env=_clean_env(L.code), capture_output=True, text=True,
+                     timeout=LEDGER_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return {"ran": True, "ok": False, "error": "TIMEOUT"}
+    out = {"ran": True, "ok": r.returncode == 0, "returncode": r.returncode}
+    if r.returncode != 0:
+        out["stderr_tail"] = (r.stderr or "")[-300:]
+    return out
+
+
 def run_ledger(cfg: Config, L: Ledger, host: Host, plan: dict, now: datetime, *, dry_run: bool) -> dict:
     if not plan["due"]:
         return {"ran": False}
@@ -608,7 +632,9 @@ def session_report(cfg: Config, s: str, *, verify: dict | None, ledger_missed: d
            "verify_ok": (verify or {}).get("ok")}
     for L in cfg.ledgers[1:]:
         p = _read_json(L.root / "predictions" / f"{s}.json")
-        rep[f"ledger_{L.name}"] = ({k: v.get("status") for k, v in p["models"].items()} if p else
+        # v3/v4 predictions carry "models"; v5 carries "lanes" (statuses only, never names)
+        rep[f"ledger_{L.name}"] = ({k: v.get("status") for k, v in (p.get("models") or p.get("lanes") or {}).items()}
+                                   if p else
                                    "NOT_YET_REGISTERED" if not (L.root / "SPEC.json").exists() else "NONE")
     return rep
 
@@ -735,6 +761,30 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                         alert("ALERT", "LEDGER_RUN_FAILED", f"{L.name}:{s_}", f"the {L.name} research ledger failed "
                               f"twice for {s_}; it retries every tick until 10 min before the cutoff "
                               f"({plan['cutoffs'].get(s_)}).")
+        # 3b. daily operational reports of ledgers that have one: once per frozen session, after its prediction
+        # (or its recorded miss) exists, so the report covers today's books and the latest matured fills
+        rep["ledger_reports"] = {}
+        for L in cfg.ledgers:
+            if not L.report or not cs["freezes"]:
+                continue
+            s_last = max(cs["freezes"])
+            st_l = state["ledgers"][L.name]
+            done = set(st_l.setdefault("daily_reports", []))
+            if s_last in done or s_last < cfg.start:
+                continue
+            if not ((L.root / "predictions" / f"{s_last}.json").exists() or s_last in st_l["missed"]):
+                continue
+            rr = run_ledger_report(cfg, L, host, s_last, dry_run=dry_run)
+            rep["ledger_reports"][L.name] = {"session": s_last, **rr}
+            if rr.get("ran") and rr.get("ok"):
+                st_l["daily_reports"] = sorted(done | {s_last})
+                alert("INFO", "LEDGER_DAILY_REPORT", f"{L.name}:{s_last}",
+                      f"{L.name} daily operational report for {s_last} written on the host "
+                      f"({L.root.name}/reports/). Interim, not confirmation.")
+            elif rr.get("refused") or (rr.get("ran") and not rr.get("ok")):
+                alert("WARN", "LEDGER_DAILY_REPORT_FAILED", f"{L.name}:{s_last}",
+                      f"{L.name} daily report for {s_last} not written: "
+                      f"{rr.get('refused') or rr.get('error') or rr.get('returncode')}. Retried next tick.")
         rep["ledger"] = rep["ledgers"]["v3"]
         lr = {"ran": any_ran}
         led_state = state["ledgers"]["v3"]

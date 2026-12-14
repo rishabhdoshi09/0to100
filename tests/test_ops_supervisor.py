@@ -267,3 +267,58 @@ def test_a_second_frozen_ledger_runs_beside_v3_with_its_own_identity_and_view(tm
     assert json.loads((tmp_path / "v4" / "SPEC.json").read_text())["registration_distinctness"]["rank_corr_with_r2"] <= 0.9
     rep2, n2 = tick(state, host, at("2026-12-02", 21, 15))
     assert "SESSION_REPORT" in rep2["alerts"] and "v4 R2c PREDICTED" in n2.sent[-1]["text"]
+
+
+def test_a_reporting_ledger_gets_its_daily_report_once_per_session_and_names_stay_on_the_host(tmp_path, monkeypatch):
+    """Spec v5 as an extra ledger with ``report: true``: predicted on time, then its own ``daily-report`` runs
+    once for that session from the same frozen checkout; the alert says where, never which names."""
+    from research.prospective import shadow_research_v5 as V
+    from tests.test_shadow_research_v5 import _wide
+    monkeypatch.setattr(V, "code_sha256", lambda: "5" * 64)
+    monkeypatch.setitem(V.SPEC, "first_session", "2026-12-02")
+    monkeypatch.setattr(V, "wide_frames", lambda root, s, isins: _wide())
+    monkeypatch.setattr(V, "session_calendar", lambda root: ["2026-12-02"])
+    c = _collector(tmp_path)
+    for sub in ("missed", "outcomes", "receipts/official", "receipts/ref", "log"):
+        (c / sub).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "shadow" / "predictions").mkdir(parents=True)
+    state = tmp_path / "supervisor"
+    S.init(state, collector_root=c, collector_code=tmp_path, shadow_root=tmp_path / "shadow",
+           ledger_root=tmp_path / "ledger", ledger_code=tmp_path, python="python",
+           ledger_expected={"git_head": HEAD, "code_sha256": R.code_sha256(), "spec_sha256": R.spec_sha256()},
+           env_file=None, notify=("telegram",), start="2026-12-01",
+           extra_ledgers=[{"name": "v5", "module": "research.prospective.shadow_research_v5", "root": tmp_path / "v5",
+                           "code": tmp_path, "store_arg": True, "report": True,
+                           "expected": {"git_head": HEAD, "code_sha256": "5" * 64, "spec_sha256": V.spec_sha256()}}])
+    fake = FakeRun()
+    real = fake.__call__
+    reports = []
+
+    def run(cmd, **kw):
+        if "research.prospective.shadow_research_v5" in cmd:
+            fake.calls.append((list(cmd), kw))
+            assert not any(k.startswith("QT_") for k in kw["env"]) and kw["cwd"] == str(tmp_path)
+            croot, out = cmd[cmd.index("--collector-root") + 1], cmd[cmd.index("--out-root") + 1]
+            if cmd[cmd.index("research.prospective.shadow_research_v5") + 1] == "daily-report":
+                assert croot == str(c) and cmd[cmd.index("--store-root") + 1] == str(c)    # the real root, not a view
+                reports.append(V.daily_report(croot, out, store_root=c))
+                return subprocess.CompletedProcess(cmd, 0, "{}", "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(V.run(croot, out, store_root=c, now=fake.now)), "")
+        return real(cmd, **kw)
+    host = FakeHost(fake)
+    host.run = run
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-02", 21))
+    assert rep["ledgers"]["v5"]["ok"] and rep["ledger_reports"]["v5"] == {"session": "2026-12-02", "ran": True,
+                                                                         "ok": True, "returncode": 0}
+    assert len(reports) == 1 and (tmp_path / "v5" / "reports" / "2026-12-02.md").exists()
+    picks = reports[0]["lanes"]["N1_max_avoid"]["today"]["picks"]
+    sent = " ".join(m["text"] for m in n.sent)
+    assert "LEDGER_DAILY_REPORT" in rep["alerts"] and not any(p["symbol"] in sent.split() for p in picks)
+    rep2, _ = tick(state, host, at("2026-12-02", 21, 15))
+    assert rep2["ledger_reports"] == {} and len(reports) == 1                  # once per session
+    # a moved checkout refuses the report too (loudly), as it refuses the ledger
+    fake.head = "0" * 40
+    _freeze(c, "2026-12-03")
+    rep3, _ = tick(state, host, at("2026-12-03", 21))
+    assert rep3["ledgers"]["v5"]["refused"] == "LEDGER_CHECKOUT_MOVED" and len(reports) == 1
