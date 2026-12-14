@@ -34,6 +34,10 @@ class PaperPosition:
     # they keep the rules they were opened under.
     be_trigger_pct: float = 0.0
     trail_stop: float = 0.0
+    # Strategy-semantics provenance (P0 epoch). 0 = opened before P0 or by an engine that does not
+    # execute strategy rules (e.g. the scanner ensemble); intelligence evidence ignores those.
+    semantics_version: int = 0
+    strategy_hash: str = ""
 
     @property
     def r_unit(self) -> float:
@@ -63,6 +67,8 @@ class ClosedTrade:
     decision_id: str = ""
     paper_intent_id: str = ""
     context_key: str = ""
+    semantics_version: int = 0
+    strategy_hash: str = ""
 
     def as_dict(self):
         return asdict(self)
@@ -148,7 +154,8 @@ class PaperBook:
                       risk_pct_of_capital: float | None = None,
                       quantity: int | None = None, decision_id: str = "",
                       paper_intent_id: str = "", context_key: str = "",
-                      be_trigger_pct: float | None = None) -> PaperPosition | None:
+                      be_trigger_pct: float | None = None, semantics_version: int = 0,
+                      strategy_hash: str = "") -> PaperPosition | None:
         key = (strategy_id, symbol)
         if key in self.open:
             self.refusals.append((symbol, "already open for this strategy")); return None
@@ -180,6 +187,7 @@ class PaperBook:
             decision_id=str(decision_id or ""), paper_intent_id=str(paper_intent_id or ""),
             context_key=str(context_key or ""),
             be_trigger_pct=float(_default_be_pct() if be_trigger_pct is None else be_trigger_pct),
+            semantics_version=int(semantics_version or 0), strategy_hash=str(strategy_hash or ""),
         )
         self.open[key] = pos
         return pos
@@ -338,6 +346,8 @@ class PaperBook:
             exit_date=date, exit_reason=reason, realized_R=realized_R, pnl=pnl,
             decision_id=pos.decision_id or "", paper_intent_id=pos.paper_intent_id or "",
             context_key=pos.context_key or "",
+            semantics_version=int(getattr(pos, "semantics_version", 0) or 0),
+            strategy_hash=str(getattr(pos, "strategy_hash", "") or ""),
         )
 
     def _settle_trade(self, key, trade: ClosedTrade) -> None:
@@ -361,8 +371,20 @@ class PaperBook:
                     eq += (close - pos.entry_price) * pos.qty
         return eq
 
-    def stats(self, strategy_id: str | None = None) -> dict:
+    def strategy_trades(self, strategy_id: str | None = None, spec=None) -> list:
+        """Closed trades of `strategy_id`. With `spec`, only trades opened under the CURRENT
+        strategy semantics and exactly these rules (spec.config_hash()): evidence earned by the
+        retired family adapters, or by an earlier rule set, is not this strategy's evidence."""
         trades = [t for t in self.closed if strategy_id is None or t.strategy_id == strategy_id]
+        if spec is None:
+            return trades
+        from research.strategy_studio.semantics import SEMANTICS_VERSION
+        h = spec.config_hash()
+        return [t for t in trades if int(getattr(t, "semantics_version", 0) or 0) == SEMANTICS_VERSION
+                and str(getattr(t, "strategy_hash", "") or "") == h]
+
+    def stats(self, strategy_id: str | None = None, spec=None) -> dict:
+        trades = self.strategy_trades(strategy_id, spec)
         n = len(trades)
         wins = [t for t in trades if t.realized_R > 0]
         losses = [t for t in trades if t.realized_R <= 0]
@@ -376,8 +398,8 @@ class PaperBook:
                 "equity": round(self.equity(), 2),
                 "open_positions": len([p for p in self.open.values() if strategy_id is None or p.strategy_id == strategy_id])}
 
-    def r_stats(self, strategy_id: str | None = None) -> dict:
-        rs = [t.realized_R for t in self.closed if strategy_id is None or t.strategy_id == strategy_id]
+    def r_stats(self, strategy_id: str | None = None, spec=None) -> dict:
+        rs = [t.realized_R for t in self.strategy_trades(strategy_id, spec)]
         n = len(rs)
         if not n:
             return {"n": 0, "mean_R": 0.0, "stderr_R": 0.0, "lower_R": 0.0}

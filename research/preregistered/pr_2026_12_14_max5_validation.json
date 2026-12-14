@@ -1,0 +1,40 @@
+{
+  "id": "PR-2026-12-14-MAX5-VALIDATION",
+  "kind": "CONFIRMATORY",
+  "frozen_before_any_validation_data_was_read": true,
+  "freeze": "this file's first commit is the freeze; its SHA-256 is recorded in the registry row before computation",
+  "hypothesis": "Stocks with high recent maximum daily returns (MAX: mean of the 5 largest daily returns in 21 sessions) earn lower executable 10-session returns than other liquid NSE cash stocks.",
+  "origin": "Native discovery cycle 1 lead (development window 2019-10..2024-10, rank IC -0.046, LORD++ PROMISING). Literature: catalogue mechanism M-VOL-MAX (prior downgraded; conditional form).",
+  "signature": "primitive:max5_of_21:h10",
+  "definition": {
+    "primitive": "max5_of_21",
+    "definition_hash": "901e34f934f1b761",
+    "code_sha256": {
+      "research/native_discovery/primitives.py": "be889f080a1c2cfb4a49246dd0f765007cf31329adc995df40ec865427b8c520",
+      "research/factor_eval.py": "e6d8bbc1c52d4bbe469b4271f3267b25508d4f9030e284a08f8f786094ba29f4",
+      "research/overlap_inference.py": "016ca20bb00070ca21e65e2b6058756a1e109d8095e4fd15cf9cb33f44c46bac"
+    },
+    "universe": "point-in-time: 20-session median turnover >= 100 lacs and an OK return on the decision date",
+    "label": "executable 10-session forward return from the next open (research.factor_eval.forward_returns)",
+    "horizon": 10
+  },
+  "sample": {
+    "dataset": "full-da58279f-2019-bridged-v3 (verified research panel, IN_EQ_MARKET)",
+    "decisions": "every session whose 10-session outcome window ends on or before 2025-10-31",
+    "first_outcome_on_or_after": "2024-11-01",
+    "reserve_boundary": "2025-11-01 (reserved holdout: never read)",
+    "warm_up": "feature history may use sessions before 2024-11-01 (inputs, not outcomes)"
+  },
+  "primary_statistic": "mean daily cross-sectional rank IC, overlap-robust test (research.overlap_inference via factor_eval)",
+  "decision_rule": {
+    "confirmed": "mean rank IC < 0 AND one-sided p (from the overlap-robust two-sided p, halved, sign-checked) < 0.05",
+    "not_confirmed": "otherwise; recorded REJECTED for this definition on this window, with the numbers",
+    "single_test": "one look, no parameter changes, no re-run on this window"
+  },
+  "secondary_reported_not_decisive": ["top-quintile (high MAX) minus basket, net, per year", "rank IC by year"],
+  "disclosures": [
+    "MAX has no recorded prior look on 2024-11..2025-10 (results ledger, 35 records).",
+    "Unrelated ideas (scanner setups, E3, learning test, autopsy) used overlapping NSE history; the gate treats lineage per idea.",
+    "Negative IC is usable in long-only cash only as an avoid filter; confirmation is about information, not a strategy."
+  ]
+}

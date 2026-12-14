@@ -33,6 +33,13 @@ def _ev(synthetic=False, verdict="PASS"):
                                max_drawdown=0.15, is_synthetic=synthetic, verdict=verdict)
 
 
+def _signed(m, sig):
+    """A signal as the canonical runtime emits it: stamped with its spec's hash and semantics."""
+    from research.strategy_studio.semantics import SEMANTICS_VERSION
+    spec = m.strategies[sig["strategy_id"]].spec
+    return dict(sig, strategy_hash=spec.config_hash(), semantics_version=SEMANTICS_VERSION)
+
+
 def _market_eval(spec, split):
     return _ev(synthetic=False)
 
@@ -176,8 +183,8 @@ class TestTradeAndLearn:
         m.deploy(_spec("STR-LOSER"), _ev(), GREEN, cycle=1)
         # 25 losing paper trades → autonomy should retire it on its own
         for i in range(25):
-            m.trade_day([{"strategy_id": "STR-LOSER", "symbol": f"S{i%5}",
-                          "entry": 100, "stop": 95, "target": 130, "max_hold": 5}],
+            m.trade_day([_signed(m, {"strategy_id": "STR-LOSER", "symbol": f"S{i%5}",
+                          "entry": 100, "stop": 95, "target": 130, "max_hold": 5})],
                         {f"S{i%5}": (101, 94, 95)}, f"d{i}")
         retired = m.review_and_adapt(cycle=2)
         assert "STR-LOSER" in retired
@@ -188,8 +195,8 @@ class TestTradeAndLearn:
         m = PaperAutonomyManager(engaged=True)
         m.deploy(_spec("STR-WIN"), _ev(), GREEN, cycle=1)
         for i in range(25):
-            m.trade_day([{"strategy_id": "STR-WIN", "symbol": f"S{i%5}",
-                          "entry": 100, "stop": 90, "target": 120, "max_hold": 5}],
+            m.trade_day([_signed(m, {"strategy_id": "STR-WIN", "symbol": f"S{i%5}",
+                          "entry": 100, "stop": 90, "target": 120, "max_hold": 5})],
                         {f"S{i%5}": (121, 101, 120)}, f"d{i}")
         assert m.review_and_adapt(cycle=2) == []
         assert m.strategies["STR-WIN"].state == S.PAPER_EVALUATION
@@ -198,10 +205,21 @@ class TestTradeAndLearn:
     def test_per_strategy_daily_trade_cap(self):
         m = PaperAutonomyManager(engaged=True, max_trades_per_day=2)
         m.deploy(_spec("STR-CAP"), _ev(), GREEN, cycle=1)
-        sigs = [{"strategy_id": "STR-CAP", "symbol": f"S{i}", "entry": 100, "stop": 95,
-                 "target": 115, "max_hold": 10} for i in range(5)]
+        sigs = [_signed(m, {"strategy_id": "STR-CAP", "symbol": f"S{i}", "entry": 100, "stop": 95,
+                            "target": 115, "max_hold": 10}) for i in range(5)]
         out = m.trade_day(sigs, {f"S{i}": (100, 99, 100) for i in range(5)}, "d1")
         assert out["opened"] == 2
+
+    def test_unverified_signal_is_refused(self):
+        """P0: a hand-made or legacy-adapter signal (no hash/semantics) never opens a position."""
+        m = PaperAutonomyManager(engaged=True)
+        m.deploy(_spec("STR-RAW"), _ev(), GREEN, cycle=1)
+        raw = {"strategy_id": "STR-RAW", "symbol": "S1", "entry": 100, "stop": 95, "target": 115,
+               "max_hold": 10}
+        out = m.trade_day([raw, dict(_signed(m, raw), strategy_hash="other")],
+                          {"S1": (100, 99, 100)}, "d1")
+        assert out["opened"] == 0
+        assert all("unverified signal refused" in r[1] for r in m.book.refusals[-2:])
 
 
 # ── the brain: engage → self-drives paper end to end ─────────────────────────────
@@ -212,8 +230,10 @@ class TestBrainPaperAutonomy:
         return lambda date: {"SYM": (121, 101, 120)}
 
     def _signals(self):
+        from research.strategy_studio.semantics import SEMANTICS_VERSION
         return lambda ps, date: [{"symbol": "SYM", "entry": 100, "stop": 90, "target": 120,
-                                  "max_hold": 5}]
+                                  "max_hold": 5, "strategy_hash": ps.spec.config_hash(),
+                                  "semantics_version": SEMANTICS_VERSION}]
 
     def test_engaged_brain_deploys_and_trades_without_human(self):
         brain = AutoResearchBrain(evaluate_fn=_market_eval, dataset_status_fn=lambda: GREEN,

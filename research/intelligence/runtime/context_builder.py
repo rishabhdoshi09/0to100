@@ -22,19 +22,18 @@ MISSING_BENCHMARK = "MISSING_BENCHMARK"
 UNSUPPORTED_RUNTIME = "UNSUPPORTED_RUNTIME"
 OWNER_DISABLED = "OWNER_DISABLED"
 
-_MIN_HISTORY = {"cross_sectional_momentum": 121, "relative_strength": 121,
-                "sector_rotation": 121, "trend_following": 51, "pullback": 51,
-                "breakout": 21, "volatility_contraction": 21}
 _BENCHMARK_FAMILIES = {"relative_strength", "sector_rotation"}
 
 
 def strategy_readiness(spec, provider, as_of: str) -> str:
+    from research.strategy_studio import semantics as SEM
     fam = getattr(spec, "family", "")
-    if not RT.is_supported(fam):
+    if not RT.is_supported(spec):
         return UNSUPPORTED_RUNTIME
-    if fam in _BENCHMARK_FAMILIES and not provider.benchmark(as_of):
+    uses_benchmark = any(str(r).endswith(":rel_strength") for r in getattr(spec, "entry_rules", ()) or ())
+    if (fam in _BENCHMARK_FAMILIES or uses_benchmark) and not provider.benchmark(as_of):
         return MISSING_BENCHMARK
-    need = _MIN_HISTORY.get(fam, 21)
+    need = SEM.required_history(spec)
     universe = provider.universe(as_of)
     if not universe:
         return INSUFFICIENT_HISTORY

@@ -29,7 +29,7 @@ from research.momentum_breakout import data_setup as D
 
 def _spec(sid, family):
     return dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id=sid, family=family)
+                               strategy_id=sid, family=family, **_family_rules(family))
 
 
 def _bars(closes):
@@ -48,7 +48,7 @@ class TestNewAdapters:
         closes = [100] * 55 + [101, 102, 103, 104, 112]     # flat then a breakout
         sigs = RT.entries_for(_spec("T", "trend_following"), "AAA", _bars(closes))
         assert sigs and all(s["date"] == "d59" for s in sigs)  # only the breakout bar
-        assert sigs[-1]["exit_policy"] == "atr_2_3"            # its own frozen exit
+        assert sigs[-1]["exit_policy"] == "atr_stop+atr_target"  # 2·ATR stop, 3·ATR target (P0 label)
 
     def test_pullback_uses_its_own_rules(self):
         # uptrend, then a pullback bar that tags the EMA and closes green
@@ -57,7 +57,7 @@ class TestNewAdapters:
         sigs = RT.entries_for(_spec("P", "pullback"), "AAA", bars)
         assert isinstance(sigs, list)                          # deterministic list (may be empty)
         for s in sigs:
-            assert s["stop"] < s["entry"] and s["exit_policy"] == "structural_2R"
+            assert s["stop"] < s["entry"] and s["exit_policy"] == "pullback_low+target_2r"
 
     def test_cross_sectional_momentum_deterministic_ranks(self):
         spec = _spec("X", "cross_sectional_momentum")
@@ -104,7 +104,7 @@ class TestRegistry:
         enabled_s1 = [r for r in reg.all() if r.strategy_id == "S1" and r.enabled]
         assert enabled_s1 and enabled_s1[0].runtime_supported   # the original S1 kept + enabled
         s2 = [r for r in reg.all() if r.strategy_id == "S2"][0]
-        assert not s2.enabled and "runtime adapter missing" in s2.disabled_reasons
+        assert not s2.enabled and any(r.startswith("rules not executable") for r in s2.disabled_reasons)
         # the duplicate id was recorded with a reason, never crashed
         assert any("duplicate strategy id" in r.disabled_reasons for r in reg.all())
 
@@ -210,3 +210,10 @@ class TestEndToEndOnRegistry:
         assert ("MOM", "WIN") in res.signals_generated
         assert res.positions_opened and res.positions_opened[0][1] == "WIN"
         assert len(book.open) == 1
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

@@ -1,0 +1,111 @@
+"""P4: run ONE frozen confirmatory test exactly as pre-registered, or refuse.
+
+Refuses (nothing computed) when:
+- the code that defines the test changed since the freeze (SHA-256 of each listed file);
+- the primitive's definition hash differs;
+- the settled-hypothesis gate refuses the CONFIRMATORY look (consumed window, holdout, identity);
+- the look was already spent (the registry row has a result): one look, no re-run.
+Order: registry row (with the pre-registration's SHA-256 and freeze commit) BEFORE any data is read.
+"""
+from __future__ import annotations
+
+import hashlib
+import json
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parents[2]
+
+
+class Refused(RuntimeError):
+    pass
+
+
+def _sha(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _evaluate=None,
+        resume_interrupted: str = "") -> dict:
+    """`resume_interrupted`: a written note (when, what interrupted it, that no statistic had been
+    computed). Allowed only for this pre-registration's own look that is RUNNING with no result; the
+    note and the attempt count are recorded in the result (disclosed). Never re-runs a finished look."""
+    from research import registry
+    from research import scientific_memory as SM
+    from research.knowledge_ledger import gate as G
+    from research.native_discovery import engine as ENG
+    from research.native_discovery import primitives as PR
+
+    prereg_path = Path(prereg_path)
+    pre = json.loads(prereg_path.read_text())
+    definition = pre["definition"]
+    for rel, want in definition["code_sha256"].items():
+        if _sha(REPO / rel) != want:
+            raise Refused(f"definition drift: {rel} changed since the freeze")
+    prim = PR.BY_NAME[definition["primitive"]]
+    if ENG._definition_hash(prim) != definition["definition_hash"]:
+        raise Refused("definition drift: primitive definition hash differs")
+    first, reserve = pre["sample"]["first_outcome_on_or_after"], pre["sample"]["reserve_boundary"][:10]
+    last = "2025-10-31" if reserve == "2025-11-01" else None
+    if last is None:
+        raise Refused("unregistered reserve boundary")
+    proposal = G.Proposal(signature=pre["signature"], stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
+                          start=first, end=last, definition_hash=definition["definition_hash"],
+                          related=(f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ()))
+    window = {"stage": "CONFIRMATORY", "gate": proposal.as_dict(), "preregistration": pre["id"],
+              "preregistration_sha256": _sha(prereg_path), "freeze_commit": freeze_commit}
+    criteria = {"confirmed": {"==": 1}}
+    name = f"Confirm · {pre['id']}"
+    own = [row for row in registry.list_experiments()
+           if json.loads(row.get("data_window") or "{}").get("preregistration") == pre["id"]]
+    resumed = None
+    if own:
+        row = own[0]
+        if row.get("result") or row.get("status") != "RUNNING" or not resume_interrupted:
+            raise Refused(f"look already spent or interrupted ({row['hypothesis_id']}, {row.get('status')}): "
+                          "one look only" + ("" if row.get("result") else
+                                             "; an interrupted look resumes only with a disclosed note"))
+        hid, resumed = row["hypothesis_id"], resume_interrupted
+        decision = G.Decision(True, "RESUMED_REGISTERED_LOOK", [], [f"resumed: {resume_interrupted}"])
+    else:
+        decision = G.check(proposal)
+        if not decision.allowed:
+            raise Refused(f"gate: {decision.code}: " + "; ".join(decision.reasons))
+        hid = registry.register_hypothesis(name, criteria, window, description=pre["hypothesis"],
+                                           code_hash=definition["definition_hash"])
+        registry.start_confirmatory(hid)
+    # ── only now is data read ─────────────────────────────────────────────────────────────────
+    evaluate = _evaluate
+    if evaluate is None:
+        from research.factor_eval import evaluate_factor as evaluate
+    from research.native_discovery import panel_io
+    returns, wide = panel_io.load_panel_light(panel_dir, last, prim.name)     # proven equal to PR.load_panel
+    factor = PR.to_long(PR.compute(prim.name, wide))
+    dates = sorted(wide["ret"].index)
+    start_decision = max(d for d in dates if str(d)[:10] < first)        # its outcome starts at `first`
+    factor = factor[factor["date"] >= start_decision]
+    rep = evaluate(factor, returns, int(definition["horizon"]), eligible=PR.eligible(wide), n_boot=n_boot,
+                   reserve_boundary=reserve)
+    ric = rep.get("rank_ic_overlap_robust") or {}
+    mean, p2 = ric.get("mean"), ric.get("p_two_sided")
+    one_sided = None if p2 is None or mean is None else (p2 / 2 if mean < 0 else 1 - p2 / 2)
+    confirmed = int(bool(one_sided is not None and mean < 0 and one_sided < 0.05))
+    metrics = ENG._finite({"confirmed": confirmed, "rank_ic_mean": mean, "rank_ic_se": ric.get("se"),
+                           "p_two_sided": p2, "one_sided_p": one_sided,
+                           "independent_sessions": ric.get("independent_sessions"),
+                           "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
+                           "mean_names_per_date": rep.get("mean_names_per_date"),
+                           "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
+                           "gate": decision.code, "disclosures": decision.disclosures,
+                           "attempt": 2 if resumed else 1, "interruption": resumed or None,
+                           "loader": "native_discovery.panel_io.load_panel_light (tested equal to the frozen "
+                                     "primitives.load_panel; used for memory headroom)"})
+    out = registry.record_result(hid, metrics)
+    statement = f"{pre['hypothesis']} (confirmatory, {first}..{last})"
+    if confirmed:
+        SM.record_belief(statement, pre["signature"] + ":confirmed", status=SM.ACTIVE, confidence="MEDIUM",
+                         hypothesis_id=hid, drift_status="",
+                         notes=f"{pre['id']}: one frozen look; information finding, not a strategy")
+    else:
+        SM.record_negative(statement, pre["signature"] + ":confirmed", hypothesis_id=hid,
+                           notes=f"{pre['id']}: not confirmed on its one frozen look")
+    return {"hypothesis_id": hid, "status": out.get("status"), **metrics}

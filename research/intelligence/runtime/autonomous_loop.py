@@ -17,6 +17,7 @@ from __future__ import annotations
 from research.intelligence import evidence_brain as EB
 from research.intelligence import allocation_brain as AB
 from research.intelligence import strategy_runtime as RT
+from research.strategy_studio import semantics as SEM
 from research.intelligence import decoder_registry as REG
 from research.intelligence.runtime import events as EV
 from research.intelligence.runtime import modes as MODES
@@ -205,10 +206,11 @@ def _evaluate_strategies(ctx, store, book, state, res) -> dict:
         EV.emit(store, ctx.cycle_id(), EV.STRATEGY_EVALUATION_STARTED, strategy_id=sid,
                 strategy_version=spec.version, rules_hash=spec.config_hash(),
                 event_ts=ctx.as_of_date)
-        if not RT.is_supported(spec.family):
+        executable, why = RT.is_executable(spec)
+        if not executable:
             state.get(sid, spec.family).unsupported_runtime = True
             EV.emit(store, ctx.cycle_id(), EV.STRATEGY_RUNTIME_UNSUPPORTED, strategy_id=sid,
-                    reason=f"family {spec.family} has no bar-by-bar adapter",
+                    reason=f"rules cannot be executed exactly: {why}",
                     event_ts=ctx.as_of_date)
             res.unsupported.append(sid)
             continue
@@ -219,8 +221,15 @@ def _evaluate_strategies(ctx, store, book, state, res) -> dict:
         try:
             fired = RT.signals(spec, ctx.as_of_date, sym_hist,
                                benchmark=getattr(ctx, "benchmark", None))
-        except RT.UnsupportedStrategy:
-            fired = []
+            for sig in fired:                           # same spec, same semantics, or refuse
+                RT.verify_signal(spec, sig)
+        except RT.UnsupportedStrategy as exc:
+            state.get(sid, spec.family).unsupported_runtime = True
+            EV.emit(store, ctx.cycle_id(), EV.STRATEGY_RUNTIME_UNSUPPORTED, strategy_id=sid,
+                    reason=f"refused at evaluation: {exc}", event_ts=ctx.as_of_date)
+            res.unsupported.append(sid)
+            continue
+        state.get(sid, spec.family).unsupported_runtime = False    # executed exactly this cycle
         if not fired:
             EV.emit(store, ctx.cycle_id(), EV.SIGNAL_REJECTED, strategy_id=sid,
                     reason="no qualifying setup today", event_ts=ctx.as_of_date)
@@ -236,16 +245,27 @@ def _evaluate_strategies(ctx, store, book, state, res) -> dict:
     return today
 
 
+def _same_epoch(trade, spec) -> bool:
+    if int(getattr(trade, "semantics_version", 0) or 0) != SEM.SEMANTICS_VERSION:
+        return False
+    h = str(getattr(trade, "strategy_hash", "") or "")
+    return h == spec.config_hash()
+
+
 def _run_brain1(ctx, store, book, res, backtest_R, backtest_trades) -> list:
     cards = []
     for spec in ctx.strategies:
         sid = spec.strategy_id
-        if not RT.is_supported(spec.family):
+        if not RT.is_supported(spec):
             continue
         sdef = REG.decode("strategy", spec, ctx={"data_snapshot_id": ctx.data_snapshot_id,
                                                  "event_ts": ctx.as_of_date})[0]
         store.append(sdef)
-        fwd = [t.realized_R for t in book.closed if t.strategy_id == sid]
+        # Forward evidence = this strategy's trades under the CURRENT semantics and these exact
+        # rules. Trades opened by the retired family adapters (version 0) or by an earlier rule
+        # set never reach a card, so they cannot move allocation, readiness or promotion.
+        fwd = [t.realized_R for t in book.closed if t.strategy_id == sid
+               and _same_epoch(t, spec)]
         card = EB.build_card(sdef, backtest_R=float(backtest_R.get(sid, 0.0)),
                              forward_returns=fwd, out_of_sample_trades=len(fwd),
                              in_sample_trades=int(backtest_trades.get(sid, 0)),
@@ -395,6 +415,11 @@ def _open_new_positions(ctx, store, book, state, res, decisions, today_signals, 
             res.intents_blocked.append((target.strategy_id, "BOOK_REFUSED"))
             continue
 
+        try:                                     # epoch provenance: evidence counts only same-semantics trades
+            pos.semantics_version = SEM.SEMANTICS_VERSION
+            pos.strategy_hash = str(getattr(target, "rules_hash", "") or "")
+        except AttributeError:                   # narrow injected test doubles
+            pass
         decision = decision_by_strategy.get(target.strategy_id)
         st = state.get(target.strategy_id, target.family)
         st.allocation_pct = target.target_risk_pct

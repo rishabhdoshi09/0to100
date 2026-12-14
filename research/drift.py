@@ -367,7 +367,29 @@ def _assess_drift(r_stream, min_samples: int = _MIN_N, min_seg: int = _MIN_SEG,
 # I/O layer — read the real signal_log, per-signal, time-ordered
 # ══════════════════════════════════════════════════════════════════════════════
 
+_STREAMS_MEMO: dict = {"key": None, "at": 0.0, "value": None}
+
+
 def _signal_r_streams() -> dict[str, list[float]]:
+    """Memoized :func:`_read_signal_r_streams` (8 Dec perf: a scan called it 192 times).
+
+    Reused only while the outcomes DB and its WAL keep the same (mtime_ns, size, inode)
+    (``scan.live_edge._rows_version``) and for at most 300 s; QT_LIVE_EDGE_CACHE=0 disables.
+    Callers receive copies, so the memo cannot be mutated.
+    """
+    import os
+    import time
+    from scan.live_edge import _ROWS_TTL_S, _rows_version
+    key = _rows_version() if os.environ.get("QT_LIVE_EDGE_CACHE", "1") != "0" else None
+    if key is not None and _STREAMS_MEMO["key"] == key and time.monotonic() - _STREAMS_MEMO["at"] < _ROWS_TTL_S:
+        return {k: list(v) for k, v in _STREAMS_MEMO["value"].items()}
+    value = _read_signal_r_streams()
+    if key is not None and value:
+        _STREAMS_MEMO.update(key=key, at=time.monotonic(), value={k: list(v) for k, v in value.items()})
+    return value
+
+
+def _read_signal_r_streams() -> dict[str, list[float]]:
     """{signal_key: [R, R, …]} in time order, from the outcome log. Uses the
     SAME per-row R formula as scan/live_edge (one language for evidence).
     Fail-open: any error → {}."""

@@ -339,7 +339,10 @@ class AutoResearchBrain:
             rules_hash = str(spec.config_hash())
         except Exception:
             rules_hash = str(getattr(spec, "version", "") or "")
-        return "|".join([snapshot_id, str(spec.strategy_id), rules_hash])
+        from research.strategy_studio.semantics import SEMANTICS_VERSION
+        # P0: the semantics version is part of the identity, so evidence produced by the retired
+        # family adapters (no version) is never reused; it stays on disk for provenance.
+        return "|".join([snapshot_id, str(spec.strategy_id), rules_hash, f"sem{SEMANTICS_VERSION}"])
 
     # ── one synchronous cycle (deterministic; safe for tests + UI button) ────────
     def run_once(self, dataset_status=None, date=None, family_weights=None,
@@ -413,7 +416,7 @@ class AutoResearchBrain:
                 if ps.state != S.PAPER_EVALUATION:
                     continue
                 fR, n = self.paper.forward_R(ps.spec.strategy_id)
-                rs = self.paper.book.r_stats(ps.spec.strategy_id)
+                rs = self.paper.book.r_stats(ps.spec.strategy_id, spec=ps.spec)
                 cal = calibrate(ps.spec.strategy_id, ps.spec.family, ps.backtest_R, fR, n,
                                 forward_lower_R=rs["lower_R"])   # noise-aware
                 calibrations.append(cal.as_dict())
@@ -698,7 +701,8 @@ class AutoResearchBrain:
         syms = provider.snapshot.symbols()
         all_dates = sorted({b.date for s in syms for b in provider.universe_history(s, as_of)})
         all_dates = [d for d in all_dates if d < as_of]      # strictly in-sample (no look-ahead)
-        warm = 121 if RT.is_cross_sectional(spec.family) else 51
+        from research.strategy_studio import semantics as SEM
+        warm = SEM.required_history(spec)
         book = PaperBook(slippage_bps=3.0, cost_model=india_cash_costs)
         for d in all_dates[warm:]:
             bars = {}

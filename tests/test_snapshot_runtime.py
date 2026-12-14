@@ -25,7 +25,7 @@ from research.strategy_studio import discovery as DISC
 
 def _spec(sid, family):
     return dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id=sid, family=family)
+                               strategy_id=sid, family=family, **_family_rules(family))
 
 
 def _eq_rows(symbol, closes, series="EQ"):
@@ -289,3 +289,10 @@ class TestSchedulerWiring:
         assert out["status"] in ("OK", "NO_ACTION")
         # it ran on the real snapshot (a position or at least a pinned card)
         assert brain.event_store.of_type("CanonicalEvent")
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

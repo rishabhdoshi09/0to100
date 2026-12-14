@@ -4,6 +4,7 @@ from __future__ import annotations
 import subprocess
 from datetime import datetime, timedelta, timezone
 
+import pandas as pd
 import pytest
 
 from data import upstox_client as U
@@ -76,4 +77,6 @@ def test_f03_fundamentals_are_invisible_until_response_completion(tmp_path):
 
     F.run(tmp_path, Delayed(), [isin], budget=1, now=T0)
     features = fundamental_features(tmp_path, [isin], T0 + timedelta(minutes=5))
-    assert features.loc[isin, "results_seen_5d"] == 0.0
+    # not observed by as_of (completed later): not a "0", but not-yet-available (P1 information states)
+    assert pd.isna(features.loc[isin, "results_seen_5d"])
+    assert features.attrs["states"].loc[isin, "results_seen_5d"] == "NOT_YET_AVAILABLE"

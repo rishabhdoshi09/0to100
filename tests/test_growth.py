@@ -119,8 +119,10 @@ def _losing_bars(day):                               # every position hits stop 
 
 
 def _signals(ps, day):                               # 3 fresh symbols per day (daily cap)
+    from research.strategy_studio.semantics import SEMANTICS_VERSION
     return [{"symbol": f"{day}_{i}", "entry": 100, "stop": 90, "target": 120,
-             "max_hold": 5} for i in range(3)]
+             "max_hold": 5, "strategy_hash": ps.spec.config_hash(),
+             "semantics_version": SEMANTICS_VERSION} for i in range(3)]
 
 
 def _brain(bars_fn, tmp_path):

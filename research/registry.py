@@ -154,8 +154,17 @@ def register_hypothesis(name: str, success_criteria: dict, data_window: dict,
                         code_hash: str | None = None) -> str:
     """Pre-register a hypothesis and return its id. Idempotent: re-registering
     the same definition returns the same id without clobbering an existing
-    result."""
+    result.
+
+    Settled-hypothesis gate (P1 acceptance gap 2): a NEW registration that carries gate identity
+    (``data_window["gate"]``: signature, dataset lineage and period, definition hash) or claims the
+    CONFIRMATORY stage is checked by ``research.knowledge_ledger.gate`` against every recorded
+    verdict and consumed period. A refusal raises ``SettledHypothesis`` (a ValueError) and nothing
+    is written. A confirmatory registration without gate identity is refused. Ledger ingest
+    (stage HISTORICAL_INGEST) is the record of past looks and is not re-gated."""
     hid = hypothesis_id(name, success_criteria, data_window)
+    if get_experiment(hid) is None:
+        _gate_new_registration(data_window)
     c = _conn()
     try:
         exists = c.execute("SELECT 1 FROM experiments WHERE hypothesis_id=?",
@@ -175,6 +184,24 @@ def register_hypothesis(name: str, success_criteria: dict, data_window: dict,
     return hid
 
 
+def _gate_new_registration(data_window: dict) -> None:
+    window = data_window if isinstance(data_window, dict) else {}
+    stage = window.get("stage")
+    if stage == "HISTORICAL_INGEST":
+        return
+    gate_identity = window.get("gate")
+    if gate_identity is None and stage != "CONFIRMATORY":
+        return                                   # unstructured discovery registration (legacy)
+    from research.knowledge_ledger import gate as GATE
+    if not isinstance(gate_identity, dict):
+        raise GATE.SettledHypothesis(GATE.Decision(
+            False, GATE.MISSING_IDENTITY,
+            ["a CONFIRMATORY registration must carry gate identity (signature, dataset, period)"]))
+    proposal = GATE.Proposal.from_dict(
+        dict(gate_identity, stage=gate_identity.get("stage") or stage or GATE.DISCOVERY))
+    GATE.require(proposal)
+
+
 def record_result(hypothesis_id_: str, metrics: dict) -> dict:
     """Attach a result to a PRE-REGISTERED hypothesis and judge it against the
     frozen criteria → status PROMOTED / REJECTED. Refuses to score a hypothesis
@@ -187,8 +214,11 @@ def record_result(hypothesis_id_: str, metrics: dict) -> dict:
         if row is None:
             return {"error": "not_registered",
                     "note": "Result refused — hypothesis was never pre-registered."}
-        if json.loads(row["data_window"] or "{}").get("stage") == "DISCOVERY":
+        stage = json.loads(row["data_window"] or "{}").get("stage")
+        if stage == "DISCOVERY":
             return {"error": "discovery_only"}
+        if stage == "HISTORICAL_INGEST":                 # decided by its own study; never re-scored
+            return {"error": "historical_verdict_immutable"}
         criteria = json.loads(row["success_criteria"] or "{}")
         passed = meets_criteria(metrics, criteria)
         status = "PROMOTED" if passed else "REJECTED"
@@ -200,6 +230,66 @@ def record_result(hypothesis_id_: str, metrics: dict) -> dict:
     finally:
         c.close()
     return {"status": status, "passed": passed}
+
+
+def record_historical_verdict(hypothesis_id_: str, metrics: dict, status: str) -> dict:
+    """Attach an ALREADY-DECIDED historical verdict (P1 ingest of past studies) without re-scoring.
+
+    Past studies were judged by their own registered rules, which are prose, not metric thresholds;
+    re-scoring them here would invent a verdict. `status` must be REGISTERED (inconclusive, blocked,
+    exploratory, prediction), PROMOTED or REJECTED. Idempotent: the same call leaves the same row.
+
+    Write-once and scoped (P1 acceptance gap 3): it writes ONLY a row registered with stage
+    HISTORICAL_INGEST (an independent experiment is never touched: `not_historical`), and only
+    while that row has no verdict. A different verdict for an already-decided row is refused
+    (`verdict_exists`); a corrected ledger must carry a new ledger_id, which registers new rows and
+    leaves the old verdicts in place."""
+    if status not in ("REGISTERED", "PROMOTED", "REJECTED"):
+        return {"error": "bad_status"}
+    c = _conn()
+    try:
+        row = c.execute("SELECT result, status, data_window FROM experiments WHERE hypothesis_id=?",
+                        (hypothesis_id_,)).fetchone()
+        if row is None:
+            return {"error": "not_registered"}
+        try:
+            stage = json.loads(row["data_window"] or "{}").get("stage")
+        except (TypeError, ValueError):
+            stage = None
+        if stage != "HISTORICAL_INGEST":
+            return {"error": "not_historical", "status": row["status"]}
+        payload = json.dumps(metrics, sort_keys=True)
+        if row["result"] == payload and row["status"] == status:
+            return {"status": status, "changed": False}
+        if row["result"] is not None:
+            return {"error": "verdict_exists", "status": row["status"]}
+        updated = c.execute(
+            "UPDATE experiments SET result=?, status=?, evaluated_at=? "
+            "WHERE hypothesis_id=? AND result IS NULL",
+            (payload, status, time.strftime("%Y-%m-%dT%H:%M:%S"), hypothesis_id_))
+        if updated.rowcount != 1:                       # a concurrent writer got there first
+            return {"error": "verdict_exists"}
+        c.commit()
+    finally:
+        c.close()
+    return {"status": status, "changed": True}
+
+
+def start_confirmatory(hypothesis_id_: str) -> None:
+    """Mark a pre-registered CONFIRMATORY look as spent BEFORE its data is read: an interrupted run
+    can never be silently repeated (the row stays RUNNING until its result is recorded)."""
+    c = _conn()
+    try:
+        updated = c.execute(
+            """UPDATE experiments SET status='RUNNING'
+               WHERE hypothesis_id=? AND status='REGISTERED' AND result IS NULL
+               AND json_extract(data_window, '$.stage')='CONFIRMATORY'""", (hypothesis_id_,),
+        )
+        if updated.rowcount != 1:
+            raise ValueError("Confirmatory look is unavailable to start (already started or spent)")
+        c.commit()
+    finally:
+        c.close()
 
 
 def start_discovery(hypothesis_id_: str) -> None:

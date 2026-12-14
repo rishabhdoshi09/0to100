@@ -27,7 +27,7 @@ from research.strategy_studio import discovery as DISC
 
 def _breakout_spec(sid="STR-BO"):
     return dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id=sid, family="breakout")
+                               strategy_id=sid, family="breakout", **_family_rules("breakout"))
 
 
 def _breakout_history(entry_day="d25"):
@@ -38,7 +38,7 @@ def _breakout_history(entry_day="d25"):
 
 def _ctx(as_of="d25", *, data_ok=True, mode=MODES.PAPER_AUTO, sid="STR-BO",
          family="breakout", history=None):
-    spec = dataclasses.replace(_breakout_spec(sid), family=family)
+    spec = dataclasses.replace(_breakout_spec(sid), family=family, **_family_rules(family))
     hist = history if history is not None else _breakout_history(as_of)
     return CycleContext(as_of_date=as_of, mode=mode, data_ok=data_ok,
                         data_snapshot_id="snap1", strategies=[spec],
@@ -245,3 +245,10 @@ class TestSchedulerIntegration:
         from research.auto_research.scheduler import AutoResearchBrain
         brain = AutoResearchBrain()
         assert brain.intel_book is not brain.paper.book       # no shared-book conflict
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

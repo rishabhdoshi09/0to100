@@ -33,7 +33,7 @@ def _brain(tmp_path, store):
                           regime_fn=lambda: "RISK_ON")
     b.snapshot_store = store
     spec = dataclasses.replace(DISC.generate(DISC.DiscoveryBudget())[0],
-                               strategy_id="MOM", family="cross_sectional_momentum",
+                               strategy_id="MOM", family="cross_sectional_momentum", **_family_rules("cross_sectional_momentum"),
                                max_holding_days=5)
     b.strategy_registry = StrategyRegistry().build([spec])
     return b
@@ -255,3 +255,10 @@ def test_future_and_out_of_order_ticks_rejected_through_feed():
     assert ov.price("WIN") == 100.0
     ov.on_tick("WIN", 200.0, ts=5000.0)                      # future
     assert ov.price("WIN") == 100.0 and ov.health()["rejected"]["future"] == 1
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}

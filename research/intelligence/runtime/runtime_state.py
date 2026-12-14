@@ -6,6 +6,14 @@ last cycle, pause/retire reasons, cooldown, unsupported/data-warning flags all p
 records COMPLETED cycle ids so a re-run (same cycle id) is a no-op — idempotency across restart.
 
 On restart: load → reconcile against the paper book → refuse new risk on conflict.
+
+P0 epoch guard (13 Dec 2026): every state carries the strategy-semantics version it was earned
+under. A state persisted under an older semantics (the retired family adapters) keeps its
+RESTRICTIVE facts (pause, retire, cooldown, failures) but loses everything that could carry
+legacy evidence forward into allocation, readiness or promotion: allocation, risk budget, card
+and allocation links, a forward lifecycle stage, and the unsupported/data-warning flags (they
+are re-derived by the current semantics on the next cycle). The reset is recorded in
+``legacy_reset`` and is idempotent.
 """
 from __future__ import annotations
 
@@ -14,6 +22,12 @@ import os
 import time
 from dataclasses import dataclass, field, asdict
 from pathlib import Path
+
+from research.strategy_studio.semantics import SEMANTICS_VERSION
+
+# Lifecycle stages that only restrict (kept across an epoch change). Anything else is a forward
+# stage that may have been earned on legacy evidence and is reset to PAPER_EVALUATION.
+_RESTRICTIVE_LIFECYCLES = frozenset({"RETIRED", "DECAYED", "PAUSED"})
 
 
 @dataclass
@@ -32,8 +46,35 @@ class StrategyState:
     unsupported_runtime: bool = False
     data_warning: bool = False
     last_cycle_id: str = ""
+    semantics_version: int = 0          # 0 = persisted before P0 (legacy family adapters)
+    legacy_reset: str = ""              # what the epoch guard cleared, and from which version
 
     def as_dict(self): return asdict(self)
+
+    def enforce_epoch(self, current: int = SEMANTICS_VERSION) -> bool:
+        """Clear legacy-derived influence when this state predates `current`. True if reset."""
+        if int(self.semantics_version or 0) == int(current):
+            return False
+        cleared = []
+        if self.allocation_pct or self.risk_budget_pct:
+            cleared.append(f"allocation={self.allocation_pct},risk_budget={self.risk_budget_pct}")
+        if self.latest_card_id or self.latest_allocation_id:
+            cleared.append(f"card={self.latest_card_id},allocation_id={self.latest_allocation_id}")
+        if self.lifecycle not in _RESTRICTIVE_LIFECYCLES and self.lifecycle != "PAPER_EVALUATION":
+            cleared.append(f"lifecycle={self.lifecycle}")
+            self.lifecycle = "PAPER_EVALUATION"
+        if self.unsupported_runtime or self.data_warning:
+            cleared.append("flags re-derived")
+        self.allocation_pct = 0.0
+        self.risk_budget_pct = 0.0
+        self.latest_card_id = ""
+        self.latest_allocation_id = ""
+        self.unsupported_runtime = False
+        self.data_warning = False
+        self.legacy_reset = (f"semantics v{int(self.semantics_version or 0)}→v{int(current)}: "
+                             + ("; ".join(cleared) or "nothing to clear"))
+        self.semantics_version = int(current)
+        return True
 
 
 class RuntimeState:
@@ -44,6 +85,7 @@ class RuntimeState:
         self.last_completed_cycle: str = ""
         self.reconciled: bool = True
         self.load_error: str = ""
+        self.epoch_resets: list[str] = []
         if self.path and self.path.exists():
             self._load()
 
@@ -59,8 +101,11 @@ class RuntimeState:
     def get(self, strategy_id: str, family: str = "") -> StrategyState:
         st = self.strategies.get(strategy_id)
         if st is None:
-            st = StrategyState(strategy_id=strategy_id, family=family)
+            st = StrategyState(strategy_id=strategy_id, family=family,
+                               semantics_version=SEMANTICS_VERSION)
             self.strategies[strategy_id] = st
+        else:
+            st.enforce_epoch()                  # never hand out a legacy-epoch state
         return st
 
     # ── recovery ─────────────────────────────────────────────────────────────────
@@ -114,6 +159,7 @@ class RuntimeState:
             if not isinstance(raw_strategies, dict) or not isinstance(raw_cycles, list):
                 raise ValueError("runtime state has invalid collection types")
             strategies = {k: StrategyState(**v) for k, v in raw_strategies.items()}
+            self.epoch_resets = sorted(k for k, st in strategies.items() if st.enforce_epoch())
             completed = set(raw_cycles)
             last = str(d.get("last_completed_cycle") or "")
             self.strategies = strategies

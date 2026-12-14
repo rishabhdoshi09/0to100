@@ -107,7 +107,7 @@ def test_live_feed_controller_reconnects_injected_overlay_and_reports_freshness(
 
 def _breakout_spec():
     spec = next(s for s in DISC.generate(DISC.DiscoveryBudget()) if s.family == "breakout")
-    return dataclasses.replace(spec, strategy_id="LIVE-BO")
+    return dataclasses.replace(spec, strategy_id="LIVE-BO", **_family_rules("breakout"))
 
 
 def _breakout_history(as_of="d25"):
@@ -294,3 +294,10 @@ def test_all_ui_entrypoints_are_scheduler_side_effect_free():
             if token in source:
                 offenders.append(f"{path}:{token}")
     assert not offenders, offenders
+
+
+def _family_rules(family):
+    """P0: a spec executes its own rules. Tests that used to pick a retired family adapter by name now
+    state that adapter's exact rules; a family with no adapter gets a rule with no exact definition."""
+    from research.strategy_studio import semantics as _SEM
+    return _SEM.legacy_family_rules(family) or {"entry_rules": ("require:support_resistance",)}
