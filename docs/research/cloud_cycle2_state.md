@@ -7,7 +7,7 @@ no restricted data (D2, per the owner on 14 Dec: held-archive research only; `ns
 ## Lease (one session works at a time)
 
 lease_owner: session_01JGESySretYJg9F6FKgfSbz (owner directive 14 Dec: prospective lanes for the four native leads)
-lease_expires_utc: 2026-12-14T07:00:00Z
+lease_expires_utc: 2026-12-14T08:00:00Z
 
 A session that finds an unexpired lease held by someone else does nothing except check CI and exit.
 A session that takes the lease sets it to now + 3 h, commits only this block, and pushes before working.
