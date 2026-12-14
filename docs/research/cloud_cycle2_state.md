@@ -33,6 +33,21 @@ Refresh the lease on every push.
      One dry tick, then live. Deadline: before the 15 Dec freeze's cutoff (09:15 IST 16 Dec); first_session is 2026-12-15.
   4. Do NOT touch: the desk, the deployed collector, v3/v4 ledgers' frozen checkouts, capital, limits, broker, live lock.
   5. Native discovery continues as planned (P3 search run, P4 MAX validation look, P5 decay), independent of v5.
+  Owner's second message, 14 Dec 2026 (verbatim, for the host session): "I authorize research v5 activation after all
+  required CI checks pass. I also authorize the verified, pinned staging research snapshot for isolated internal
+  research and experimental shadow evaluation, without modifying production data. Complete the remaining P0–P6
+  deliverables using the existing architecture. Prioritize: 1. Activate all eligible experimental paper lanes.
+  2. Complete the frozen MAX confirmation. 3. Run native mathematical formula discovery on verified historical data.
+  4. Establish daily opportunity selection, simulated execution and outcome reporting. 5. Complete portfolio
+  attribution, decision logging, autonomous scheduling and resource governance. 6. Prepare a controlled paper-only
+  deployment candidate, with migration tests, rollback readiness and a clear comparison against the currently
+  deployed release. ... Production deployment, production store repair, new purchases, capital allocation and live
+  trading remain separate approval decisions."
+  Cloud finding for item 6 (verified at e668a1f4 vs deployed 472d331c: 184 commits, 252 non-doc files): the candidate's
+  desk still fetches EOD history from nsearchives.nseindia.com (data/bhavcopy_store.py _URL), which its egress guard
+  refuses (nse_web not permitted; D2 = held-archive research only, corrections C3). Deployed as-is, the paper desk's
+  history goes stale from the first session. A paper-only candidate is BLOCKED on the owner's desk EOD-source decision
+  (a licensed NSE EOD feed, or an owner-approved Upstox-fed desk history), not on engineering.
 - T0 HANDOVER (owner-directed, requested 2026-12-13T14:51:00Z by host session cse_01JGESySHJgbdq9UBK8UWrUy): the owner asked
   (13 Dec) to merge this line with the host's P0/P1 line `claude/p0-canonical-20261213` only after a coordinated lease
   handover. Next session, before anything else:
