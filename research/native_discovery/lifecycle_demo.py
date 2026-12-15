@@ -91,7 +91,8 @@ def run(out, *, steps: int = 14, n_boot: int = 50) -> dict:
     for i in range(steps):
         if i == 0:
             report["ordering_before"] = _ordering(root)
-        res = LC.step(root, panel, now=clock, budget=1, n_boot=n_boot, existing_forward={})
+        res = LC.step(root, panel, now=clock, budget=1, n_boot=n_boot, existing_forward={},
+                      ingest_ledger=False)               # FIXTURE: the real results ledger is about real data
         h = res.get("heavy") or {}
         report["steps"].append({"step": i + 1, "heavy": h.get("kind"), "detail": {k: h.get(k) for k in (
             "planned", "trials", "primitive", "preregistration", "alpha", "confirmed", "rank_ic_mean",

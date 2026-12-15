@@ -8,6 +8,9 @@ allows heavy work, and stops it when collection or a prediction becomes due.
 
 One step, in this order, all state on disk (the step can be killed at any point and simply runs again):
 
+0. INGEST   the results ledger into the registry (idempotent) so the gate knows every recorded look. Found on
+            15 Dec: the research registry predated six Gauntlet looks, so the gate called confirmations of
+            reversal / delivery / overnight on their consumed 2024-08..2025-10 window FRESH.
 1. LEARN    every finished frozen confirmation -> the mechanism's confirmation posterior (learning.py), once.
 2. FORWARD  every CONFIRMED finding -> a write-once forward lane (forward/lanes/<id>.json), predicted from the
             first collector freeze after its registration (research/prospective/shadow_research_auto.py).
@@ -436,16 +439,22 @@ def discover(P: Paths, panel_dir, now: datetime, *, budget: int, n_boot: int) ->
 
 # ------------------------------------------------------------------ the step --
 def step(root, panel_dir, *, heavy: bool = True, now: datetime | None = None, budget: int = 1,
-         n_boot: int = 500, existing_forward: dict | None = None, _evaluate=None) -> dict:
+         n_boot: int = 500, existing_forward: dict | None = None, _evaluate=None,
+         ingest_ledger: bool = True) -> dict:
+    """``ingest_ledger=False`` only for synthetic FIXTURE demonstrations (isolated stores, not market data)."""
     P = Paths(root)
     now = now or _now()
     with _locked(P) as ok:
         if not ok:
             return {"action": "BUSY"}
+        out: dict = {"schema": SCHEMA, "at": now.isoformat()}
+        if ingest_ledger:
+            from research.knowledge_ledger import ingest as ING
+            out["ledger"] = {k: v for k, v in ING.ingest().items() if k in ("records", "registry", "conflicts")}
         cat = CAT.load()
         pri = CAT.priors(cat)
         learner = Learner(P.mechanisms, pri)
-        out = {"schema": SCHEMA, "at": now.isoformat(), "learned": learn(P, learner, now)}
+        out["learned"] = learn(P, learner, now)
         learner.save()
         out["forward"] = register_forward(P, now, existing=existing_forward)
         out["decay"] = check_decay(P, learner, pri, now)

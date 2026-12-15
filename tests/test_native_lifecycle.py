@@ -34,7 +34,8 @@ def panel(tmp_path_factory):
 def _run(root, panel, steps, **kw):
     out, t = [], T0
     for _ in range(steps):
-        r = LC.step(root, panel, now=t, budget=1, n_boot=40, existing_forward=kw.get("existing", {}))
+        r = LC.step(root, panel, now=t, budget=1, n_boot=40, existing_forward=kw.get("existing", {}),
+                    ingest_ledger=False)
         out.append(r)
         t += timedelta(hours=1)
         if (r.get("heavy") or {}).get("kind") == "IDLE":
@@ -91,13 +92,13 @@ def test_the_lifecycle_discovers_confirms_learns_and_reselects_on_its_own(stores
                for a in LC.actions(root))
     # restart safety: running again repeats nothing
     n = len(LC.actions(root))
-    again = LC.step(root, panel, now=T0 + timedelta(hours=40), budget=1, n_boot=40, existing_forward={})
+    again = LC.step(root, panel, now=T0 + timedelta(hours=40), budget=1, n_boot=40, existing_forward={}, ingest_ledger=False)
     assert again["learned"] == [] and again["forward"] == [] and again["heavy"]["kind"] == "IDLE"
     assert len(LC.actions(root)) == n + 1
 
 
 def test_light_only_learns_but_never_runs_heavy_work(stores, panel):
-    out = LC.step(stores / "life", panel, heavy=False, now=T0, existing_forward={})
+    out = LC.step(stores / "life", panel, heavy=False, now=T0, existing_forward={}, ingest_ledger=False)
     assert out["heavy"]["kind"] == "HEAVY_DEFERRED"
     assert REG.list_experiments() == []
 
@@ -111,15 +112,15 @@ def test_an_interrupted_confirmation_resumes_with_disclosure_then_is_abandoned(s
         calls["n"] += 1
         raise KeyboardInterrupt("power cut")
     with pytest.raises(KeyboardInterrupt):
-        LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={}, _evaluate=boom)
+        LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={}, _evaluate=boom, ingest_ledger=False)
     running = [c for c in LC.confirmations() if c["status"] == "RUNNING"]
     assert len(running) == 1 and running[0]["result"] is None
     for i in range(LC.MAX_RESUMES):
         with pytest.raises(KeyboardInterrupt):
-            LC.step(root, panel, now=T0 + timedelta(hours=2 + i), n_boot=40, existing_forward={}, _evaluate=boom)
+            LC.step(root, panel, now=T0 + timedelta(hours=2 + i), n_boot=40, existing_forward={}, _evaluate=boom, ingest_ledger=False)
     resumed = [a for a in LC.actions(root) if a["kind"] == "RESUMED"]
     assert len(resumed) == LC.MAX_RESUMES and "interrupted before any statistic" in resumed[0]["note"]
-    out = LC.step(root, panel, now=T0 + timedelta(hours=9), n_boot=40, existing_forward={}, _evaluate=boom)
+    out = LC.step(root, panel, now=T0 + timedelta(hours=9), n_boot=40, existing_forward={}, _evaluate=boom, ingest_ledger=False)
     assert out["heavy"]["kind"] == "ABANDONED_INTERRUPTED"
     assert calls["n"] == 1 + LC.MAX_RESUMES                       # never a fourth attempt
 
@@ -129,8 +130,8 @@ def test_a_gate_refusal_is_recorded_once_and_never_retried(stores, panel, monkey
     root = stores / "life"
     _run(root, panel, 1)
     monkeypatch.setattr(G, "check", lambda p, recs=None: G.Decision(False, G.CONSUMED_PERIOD, ["consumed (test)"]))
-    LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={})
-    LC.step(root, panel, now=T0 + timedelta(hours=2), n_boot=40, existing_forward={})
+    LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={}, ingest_ledger=False)
+    LC.step(root, panel, now=T0 + timedelta(hours=2), n_boot=40, existing_forward={}, ingest_ledger=False)
     refused = [a for a in LC.actions(root) if a["kind"] == "CONFIRM_REFUSED"]
     assert len({a["primitive"] for a in refused}) == len(refused) >= 1
     assert not (root / "preregs").exists() or not list((root / "preregs").glob("*.json"))
@@ -154,7 +155,7 @@ def test_decay_marks_the_belief_and_nominates_another_family_first(stores, panel
     obs.mkdir(parents=True, exist_ok=True)
     (obs / f"{lid}.jsonl").write_text("".join(json.dumps({"session": f"2027-01-{d:02d}", "rank_ic": -0.25}) + "\n"
                                               for d in range(1, 20)))
-    out = LC.step(root, panel, now=T0 + timedelta(days=30), n_boot=40, existing_forward={})
+    out = LC.step(root, panel, now=T0 + timedelta(days=30), n_boot=40, existing_forward={}, ingest_ledger=False)
     dec = [a for a in out["decay"] if a["kind"] == "DECAYED"]
     assert len(dec) == 1 and dec[0]["lane_id"] == lid
     nom = json.loads((root / "nominations" / f"{lid}.json").read_text())
@@ -164,5 +165,21 @@ def test_decay_marks_the_belief_and_nominates_another_family_first(stores, panel
                  f"(confirmatory, {LC.VALIDATION[0]}..{LC.VALIDATION[1]})")
     belief = SM.get_belief(SM.belief_id(statement, "primitive:reversal_5:h10:confirmed"))
     assert belief and belief["drift_status"] == "DECAYING"                    # kept, never deleted
-    out2 = LC.step(root, panel, now=T0 + timedelta(days=31), n_boot=40, existing_forward={})
+    out2 = LC.step(root, panel, now=T0 + timedelta(days=31), n_boot=40, existing_forward={}, ingest_ledger=False)
     assert [a for a in out2["decay"] if a["kind"] == "DECAYED"] == []          # once
+
+
+def test_every_step_ingests_the_results_ledger_so_consumed_windows_refuse(stores, panel):
+    """15 Dec, real host: the research registry predated six Gauntlet looks, so the gate called a confirmation of
+    reversal_5 on its consumed 2024-08..2025-10 window FRESH. Every step now ingests the results ledger first."""
+    from research.knowledge_ledger import gate as G
+    from research.native_discovery import primitives as PR
+    root = stores / "life"
+    assert G.check(LC._proposal(PR.BY_NAME["reversal_5"], panel)).allowed        # empty registry: unaware
+    r = LC.step(root, panel, heavy=False, now=T0, existing_forward={})            # ingest_ledger defaults to True
+    assert r["ledger"]["records"] >= 6 and not r["ledger"]["conflicts"]
+    after = G.check(LC._proposal(PR.BY_NAME["reversal_5"], panel))
+    assert after.allowed is False and after.code == G.CONSUMED_PERIOD
+    assert any("OD-REVERSAL-20" in x for x in after.reasons)
+    for name in ("delivery_z_60", "overnight_mean_21"):
+        assert G.check(LC._proposal(PR.BY_NAME[name], panel)).code == G.CONSUMED_PERIOD
