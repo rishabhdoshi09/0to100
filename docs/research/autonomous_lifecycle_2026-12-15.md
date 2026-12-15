@@ -108,3 +108,27 @@ lost confirmation probability.
   switches a 21-session lane off for 21 sessions. Forward verdicts take 6–24 months.
 - **Host availability.** Everything above runs only while the Mac is awake, on AC and on the network.
   Lid-close sleep, battery drain and network loss stop collection, which no software on the host can fix.
+
+## Host activation and a leakage hole found before it could matter (15 Dec, 23:27-23:48 IST)
+
+- **Activated** at 23:27:33:
+  - research supervisor on frozen `caa528dd`;
+  - lifecycle worker on frozen `9f97cf99` from 23:43;
+  - the `auto` forward ledger, with `first_session` 2026-12-16;
+  - v3, v4 and v5 unchanged.
+
+  Each switch was CI-green on its exact SHA, dry-run on a copy of the state, done between ticks, and has a
+  rollback recorded in `supervisor/activation/`.
+- **First autonomous actions:** at 23:27:51 and 23:48:03, `HEAVY_DEFERRED`. The reasons were free swap
+  524/620 MB (below 1,100) and a waiting frozen-confirmation launcher. Nothing heavy started while the machine
+  lacked headroom.
+- **Leakage hole, closed.** Before any heavy step ran, a read-only gate check showed that the research
+  registry predated six Gauntlet looks. Automatic confirmations of `reversal_5`, `delivery_z_60` and
+  `overnight_mean_21` on 2024-11..2025-10 were therefore judged FRESH, although variants of all three had
+  consumed 2024-08..2025-10.
+  - The registry was re-ingested at once (backup kept). The gate now answers `CONSUMED_PERIOD` for all three.
+  - Since `9f97cf99`, every lifecycle step ingests the ledger first. Regression test:
+    `test_every_step_ingests_the_results_ledger_so_consumed_windows_refuse`.
+- **What this means for the real leads.** The three are confirmable only prospectively (v5 lanes) or on new
+  data. The lifecycle records each refusal once. After the frozen MAX look, it learns the verdict and then
+  moves to discovery: every primitive is screened, so it runs a weekly bounded expression search under LORD++.
