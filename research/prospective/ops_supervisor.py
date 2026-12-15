@@ -24,6 +24,11 @@ tick:
 6. **Reporting and notification.** One operational report per session (counts and statuses only: the
    repository and the alert channel never carry raw licensed values), and deduplicated alerts to the owner's
    existing Telegram channel plus a local log.
+7. **Owner daily brief (optional).** With a ``brief`` block in its configuration, once a reporting ledger's
+   daily report for a session is written, it runs ``research.daily_brief`` for that session: a read-only
+   composition of that report with native discovery's recorded state (new hypotheses, what was learned). The
+   brief stays in its own root on the host; the alert says where, never which names. Without the block the
+   supervisor behaves exactly as before.
 
 **What it never does:** write into the collector root or the shadow root; restart, load or unload any service;
 change a spec, a config, a capital figure or a risk limit; create a prediction after its cutoff; send a token,
@@ -160,6 +165,8 @@ class Config:
     start: str
     intel_root: Path | None = None
     extra_ledgers: tuple = ()
+    brief: dict | None = None     # optional owner daily brief: {code, out_root, ledger, discovery_root?, registry_db?,
+                                  # memory_db?} (paths)
     runbook: str = "docs/runbooks/2026-12-02-research-supervisor.md"
 
     @property
@@ -182,9 +189,18 @@ class Config:
                       "intel_root")}
         extras = tuple(Ledger(e["name"], e["module"], Path(e["root"]), Path(e["code"]), dict(e["expected"]),
                               bool(e.get("store_arg")), bool(e.get("report"))) for e in raw.get("extra_ledgers") or [])
+        b = raw.get("brief")
+        brief = None
+        if b is not None:
+            if not isinstance(b, dict) or not b.get("code") or not b.get("out_root") or not b.get("ledger"):
+                raise SupervisorError("brief needs code, out_root and ledger")
+            unknown = set(b) - set(BRIEF_KEYS)
+            if unknown:
+                raise SupervisorError(f"brief has unknown keys {sorted(unknown)}")
+            brief = {k: (b[k] if k == "ledger" else Path(b[k])) for k in BRIEF_KEYS if b.get(k)}
         cfg = cls(state_root=Path(state_root), collector_label=raw["collector_label"], python=raw["python"],
                   ledger_expected=raw["ledger_expected"], notify=tuple(raw.get("notify") or ()), start=raw["start"],
-                  extra_ledgers=extras, **p)
+                  extra_ledgers=extras, brief=brief, **p)
         cfg.validate()
         return cfg
 
@@ -201,12 +217,24 @@ class Config:
                 if _inside(L.root, other) or _inside(other, L.root):
                     raise SupervisorError(f"ledger {L.name} must live outside the collector, shadow and state roots")
             _check_expected(L.name, L.expected)
+        if self.brief is not None:
+            if not any(L.name == self.brief["ledger"] and L.report for L in self.ledgers):
+                raise SupervisorError(f"brief: no reporting ledger named {self.brief['ledger']!r}")
+            out = self.brief["out_root"]
+            for r in (self.collector_root, self.state_root, self.shadow_root, *(L.root for L in self.ledgers)):
+                if _inside(out, r) or _inside(r, out):
+                    raise SupervisorError("brief: out_root must live outside the collector, shadow, state and "
+                                          "ledger roots")
+
+
+#: the keys a ``brief`` configuration block may carry
+BRIEF_KEYS = ("code", "out_root", "ledger", "discovery_root", "registry_db", "memory_db")
 
 
 def init(state_root, *, collector_root, collector_code, shadow_root, ledger_root, ledger_code, ledger_expected: dict,
          python: str, env_file: str | None, notify: tuple[str, ...], start: str,
          collector_label: str = "com.quantterm.research.prospective-upstox", intel_root: str | None = None,
-         extra_ledgers: list[dict] | None = None) -> dict:
+         extra_ledgers: list[dict] | None = None, brief: dict | None = None) -> dict:
     root = Path(state_root)
     if (root / "CONFIG.json").exists():
         raise SupervisorError("CONFIG.json exists: the supervisor's configuration is changed by a reviewed "
@@ -217,6 +245,8 @@ def init(state_root, *, collector_root, collector_code, shadow_root, ledger_root
            "env_file": str(env_file) if env_file else None, "notify": list(notify), "start": str(start),
            "intel_root": str(intel_root) if intel_root else None,
            "extra_ledgers": [{**e, "root": str(e["root"]), "code": str(e["code"])} for e in extra_ledgers or []]}
+    if brief is not None:
+        raw["brief"] = {k: str(v) for k, v in brief.items()}
     Config.from_raw(root, raw)              # validated BEFORE anything is written
     root.mkdir(parents=True, exist_ok=True)
     _atomic_write(root / "CONFIG.json", json.dumps(raw, indent=1, sort_keys=True))
@@ -528,6 +558,28 @@ def run_ledger_report(cfg: Config, L: Ledger, host: Host, session: str, *, dry_r
     return out
 
 
+def run_brief(cfg: Config, L: Ledger, host: Host, session: str, *, dry_run: bool) -> dict:
+    """The owner's daily brief for ``session`` (``research.daily_brief``): read-only over the ledger's report, the
+    collector's outcomes and native discovery's state; written to its own root. No authority, no names in alerts."""
+    if dry_run:
+        return {"ran": False, "would_run": session}
+    b = cfg.brief
+    cmd = [cfg.python, "-m", "research.daily_brief", "--as-of", session, "--out-root", str(b["out_root"]),
+           "--v5-root", str(L.root), "--collector-root", str(cfg.collector_root)]
+    for k in ("discovery_root", "registry_db", "memory_db"):
+        if b.get(k):
+            cmd += [f"--{k.replace('_', '-')}", str(b[k])]
+    try:
+        r = host.run(cmd, cwd=str(b["code"]), env=_clean_env(b["code"]), capture_output=True, text=True,
+                     timeout=LEDGER_TIMEOUT_S)
+    except subprocess.TimeoutExpired:
+        return {"ran": True, "ok": False, "error": "TIMEOUT"}
+    out = {"ran": True, "ok": r.returncode == 0, "returncode": r.returncode}
+    if r.returncode != 0:
+        out["stderr_tail"] = (r.stderr or "")[-300:]
+    return out
+
+
 def run_ledger(cfg: Config, L: Ledger, host: Host, plan: dict, now: datetime, *, dry_run: bool) -> dict:
     if not plan["due"]:
         return {"ran": False}
@@ -785,6 +837,24 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                 alert("WARN", "LEDGER_DAILY_REPORT_FAILED", f"{L.name}:{s_last}",
                       f"{L.name} daily report for {s_last} not written: "
                       f"{rr.get('refused') or rr.get('error') or rr.get('returncode')}. Retried next tick.")
+        # 3c. the owner's daily brief (optional): once per session, only after that session's ledger report
+        rep["brief"] = {}
+        if cfg.brief is not None and cs["freezes"]:
+            s_last = max(cs["freezes"])
+            BL = next(x for x in cfg.ledgers if x.name == cfg.brief["ledger"])
+            briefs = set(state.setdefault("briefs", []))
+            if s_last not in briefs and s_last in state["ledgers"][BL.name].get("daily_reports", []):
+                br = run_brief(cfg, BL, host, s_last, dry_run=dry_run)
+                rep["brief"] = {"session": s_last, **br}
+                if br.get("ran") and br.get("ok"):
+                    state["briefs"] = sorted(briefs | {s_last})
+                    alert("INFO", "DAILY_BRIEF", s_last,
+                          f"owner daily brief for {s_last} written on the host ({cfg.brief['out_root'].name}/briefs/). "
+                          f"Interim, not confirmation; no authority.")
+                elif br.get("ran"):
+                    alert("WARN", "DAILY_BRIEF_FAILED", s_last,
+                          f"owner daily brief for {s_last} not written: {br.get('error') or br.get('returncode')}. "
+                          f"Retried next tick.")
         rep["ledger"] = rep["ledgers"]["v3"]
         lr = {"ran": any_ran}
         led_state = state["ledgers"]["v3"]

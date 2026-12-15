@@ -322,3 +322,113 @@ def test_a_reporting_ledger_gets_its_daily_report_once_per_session_and_names_sta
     _freeze(c, "2026-12-03")
     rep3, _ = tick(state, host, at("2026-12-03", 21))
     assert rep3["ledgers"]["v5"]["refused"] == "LEDGER_CHECKOUT_MOVED" and len(reports) == 1
+
+
+# ── the owner's daily brief (optional ``brief`` block) ──────────────────────────────────────────
+
+def _v5_supervisor(tmp_path, monkeypatch, *, brief=None):
+    from research.prospective import shadow_research_v5 as V
+    from tests.test_shadow_research_v5 import _wide
+    monkeypatch.setattr(V, "code_sha256", lambda: "5" * 64)
+    monkeypatch.setitem(V.SPEC, "first_session", "2026-12-02")
+    monkeypatch.setattr(V, "wide_frames", lambda root, s, isins: _wide())
+    monkeypatch.setattr(V, "session_calendar", lambda root: ["2026-12-02"])
+    c = _collector(tmp_path)
+    for sub in ("missed", "outcomes", "receipts/official", "receipts/ref", "log"):
+        (c / sub).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "shadow" / "predictions").mkdir(parents=True)
+    state = tmp_path / "supervisor"
+    S.init(state, collector_root=c, collector_code=tmp_path, shadow_root=tmp_path / "shadow",
+           ledger_root=tmp_path / "ledger", ledger_code=tmp_path, python="python",
+           ledger_expected={"git_head": HEAD, "code_sha256": R.code_sha256(), "spec_sha256": R.spec_sha256()},
+           env_file=None, notify=("telegram",), start="2026-12-01",
+           extra_ledgers=[{"name": "v5", "module": "research.prospective.shadow_research_v5", "root": tmp_path / "v5",
+                           "code": tmp_path, "store_arg": True, "report": True,
+                           "expected": {"git_head": HEAD, "code_sha256": "5" * 64, "spec_sha256": V.spec_sha256()}}],
+           brief=brief)
+    fake = FakeRun()
+    real = fake.__call__
+    seen = {"reports": [], "briefs": [], "brief_rc": 0}
+
+    def run(cmd, **kw):
+        if "research.prospective.shadow_research_v5" in cmd:
+            fake.calls.append((list(cmd), kw))
+            croot, out = cmd[cmd.index("--collector-root") + 1], cmd[cmd.index("--out-root") + 1]
+            if cmd[cmd.index("research.prospective.shadow_research_v5") + 1] == "daily-report":
+                seen["reports"].append(V.daily_report(croot, out, store_root=c))
+                return subprocess.CompletedProcess(cmd, 0, "{}", "")
+            return subprocess.CompletedProcess(cmd, 0, json.dumps(V.run(croot, out, store_root=c, now=fake.now)), "")
+        if "research.daily_brief" in cmd:
+            fake.calls.append((list(cmd), kw))
+            seen["briefs"].append((list(cmd), kw))
+            if seen["brief_rc"]:
+                return subprocess.CompletedProcess(cmd, seen["brief_rc"], "", "Traceback: boom")
+            from research import daily_brief as B
+            B.main(cmd[cmd.index("research.daily_brief") + 1:])          # the real brief, on the real roots
+            return subprocess.CompletedProcess(cmd, 0, "", "")
+        return real(cmd, **kw)
+    host = FakeHost(fake)
+    host.run = run
+    return c, state, host, seen
+
+
+def test_without_a_brief_block_the_supervisor_is_unchanged(tmp_path, monkeypatch):
+    c, state, host, seen = _v5_supervisor(tmp_path, monkeypatch)
+    assert "brief" not in json.loads((state / "CONFIG.json").read_text()) and S.Config.load(state).brief is None
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at("2026-12-02", 21))
+    assert rep["ledger_reports"]["v5"]["ok"] and rep["brief"] == {} and seen["briefs"] == []
+    assert "briefs" not in json.loads((state / "state.json").read_text())
+
+
+def test_a_brief_block_is_validated_before_anything_is_written(tmp_path, monkeypatch):
+    cases = (
+        (lambda r: {"code": r, "out_root": r / "brief", "ledger": "v3"}, "no reporting ledger named 'v3'"),
+        (lambda r: {"code": r, "out_root": r / "v5" / "briefs", "ledger": "v5"}, "outside the collector"),
+        (lambda r: {"code": r, "out_root": r / "supervisor" / "b", "ledger": "v5"}, "outside the collector"),
+        (lambda r: {"code": r, "out_root": r / "brief", "ledger": "v5", "surprise": 1}, "unknown keys"),
+        (lambda r: {"code": r, "ledger": "v5"}, "needs code, out_root and ledger"),
+    )
+    for k, (make, why) in enumerate(cases):
+        root = tmp_path / f"case{k}"
+        with pytest.raises(S.SupervisorError, match=why):
+            _v5_supervisor(root, monkeypatch, brief=make(root))
+        assert not (root / "supervisor" / "CONFIG.json").exists()
+
+
+def test_the_brief_runs_once_per_session_after_the_report_and_names_stay_on_the_host(tmp_path, monkeypatch):
+    disc = tmp_path / "discovery"
+    c, state, host, seen = _v5_supervisor(tmp_path, monkeypatch, brief={
+        "code": tmp_path, "out_root": tmp_path / "brief", "ledger": "v5", "discovery_root": disc,
+        "registry_db": tmp_path / "state-db" / "experiments.db"})
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-02", 21))
+    assert rep["ledger_reports"]["v5"]["ok"]
+    assert rep["brief"] == {"session": "2026-12-02", "ran": True, "ok": True, "returncode": 0}
+    (cmd, kw), = seen["briefs"]
+    assert cmd[cmd.index("--as-of") + 1] == "2026-12-02" and cmd[cmd.index("--v5-root") + 1] == str(tmp_path / "v5")
+    assert cmd[cmd.index("--collector-root") + 1] == str(c)                     # the real root, not a view
+    assert cmd[cmd.index("--discovery-root") + 1] == str(disc) and "--memory-db" not in cmd
+    assert kw["cwd"] == str(tmp_path) and not any(k.startswith("QT_") for k in kw["env"])
+    brief = json.loads((tmp_path / "brief" / "briefs" / "2026-12-02.json").read_text())
+    assert brief["sections"]["selected"]["available"]
+    assert not (tmp_path / "state-db").exists()                                 # read-only: never created
+    picks = seen["reports"][0]["lanes"]["N1_max_avoid"]["today"]["picks"]
+    sent = " ".join(m["text"] for m in n.sent)
+    assert "DAILY_BRIEF" in rep["alerts"] and "brief/briefs/" in sent
+    assert not any(p["symbol"] in sent.split() for p in picks)
+    rep2, _ = tick(state, host, at("2026-12-02", 21, 15))
+    assert rep2["brief"] == {} and len(seen["briefs"]) == 1                     # once per session
+
+
+def test_a_failed_brief_warns_and_is_retried_next_tick(tmp_path, monkeypatch):
+    c, state, host, seen = _v5_supervisor(tmp_path, monkeypatch, brief={
+        "code": tmp_path, "out_root": tmp_path / "brief", "ledger": "v5"})
+    seen["brief_rc"] = 1
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-02", 21))
+    assert rep["brief"]["ok"] is False and "DAILY_BRIEF_FAILED" in rep["alerts"]
+    assert "boom" not in " ".join(m["text"] for m in n.sent)                   # no stderr in the alert channel
+    seen["brief_rc"] = 0
+    rep2, _ = tick(state, host, at("2026-12-02", 21, 15))
+    assert rep2["brief"]["ok"] is True and len(seen["briefs"]) == 2

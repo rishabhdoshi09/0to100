@@ -41,6 +41,8 @@ CANONICAL_ENTRIES = (
     # the prospective half (14 Dec): the shadow research ledgers the research supervisor runs, incl. v5's lanes
     "research.prospective.shadow_research", "research.prospective.shadow_research_v4",
     "research.prospective.shadow_research_v5", "research.prospective.ops_supervisor",
+    # the owner's daily brief (15 Dec): composes the ledgers' reports with native discovery's state
+    "research.daily_brief",
 )
 
 LLM_PACKAGES = ("llm", "ai", "agents")
