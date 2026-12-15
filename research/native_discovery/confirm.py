@@ -51,8 +51,17 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
     proposal = G.Proposal(signature=pre["signature"], stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
                           start=first, end=last, definition_hash=definition["definition_hash"],
                           related=(f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ()))
+    # Direction and level are part of the frozen preregistration. Defaults are the first (MAX) look's own rule:
+    # a negative IC at one-sided 0.05. An automatically pre-registered look carries the level LORD++ assigned it
+    # over the confirmation stream BEFORE any data was read (research.native_discovery.lifecycle).
+    sign = int(definition.get("sign", -1))
+    alpha = float((pre.get("decision_rule") or {}).get("alpha", 0.05))
+    if sign not in (-1, 1) or not 0.0 < alpha < 0.5:
+        raise Refused("preregistration carries an invalid sign or alpha")
     window = {"stage": "CONFIRMATORY", "gate": proposal.as_dict(), "preregistration": pre["id"],
-              "preregistration_sha256": _sha(prereg_path), "freeze_commit": freeze_commit}
+              "preregistration_sha256": _sha(prereg_path), "freeze_commit": freeze_commit,
+              "programme": "native-confirm-v1", "primitive": prim.name, "mechanism": prim.mechanism,
+              "sign": sign, "alpha": alpha}
     criteria = {"confirmed": {"==": 1}}
     name = f"Confirm · {pre['id']}"
     own = [row for row in registry.list_experiments()
@@ -87,8 +96,8 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                    reserve_boundary=reserve)
     ric = rep.get("rank_ic_overlap_robust") or {}
     mean, p2 = ric.get("mean"), ric.get("p_two_sided")
-    one_sided = None if p2 is None or mean is None else (p2 / 2 if mean < 0 else 1 - p2 / 2)
-    confirmed = int(bool(one_sided is not None and mean < 0 and one_sided < 0.05))
+    one_sided = None if p2 is None or mean is None else (p2 / 2 if sign * mean > 0 else 1 - p2 / 2)
+    confirmed = int(bool(one_sided is not None and sign * mean > 0 and one_sided < alpha))
     metrics = ENG._finite({"confirmed": confirmed, "rank_ic_mean": mean, "rank_ic_se": ric.get("se"),
                            "p_two_sided": p2, "one_sided_p": one_sided,
                            "independent_sessions": ric.get("independent_sessions"),
@@ -96,6 +105,7 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                            "mean_names_per_date": rep.get("mean_names_per_date"),
                            "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
                            "gate": decision.code, "disclosures": decision.disclosures,
+                           "sign": sign, "alpha": alpha, "mechanism": prim.mechanism,
                            "attempt": 2 if resumed else 1, "interruption": resumed or None,
                            "loader": "native_discovery.panel_io.load_panel_light (tested equal to the frozen "
                                      "primitives.load_panel; used for memory headroom)"})

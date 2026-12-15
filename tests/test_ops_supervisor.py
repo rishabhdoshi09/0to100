@@ -437,3 +437,108 @@ def test_a_daily_report_that_wrote_nothing_is_not_announced_as_written(tmp_path)
     assert "LEDGER_DAILY_REPORT" not in rep["alerts"]
     st = json.loads((Path(state) / "state.json").read_text())
     assert "2026-12-02" not in st["ledgers"]["v5"].get("daily_reports", [])
+
+
+# ------------------------------------------------------------------ research lifecycle: governor + dispatch --
+class ResearchHost(FakeHost):
+    """Machine facts and the worker are injected: nothing is spawned, signalled or measured for real."""
+
+    def __init__(self, fake, *, swap=4000.0, disk=50.0, busy=(), alive=()):
+        super().__init__(fake)
+        self.swap, self.disk, self.busy_now, self.alive = swap, disk, list(busy), set(alive)
+        self.spawned, self.stopped, self.next_pid = [], [], 4242
+
+    def swap_free_mb(self):
+        return self.swap
+
+    def disk_free_gb(self, path):
+        return self.disk
+
+    def busy(self, patterns):
+        return [p for p in patterns if p in self.busy_now]
+
+    def worker_alive(self, pid):
+        return int(pid) in self.alive
+
+    def start_worker(self, cmd, *, cwd, env, log):
+        self.spawned.append({"cmd": cmd, "cwd": cwd, "env": env})
+        self.alive.add(self.next_pid)
+        return self.next_pid
+
+    def stop_worker(self, pid):
+        self.stopped.append(int(pid))
+        self.alive.discard(int(pid))
+
+
+def _research_setup(tmp_path, **host_kw):
+    c, state, fake, _ = setup(tmp_path)
+    cfg_path = Path(state) / "CONFIG.json"
+    raw = json.loads(cfg_path.read_text())
+    raw["research"] = {"code": str(tmp_path), "expected_git_head": HEAD, "root": str(tmp_path / "research"),
+                       "runtime_root": str(tmp_path / "rt"), "panel": str(tmp_path / "panel"), "cooldown_min": 20}
+    cfg_path.write_text(json.dumps(raw))                 # a reviewed replacement, as on the host
+    return c, state, fake, ResearchHost(fake, **host_kw)
+
+
+def test_heavy_research_starts_only_when_nothing_time_critical_needs_the_machine(tmp_path):
+    c, state, fake, host = _research_setup(tmp_path)
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at("2026-12-02", 23))    # frozen, predicted, after hours, AC, headroom
+    assert rep["research"]["governor"]["allowed"], rep["research"]["governor"]
+    assert rep["research"]["started"] == {"pid": 4242, "light_only": False}
+    sp = host.spawned[0]
+    assert sp["env"]["QT_RUNTIME_ROOT"] == str(tmp_path / "rt") and "--light-only" not in sp["cmd"]
+    assert not any(k.startswith("QT_") and k != "QT_RUNTIME_ROOT" for k in sp["env"])
+    rep2, _ = tick(state, host, at("2026-12-02", 23, 10))
+    assert rep2["research"]["running"]["pid"] == 4242 and len(host.spawned) == 1     # never two at once
+
+
+@pytest.mark.parametrize("when,kw,reason", [
+    (("2026-12-03", 11), {}, "MARKET_HOURS"),
+    (("2026-12-03", 17), {}, "COLLECTION_PENDING:2026-12-03"),
+    (("2026-12-02", 23), {"swap": 300.0}, "LOW_SWAP:300MB"),
+    (("2026-12-02", 23), {"disk": 2.0}, "LOW_DISK:2.0GB"),
+    (("2026-12-02", 23), {"busy": ["profile_paper_cycl[e]"]}, "HEAVY_JOB:profile_paper_cycl[e]"),
+])
+def test_time_critical_work_and_scarce_resources_defer_heavy_research(tmp_path, when, kw, reason):
+    c, state, fake, host = _research_setup(tmp_path, **kw)
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at(*when))
+    gov = rep["research"]["governor"]
+    assert not gov["allowed"] and reason in gov["reasons"], gov
+    assert rep["research"]["started"]["light_only"] is True and "--light-only" in host.spawned[0]["cmd"]
+
+
+def test_battery_defers_heavy_research(tmp_path):
+    c, state, fake, host = _research_setup(tmp_path)
+    fake.power = "BATTERY"
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at("2026-12-02", 23))
+    assert "NOT_ON_AC" in rep["research"]["governor"]["reasons"]
+
+
+def test_a_running_heavy_worker_is_stopped_when_collection_becomes_due(tmp_path):
+    c, state, fake, host = _research_setup(tmp_path)
+    _freeze(c, "2026-12-02")
+    tick(state, host, at("2026-12-02", 23))                                   # heavy worker 4242 starts
+    rep, n = tick(state, host, at("2026-12-03", 16))                          # 3 Dec: collection is due
+    assert host.stopped == [4242] and "COLLECTION_PENDING" in rep["research"]["stopped"]
+    assert any(m["kind"] == "RESEARCH_PREEMPTED" for m in n.sent)
+    rep2, _ = tick(state, host, at("2026-12-03", 16, 30))                     # cooldown, then light only
+    assert "cooldown" in rep2["research"] or rep2["research"].get("started", {}).get("light_only")
+
+
+def test_a_moved_research_checkout_is_refused_loudly(tmp_path):
+    c, state, fake, host = _research_setup(tmp_path)
+    fake.head = "0" * 40
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-02", 23))
+    assert rep["research"]["refused"] == "RESEARCH_CHECKOUT_MOVED" and host.spawned == []
+    assert any(m["kind"] == "RESEARCH_REFUSED" for m in n.sent)
+
+
+def test_without_a_research_block_nothing_changes(tmp_path):
+    c, state, fake, host = setup(tmp_path)
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at("2026-12-02", 23))
+    assert "research" not in rep

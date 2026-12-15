@@ -1,0 +1,168 @@
+"""The autonomous research lifecycle: discovery -> confirmation -> learning -> forward registration -> decay ->
+replacement, one restart-safe step at a time. Network-free, synthetic panels (FIXTURE), isolated stores."""
+from __future__ import annotations
+
+import json
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+from research import registry as REG
+from research import scientific_memory as SM
+from research.native_discovery import catalogue as CAT
+from research.native_discovery import fdr as FDR
+from research.native_discovery import lifecycle as LC
+from research.native_discovery import lifecycle_demo as DEMO
+from research.native_discovery.learning import Learner
+
+T0 = datetime(2026, 12, 16, 20, 0, tzinfo=timezone.utc)
+
+
+@pytest.fixture()
+def stores(tmp_path, monkeypatch):
+    monkeypatch.setattr(REG, "_DB_PATH", str(tmp_path / "experiments.db"))
+    monkeypatch.setattr(SM, "_DB_PATH", str(tmp_path / "scientific_memory.db"))
+    return tmp_path
+
+
+@pytest.fixture(scope="module")
+def panel(tmp_path_factory):
+    return DEMO.synthetic_panel(tmp_path_factory.mktemp("fixture"))
+
+
+def _run(root, panel, steps, **kw):
+    out, t = [], T0
+    for _ in range(steps):
+        r = LC.step(root, panel, now=t, budget=1, n_boot=40, existing_forward=kw.get("existing", {}))
+        out.append(r)
+        t += timedelta(hours=1)
+        if (r.get("heavy") or {}).get("kind") == "IDLE":
+            break
+    return out
+
+
+def test_learner_keeps_old_state_files_and_learns_confirmations_once(tmp_path):
+    pri = CAT.priors(CAT.load())
+    mech = next(m for m, p in pri.items() if p["class"] == "SEARCHABLE")
+    (tmp_path / "m.json").write_text(json.dumps({mech: {"prior_a": 1.0, "prior_b": 1.0, "successes": 2,
+                                                       "failures": 1, "trials": []}}))   # a pre-15-Dec file
+    L = Learner(tmp_path / "m.json", pri)
+    assert L.state[mech].confirm_mean == 0.5
+    v0 = L.value_of_information(mech, 1.0)
+    L.record_confirmation(mech, "h1", False)
+    L.record_confirmation(mech, "h1", False)                  # idempotent
+    assert L.state[mech].confirm_failures == 1 and L.state[mech].confirm_mean == pytest.approx(1 / 3)
+    assert L.value_of_information(mech, 1.0) < v0
+
+
+def test_confirmation_stream_schedule_is_front_loaded_and_valid():
+    s = FDR.LordState(alpha=0.05, schedule="short")
+    assert s.level() == pytest.approx(0.0125)                 # gamma_1 = 1/2 times W0 = 0.025
+    assert sum(FDR.gamma(t, "short") for t in range(1, 100000)) == pytest.approx(1.0, abs=1e-4)
+    assert all(FDR.gamma(t, "short") >= FDR.gamma(t + 1, "short") for t in range(1, 500))
+    assert FDR.LordState().schedule == "log"                   # the discovery stream is unchanged
+
+
+def test_the_lifecycle_discovers_confirms_learns_and_reselects_on_its_own(stores, panel):
+    root = stores / "life"
+    steps = _run(root, panel, 14)
+    kinds = [((s.get("heavy") or {}).get("kind")) for s in steps]
+    assert "DISCOVERY_CYCLE" in kinds and "CONFIRMATION_RESULT" in kinds and kinds[-1] == "IDLE"
+    res = {a["preregistration"]: a for a in LC.actions(root) if a["kind"] == "CONFIRMATION_RESULT"}
+    by_prim = {pid.split("-")[3]: a for pid, a in res.items()}
+    assert by_prim["reversal_5"]["confirmed"] is True             # planted in development AND validation
+    assert by_prim["intraday_mean_21"]["confirmed"] is False      # planted in development only
+    assert all(a["consistent"] for a in res.values())             # the frozen rule == LORD++ decision
+    # every preregistration was written, with its level, BEFORE its look; levels come from the stream
+    pre = [a for a in LC.actions(root) if a["kind"] == "PREREGISTERED"]
+    lvls = [a["alpha"] for a in pre]
+    assert lvls[0] == pytest.approx(0.0125)
+    for a in pre:
+        doc = json.loads((root / "preregs" / f"{a['preregistration']}.json").read_text())
+        assert doc["decision_rule"]["alpha"] == a["alpha"] and doc["frozen_before_any_validation_data_was_read"]
+    L = Learner(root / "mechanisms.json", CAT.priors(CAT.load()))
+    assert L.state["M-RV-STR"].confirm_mean == pytest.approx(2 / 3)
+    assert L.state["M-MS-OVERNIGHT"].confirm_mean == pytest.approx(1 / 3)
+    lanes = sorted(p.stem for p in (root / "forward" / "lanes").glob("*.json"))
+    assert len(lanes) == 1 and lanes[0].startswith("L-reversal_5-")
+    # the sibling of the unconfirmed mechanism was not looked at on the same window
+    assert any(a["kind"] == "CONFIRM_DEFERRED_NOT_DISTINCT" and a["primitive"] == "overnight_mean_21"
+               for a in LC.actions(root))
+    # restart safety: running again repeats nothing
+    n = len(LC.actions(root))
+    again = LC.step(root, panel, now=T0 + timedelta(hours=40), budget=1, n_boot=40, existing_forward={})
+    assert again["learned"] == [] and again["forward"] == [] and again["heavy"]["kind"] == "IDLE"
+    assert len(LC.actions(root)) == n + 1
+
+
+def test_light_only_learns_but_never_runs_heavy_work(stores, panel):
+    out = LC.step(stores / "life", panel, heavy=False, now=T0, existing_forward={})
+    assert out["heavy"]["kind"] == "HEAVY_DEFERRED"
+    assert REG.list_experiments() == []
+
+
+def test_an_interrupted_confirmation_resumes_with_disclosure_then_is_abandoned(stores, panel, monkeypatch):
+    root = stores / "life"
+    _run(root, panel, 1)                                          # discovery finds a lead
+    calls = {"n": 0}
+
+    def boom(*a, **k):
+        calls["n"] += 1
+        raise KeyboardInterrupt("power cut")
+    with pytest.raises(KeyboardInterrupt):
+        LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={}, _evaluate=boom)
+    running = [c for c in LC.confirmations() if c["status"] == "RUNNING"]
+    assert len(running) == 1 and running[0]["result"] is None
+    for i in range(LC.MAX_RESUMES):
+        with pytest.raises(KeyboardInterrupt):
+            LC.step(root, panel, now=T0 + timedelta(hours=2 + i), n_boot=40, existing_forward={}, _evaluate=boom)
+    resumed = [a for a in LC.actions(root) if a["kind"] == "RESUMED"]
+    assert len(resumed) == LC.MAX_RESUMES and "interrupted before any statistic" in resumed[0]["note"]
+    out = LC.step(root, panel, now=T0 + timedelta(hours=9), n_boot=40, existing_forward={}, _evaluate=boom)
+    assert out["heavy"]["kind"] == "ABANDONED_INTERRUPTED"
+    assert calls["n"] == 1 + LC.MAX_RESUMES                       # never a fourth attempt
+
+
+def test_a_gate_refusal_is_recorded_once_and_never_retried(stores, panel, monkeypatch):
+    from research.knowledge_ledger import gate as G
+    root = stores / "life"
+    _run(root, panel, 1)
+    monkeypatch.setattr(G, "check", lambda p, recs=None: G.Decision(False, G.CONSUMED_PERIOD, ["consumed (test)"]))
+    LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={})
+    LC.step(root, panel, now=T0 + timedelta(hours=2), n_boot=40, existing_forward={})
+    refused = [a for a in LC.actions(root) if a["kind"] == "CONFIRM_REFUSED"]
+    assert len({a["primitive"] for a in refused}) == len(refused) >= 1
+    assert not (root / "preregs").exists() or not list((root / "preregs").glob("*.json"))
+
+
+def test_a_primitive_already_forward_tested_gets_no_duplicate_lane(stores, panel):
+    root = stores / "life"
+    _run(root, panel, 14, existing={"reversal_5": "v5:N4_reversal_long"})
+    lanes_dir = root / "forward" / "lanes"
+    assert not lanes_dir.exists() or list(lanes_dir.glob("*.json")) == []
+    assert any(a["kind"] == "FORWARD_ALREADY_COVERED" and a["by"] == "v5:N4_reversal_long"
+               for a in LC.actions(root))
+
+
+def test_decay_marks_the_belief_and_nominates_another_family_first(stores, panel):
+    root = stores / "life"
+    _run(root, panel, 14)
+    lane = next((root / "forward" / "lanes").glob("*.json"))
+    lid = lane.stem
+    obs = root / "forward" / "observations"
+    obs.mkdir(parents=True, exist_ok=True)
+    (obs / f"{lid}.jsonl").write_text("".join(json.dumps({"session": f"2027-01-{d:02d}", "rank_ic": -0.25}) + "\n"
+                                              for d in range(1, 20)))
+    out = LC.step(root, panel, now=T0 + timedelta(days=30), n_boot=40, existing_forward={})
+    dec = [a for a in out["decay"] if a["kind"] == "DECAYED"]
+    assert len(dec) == 1 and dec[0]["lane_id"] == lid
+    nom = json.loads((root / "nominations" / f"{lid}.json").read_text())
+    pri = CAT.priors(CAT.load())
+    assert pri[nom["mechanism"]]["family"] != pri["M-RV-STR"]["family"]
+    statement = ("Primitive reversal_5 (M-RV-STR) ranks executable 10-session forward returns "
+                 f"(confirmatory, {LC.VALIDATION[0]}..{LC.VALIDATION[1]})")
+    belief = SM.get_belief(SM.belief_id(statement, "primitive:reversal_5:h10:confirmed"))
+    assert belief and belief["drift_status"] == "DECAYING"                    # kept, never deleted
+    out2 = LC.step(root, panel, now=T0 + timedelta(days=31), n_boot=40, existing_forward={})
+    assert [a for a in out2["decay"] if a["kind"] == "DECAYED"] == []          # once

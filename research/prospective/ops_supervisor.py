@@ -163,6 +163,10 @@ class Config:
     start: str
     intel_root: Path | None = None
     extra_ledgers: tuple = ()
+    # The autonomous research lifecycle (research/native_discovery/lifecycle.py), launched as a detached worker
+    # only when research_governor() allows heavy work: {code, expected_git_head, root, runtime_root, panel,
+    # budget, cooldown_min, max_runtime_min, min_swap_mb, min_disk_gb}. None = not configured.
+    research: dict | None = None
     runbook: str = "docs/runbooks/2026-12-02-research-supervisor.md"
 
     @property
@@ -188,7 +192,7 @@ class Config:
                        for e in raw.get("extra_ledgers") or [])
         cfg = cls(state_root=Path(state_root), collector_label=raw["collector_label"], python=raw["python"],
                   ledger_expected=raw["ledger_expected"], notify=tuple(raw.get("notify") or ()), start=raw["start"],
-                  extra_ledgers=extras, **p)
+                  extra_ledgers=extras, research=raw.get("research"), **p)
         cfg.validate()
         return cfg
 
@@ -197,6 +201,15 @@ class Config:
         for name, r in roots.items():
             if _inside(self.state_root, r) or _inside(r, self.state_root):
                 raise SupervisorError(f"the supervisor state root must be outside the {name} root")
+        if self.research is not None:
+            missing = [k for k in ("code", "expected_git_head", "root", "runtime_root", "panel")
+                       if not self.research.get(k)]
+            if missing:
+                raise SupervisorError(f"research lifecycle config lacks {missing}")
+            rroot = Path(self.research["root"])
+            for name, r in (("collector", self.collector_root), ("state", self.state_root)):
+                if _inside(rroot, r) or _inside(r, rroot):
+                    raise SupervisorError(f"the research lifecycle root must be outside the {name} root")
         names = [L.name for L in self.ledgers]
         if len(set(names)) != len(names) or len({str(L.root) for L in self.ledgers}) != len(names):
             raise SupervisorError("every ledger needs its own name and its own root")
@@ -233,6 +246,56 @@ class Host:
     """Everything that touches the machine or the network, injectable for tests."""
     run: Callable[..., subprocess.CompletedProcess] = subprocess.run
     clock: Callable[[], datetime] = _now
+
+    spawn: Callable[..., int] | None = None
+    kill: Callable[[int, int], None] | None = None
+
+    def swap_free_mb(self) -> float | None:
+        try:
+            out = self.run(["sysctl", "-n", "vm.swapusage"], capture_output=True, text=True, timeout=20).stdout
+            m = re.search(r"free = ([0-9.]+)M", out or "")
+            return float(m.group(1)) if m else None
+        except Exception:                                          # noqa: BLE001 - unknown, never fatal
+            return None
+
+    def disk_free_gb(self, path: Path) -> float | None:
+        try:
+            return shutil.disk_usage(str(path)).free / 1024 ** 3
+        except OSError:
+            return None
+
+    def busy(self, patterns) -> list[str]:
+        """Which heavy-job command patterns are running now (pgrep; bracketed so it never matches itself)."""
+        hits = []
+        for pat in patterns:
+            try:
+                r = self.run(["pgrep", "-f", pat], capture_output=True, text=True, timeout=20)
+                if r.returncode == 0 and (r.stdout or "").strip():
+                    hits.append(pat)
+            except Exception:                                      # noqa: BLE001
+                continue
+        return hits
+
+    def worker_alive(self, pid: int) -> bool:
+        """The pid is alive AND is a lifecycle worker (a recycled pid after a reboot is not ours)."""
+        try:
+            r = self.run(["ps", "-o", "command=", "-p", str(int(pid))], capture_output=True, text=True, timeout=20)
+        except Exception:                                          # noqa: BLE001
+            return False
+        return r.returncode == 0 and "research.native_discovery.lifecycle" in (r.stdout or "")
+
+    def start_worker(self, cmd: list, *, cwd: str, env: dict, log: Path) -> int:
+        if self.spawn is not None:
+            return int(self.spawn(cmd, cwd=cwd, env=env, log=log))
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with open(log, "ab") as fh:                              # its own session: survives this tick's exit
+            proc = subprocess.Popen(cmd, cwd=cwd, env=env, stdout=fh, stderr=subprocess.STDOUT,
+                                    stdin=subprocess.DEVNULL, start_new_session=True)
+        return proc.pid
+
+    def stop_worker(self, pid: int) -> None:
+        import signal
+        (self.kill or os.kill)(int(pid), signal.SIGTERM)
 
     def power(self) -> dict:
         try:
@@ -595,6 +658,119 @@ def run_ledger(cfg: Config, L: Ledger, host: Host, plan: dict, now: datetime, *,
     return out
 
 
+# ---------------------------------------------------------------- research --
+#: Heavy jobs that must never overlap the lifecycle's heavy work (bracketed: pgrep never matches itself).
+HEAVY_PATTERNS = ("profile_paper_cycl[e]", "run_ledger_backtes[t]", "xs_famil[y]", "trade_autops[y]",
+                  "bhav_store_rebuil[d]", "run_confir[m]", "upstox_collector tic[k]", "-m pytes[t]")
+QUIET_MARKET = (time(8, 45), time(15, 45))
+COLLECTION_FROM = time(15, 30)
+
+
+def research_governor(cfg: Config, host: Host, now: datetime, *, power: dict, cs: dict, ledgers: dict,
+                      c, cv) -> dict:
+    """May heavy background research run NOW? Time-critical work always wins: collection of the latest
+    session, any on-time prediction still due, market hours, battery, low swap or disk, or another heavy job.
+    The same answer gates the nightly benchmark runner (`governor` CLI)."""
+    rc = cfg.research or {}
+    reasons = []
+    if power.get("source") != "AC":
+        reasons.append("NOT_ON_AC")
+    if c.calendar_says(now.date(), cv) == "SESSION" and QUIET_MARKET[0] <= now.time() <= QUIET_MARKET[1]:
+        reasons.append("MARKET_HOURS")
+    done = set(cs.get("freezes") or []) | set(cs.get("missed") or [])
+    d = now.date()
+    for _ in range(10):                                  # the latest session whose close has passed
+        if c.calendar_says(d, cv) == "SESSION" and (d < now.date() or now.time() >= COLLECTION_FROM):
+            break
+        d -= timedelta(days=1)
+    if (c.calendar_says(d, cv) == "SESSION" and str(d) not in done and str(d) >= cfg.start
+            and now < c.freeze_deadline(d, cv)):         # after its deadline the session cannot be saved any more
+        reasons.append(f"COLLECTION_PENDING:{d}")
+    if any(v.get("due") and not v.get("ok") for v in (ledgers or {}).values()):
+        reasons.append("PREDICTION_DUE")
+    swap = host.swap_free_mb()
+    if swap is not None and swap < float(rc.get("min_swap_mb", 1100)):
+        reasons.append(f"LOW_SWAP:{int(swap)}MB")
+    disk = host.disk_free_gb(cfg.collector_root)
+    if disk is not None and disk < float(rc.get("min_disk_gb", 4.0)):
+        reasons.append(f"LOW_DISK:{disk:.1f}GB")
+    reasons += [f"HEAVY_JOB:{p}" for p in host.busy(tuple(rc.get("heavy_patterns") or HEAVY_PATTERNS))]
+    return {"allowed": not reasons, "reasons": reasons, "swap_free_mb": swap,
+            "disk_free_gb": None if disk is None else round(disk, 2)}
+
+
+def _research_identity_ok(rc: dict, host: Host) -> tuple[bool, str]:
+    code = str(rc["code"])
+    try:
+        head = host.run(["git", "-C", code, "rev-parse", "HEAD"], capture_output=True, text=True,
+                        timeout=30).stdout.strip()
+        dirty = host.run(["git", "-C", code, "status", "--porcelain"], capture_output=True, text=True,
+                         timeout=60).stdout.strip()
+    except Exception as exc:                                       # noqa: BLE001
+        return False, f"GIT_UNAVAILABLE:{type(exc).__name__}"
+    if head != rc["expected_git_head"]:
+        return False, "RESEARCH_CHECKOUT_MOVED"
+    if dirty:
+        return False, "RESEARCH_CHECKOUT_DIRTY"
+    return True, "OK"
+
+
+def research_dispatch(cfg: Config, host: Host, now: datetime, gov: dict, *, dry_run: bool, alert) -> dict:
+    """Start one lifecycle step as a detached worker (heavy only when the governor allows; otherwise the light
+    learn/forward/decay part), stop a heavy worker as soon as time-critical work appears, never two at once.
+    The worker's own records make a stopped step resumable: nothing here decides research."""
+    rc = cfg.research
+    wf = cfg.state_root / "research_worker.json"
+    w = _read_json(wf, {}) or {}
+    out: dict = {"governor": gov}
+    pid = w.get("pid")
+    if pid and not w.get("ended_at"):
+        if host.worker_alive(int(pid)):
+            age = (now - datetime.fromisoformat(w["started_at"])).total_seconds() / 60
+            out["running"] = {"pid": pid, "age_min": round(age, 1), "light_only": bool(w.get("light_only"))}
+            stop = None
+            if not w.get("light_only") and not gov["allowed"]:
+                stop = ("INFO", "RESEARCH_PREEMPTED", "stopped for time-critical work: " + ", ".join(gov["reasons"]))
+            elif age > float(rc.get("max_runtime_min", 240)):
+                stop = ("WARN", "RESEARCH_TIMEOUT", f"stopped after {age:.0f} min (limit {rc.get('max_runtime_min', 240)})")
+            if stop and not dry_run:
+                host.stop_worker(int(pid))
+                w.update(stopped_at=now.isoformat(), stop_reason=stop[2])
+                _atomic_write(wf, json.dumps(w, indent=1, sort_keys=True))
+                alert(stop[0], stop[1], str(pid), f"research worker {pid} {stop[2]}; it resumes from its own "
+                                                  f"records when allowed again.")
+                out["stopped"] = stop[2]
+            return out
+        w["ended_at"] = now.isoformat()
+        if not dry_run:
+            _atomic_write(wf, json.dumps(w, indent=1, sort_keys=True))
+        out["ended"] = pid
+    if w.get("started_at") and (now - datetime.fromisoformat(w["started_at"])).total_seconds() / 60 < \
+            float(rc.get("cooldown_min", 20)):
+        out["cooldown"] = True
+        return out
+    ok, why = _research_identity_ok(rc, host)
+    if not ok:
+        alert("URGENT", "RESEARCH_REFUSED", f"{now.date()}:{why}", f"the research lifecycle was NOT started: {why}.")
+        out["refused"] = why
+        return out
+    light = not gov["allowed"]
+    cmd = [cfg.python, "-m", "research.native_discovery.lifecycle", "step", "--root", str(rc["root"]),
+           "--panel", str(rc["panel"]), "--budget", str(int(rc.get("budget", 1)))] + (["--light-only"] if light else [])
+    if dry_run:
+        out["would_start"] = {"light_only": light, "cmd": cmd[3:]}
+        return out
+    # QT_RUNTIME_ROOT comes from this reviewed CONFIG (never inherited): the registry and Scientific Memory the
+    # lifecycle reads and writes are the research runtime's, not the desk's.
+    env = {**_clean_env(Path(rc["code"])), "QT_RUNTIME_ROOT": str(rc["runtime_root"])}
+    log = cfg.state_root / "research" / f"{now:%Y%m%d-%H%M%S}.log"
+    new = host.start_worker(cmd, cwd=str(rc["code"]), env=env, log=log)
+    _atomic_write(wf, json.dumps({"pid": new, "started_at": now.isoformat(), "light_only": light,
+                                  "log": str(log), "args": cmd[3:]}, indent=1, sort_keys=True))
+    out["started"] = {"pid": new, "light_only": light}
+    return out
+
+
 # ----------------------------------------------------------------- integrity --
 def run_verify(cfg: Config, host: Host) -> dict:
     cmd = [cfg.python, "-m", "research.prospective.upstox_collector", "verify", "--root", str(cfg.collector_root)]
@@ -813,6 +989,10 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                       f"{L.name} daily report for {s_last} not written: "
                       f"{rr.get('refused') or rr.get('error') or rr.get('returncode')}. Retried next tick.")
         rep["ledger"] = rep["ledgers"]["v3"]
+        # 3c. autonomous research: heavy work only when nothing time-critical needs the machine
+        if cfg.research is not None:
+            gov = research_governor(cfg, host, now, power=pw, cs=cs, ledgers=rep["ledgers"], c=c, cv=cv)
+            rep["research"] = research_dispatch(cfg, host, now, gov, dry_run=dry_run, alert=alert)
         lr = {"ran": any_ran}
         led_state = state["ledgers"]["v3"]
         # 4. integrity
@@ -880,6 +1060,8 @@ def main(argv=None) -> int:
     t.add_argument("--dry-run", action="store_true")
     s = sub.add_parser("status")
     s.add_argument("--state-root", required=True)
+    g = sub.add_parser("governor", help="exit 0 when heavy background work may run now (for shell runners)")
+    g.add_argument("--state-root", required=True)
     n = sub.add_parser("notify-test")
     n.add_argument("--state-root", required=True)
     a = ap.parse_args(argv)
@@ -893,6 +1075,16 @@ def main(argv=None) -> int:
                    extra_ledgers=json.loads(Path(a.extra_ledgers_json).read_text()) if a.extra_ledgers_json else None)
     elif a.cmd == "tick":
         out = tick(a.state_root, dry_run=a.dry_run)
+    elif a.cmd == "governor":
+        cfg = Config.load(Path(a.state_root))
+        host = Host()
+        now = _now()
+        c, cv = _calendar()
+        plans = {L.name: {**ledger_plan(cfg, L, cv, c, now), "ok": False} for L in cfg.ledgers}
+        out = research_governor(cfg, host, now, power=host.power(), cs=collector_status(cfg, host, now),
+                                ledgers=plans, c=c, cv=cv)
+        print(json.dumps(out, indent=1, default=str))
+        return 0 if out["allowed"] else 1
     elif a.cmd == "status":
         root = Path(a.state_root)
         out = {"heartbeat": _read_json(root / "heartbeat.json"), "state": _read_json(root / "state.json")}

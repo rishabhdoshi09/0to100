@@ -18,10 +18,15 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 
-def gamma(t: int) -> float:
-    """gamma_t for t >= 1: c * log(max(t, 2)) / (t * exp(sqrt(log t))), normalised (c ~ 0.0722)."""
+def gamma(t: int, schedule: str = "log") -> float:
+    """gamma_t for t >= 1. "log" (the discovery stream): c * log(max(t, 2)) / (t * exp(sqrt(log t))), normalised
+    (c ~ 0.0722), for a long stream. "short" (the confirmation stream, chosen 15 Dec 2026 before its first test):
+    1 / (t (t + 1)), front-loaded for a stream of tens of tests. LORD++ controls the FDR for ANY non-increasing
+    gamma summing to 1; the schedule only moves power between early and late tests."""
     if t < 1:
         return 0.0
+    if schedule == "short":
+        return 1.0 / (t * (t + 1))
     return 0.07720838 * math.log(max(t, 2)) / (t * math.exp(math.sqrt(math.log(t))))
 
 
@@ -32,13 +37,15 @@ class LordState:
     tests: int = 0
     rejections: list = field(default_factory=list)       # test indices (1-based) that were rejected
     history: list = field(default_factory=list)          # (index, test id, p, level, rejected)
+    schedule: str = "log"                                # fixed before the stream's first test, never changed
 
     def level(self, t: int | None = None) -> float:
         t = self.tests + 1 if t is None else t
-        lvl = gamma(t) * self.w0
+        g = lambda k: gamma(k, self.schedule)                # noqa: E731
+        lvl = g(t) * self.w0
         if self.rejections:
-            lvl += (self.alpha - self.w0) * gamma(t - self.rejections[0])
-            lvl += self.alpha * sum(gamma(t - r) for r in self.rejections[1:])
+            lvl += (self.alpha - self.w0) * g(t - self.rejections[0])
+            lvl += self.alpha * sum(g(t - r) for r in self.rejections[1:])
         return lvl
 
     def test(self, test_id: str, p: float) -> tuple[bool, float]:

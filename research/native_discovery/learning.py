@@ -6,6 +6,14 @@ trial - a FDR-controlled pass counts as a success, anything else (no information
 failure. The posterior orders the next cycle (value of information = posterior mean x untested share)
 and is written to Scientific Memory as the mechanism's evidence-backed state. Nothing here can
 promote anything: discovery passes are leads for a pre-registered confirmation, never verdicts.
+
+Confirmation verdicts are learned separately (15 Dec): a second Beta posterior per mechanism over "a
+discovery lead of this mechanism confirms on data it never saw", uniform prior Beta(1, 1), updated once
+per frozen confirmatory look (confirmed = success, not confirmed = failure). A discovery pass is not
+evidence of truth (it is FDR-controlled, not error-free), so the two are not pooled: the expected yield of
+screening one more primitive of a mechanism is P(screen pass) x P(confirm | pass) x untested share, each
+factor a posterior mean of its own conjugate Beta-Binomial model. Without any confirmation the second
+factor is 0.5 for every mechanism, so the ordering of the first cycles is unchanged.
 """
 from __future__ import annotations
 
@@ -21,6 +29,9 @@ class MechanismState:
     successes: int = 0
     failures: int = 0
     trials: list = field(default_factory=list)          # [test id, outcome]
+    confirm_successes: int = 0
+    confirm_failures: int = 0
+    confirm_trials: list = field(default_factory=list)  # [hypothesis id, CONFIRMED | NOT_CONFIRMED]
 
     @property
     def a(self) -> float:
@@ -33,6 +44,11 @@ class MechanismState:
     @property
     def mean(self) -> float:
         return self.a / (self.a + self.b)
+
+    @property
+    def confirm_mean(self) -> float:
+        """Posterior mean of P(a lead of this mechanism confirms), Beta(1 + confirmed, 1 + not confirmed)."""
+        return (1.0 + self.confirm_successes) / (2.0 + self.confirm_successes + self.confirm_failures)
 
 
 class Learner:
@@ -57,10 +73,23 @@ class Learner:
             st.failures += 1
         return st
 
+    def record_confirmation(self, mechanism: str, hypothesis_id: str, confirmed: bool) -> MechanismState:
+        """One frozen confirmatory look's verdict; idempotent (a look counts once)."""
+        st = self.state[mechanism]
+        if any(t[0] == hypothesis_id for t in st.confirm_trials):
+            return st
+        st.confirm_trials.append([hypothesis_id, "CONFIRMED" if confirmed else "NOT_CONFIRMED"])
+        if confirmed:
+            st.confirm_successes += 1
+        else:
+            st.confirm_failures += 1
+        return st
+
     def save(self) -> None:
         from core.atomic_io import atomic_write_text
         self.path.parent.mkdir(parents=True, exist_ok=True)
         atomic_write_text(self.path, json.dumps({k: asdict(v) for k, v in self.state.items()}, indent=1))
 
     def value_of_information(self, mechanism: str, untested_share: float) -> float:
-        return self.state[mechanism].mean * max(0.0, min(1.0, untested_share))
+        st = self.state[mechanism]
+        return st.mean * st.confirm_mean * max(0.0, min(1.0, untested_share))
