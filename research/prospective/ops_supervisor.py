@@ -136,6 +136,9 @@ class Ledger:
     expected: dict
     store_arg: bool = False
     report: bool = False          # the ledger has a ``daily-report`` command: run it once per frozen session
+    # The ledger's registered first session, used until its SPEC.json exists (15 Dec: v5 was activated before its
+    # first prediction, and the supervisor charged it with misses for every earlier freeze).
+    first_session: str | None = None
 
 
 def _check_expected(name: str, exp: dict) -> None:
@@ -181,7 +184,8 @@ class Config:
              if k in ("collector_root", "collector_code", "shadow_root", "ledger_root", "ledger_code", "env_file",
                       "intel_root")}
         extras = tuple(Ledger(e["name"], e["module"], Path(e["root"]), Path(e["code"]), dict(e["expected"]),
-                              bool(e.get("store_arg")), bool(e.get("report"))) for e in raw.get("extra_ledgers") or [])
+                              bool(e.get("store_arg")), bool(e.get("report")), e.get("first_session"))
+                       for e in raw.get("extra_ledgers") or [])
         cfg = cls(state_root=Path(state_root), collector_label=raw["collector_label"], python=raw["python"],
                   ledger_expected=raw["ledger_expected"], notify=tuple(raw.get("notify") or ()), start=raw["start"],
                   extra_ledgers=extras, **p)
@@ -477,7 +481,7 @@ def ledger_identity_ok(L: Ledger, host: Host) -> tuple[bool, str]:
 def ledger_plan(cfg: Config, L: Ledger, cv, c, now: datetime) -> dict:
     """Which freezes the ledger may still predict on time, and which it has missed. Never both."""
     spec = _read_json(L.root / "SPEC.json") or {}
-    first = (spec.get("spec") or {}).get("first_session") or cfg.start
+    first = (spec.get("spec") or {}).get("first_session") or L.first_session or cfg.start
     preds = {p.stem for p in (L.root / "predictions").glob("*.json")}
     due, missed, cutoffs = [], [], {}
     for f in sorted((cfg.collector_root / "freezes").glob("*.json")):
@@ -539,6 +543,13 @@ def run_ledger_report(cfg: Config, L: Ledger, host: Host, session: str, *, dry_r
     out = {"ran": True, "ok": r.returncode == 0, "returncode": r.returncode}
     if r.returncode != 0:
         out["stderr_tail"] = (r.stderr or "")[-300:]
+    else:
+        try:
+            status = (json.loads(r.stdout or "{}") or {}).get("status")
+        except (ValueError, AttributeError):
+            status = None
+        if status == "NOT_REGISTERED":      # exit 0 but nothing written: never announce it as a report
+            out.update(ok=False, status=status)
     return out
 
 
@@ -795,6 +806,8 @@ def tick(state_root, *, host: Host | None = None, notifier: Notifier | None = No
                 alert("INFO", "LEDGER_DAILY_REPORT", f"{L.name}:{s_last}",
                       f"{L.name} daily operational report for {s_last} written on the host "
                       f"({L.root.name}/reports/). Interim, not confirmation.")
+            elif rr.get("status") == "NOT_REGISTERED":
+                pass                         # before the ledger's first prediction there is nothing to report
             elif rr.get("refused") or (rr.get("ran") and not rr.get("ok")):
                 alert("WARN", "LEDGER_DAILY_REPORT_FAILED", f"{L.name}:{s_last}",
                       f"{L.name} daily report for {s_last} not written: "

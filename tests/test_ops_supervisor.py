@@ -372,3 +372,68 @@ def test_network_probe_tls_check_uses_the_same_trust_store_as_requests(monkeypat
     monkeypatch.setattr(ssl, "create_default_context", ctx)
     assert S._tls_context() is not None
     assert seen.get("cafile") == certifi.where()
+
+
+def _v5_beside_v3(tmp_path, *, first_session=None, report_stdout='{"status": "NOT_REGISTERED"}'):
+    """A reporting extra ledger that has NOT registered yet (no SPEC.json), with stubbed run/daily-report."""
+    c = _collector(tmp_path)
+    for sub in ("missed", "outcomes", "receipts/official", "receipts/ref", "log"):
+        (c / sub).mkdir(parents=True, exist_ok=True)
+    (tmp_path / "shadow" / "predictions").mkdir(parents=True)
+    state = tmp_path / "supervisor"
+    led = {"name": "v5", "module": "research.prospective.shadow_research_v5", "root": tmp_path / "v5",
+           "code": tmp_path, "store_arg": True, "report": True,
+           "expected": {"git_head": HEAD, "code_sha256": "5" * 64, "spec_sha256": "6" * 64}}
+    if first_session:
+        led["first_session"] = first_session
+    S.init(state, collector_root=c, collector_code=tmp_path, shadow_root=tmp_path / "shadow",
+           ledger_root=tmp_path / "ledger", ledger_code=tmp_path, python="python",
+           ledger_expected={"git_head": HEAD, "code_sha256": R.code_sha256(), "spec_sha256": R.spec_sha256()},
+           env_file=None, notify=("telegram",), start="2026-12-01", extra_ledgers=[led])
+    fake = FakeRun()
+    real = fake.__call__
+    calls = []
+
+    def run(cmd, **kw):
+        if "research.prospective.shadow_research_v5" in cmd:
+            sub = cmd[cmd.index("research.prospective.shadow_research_v5") + 1]
+            calls.append(sub)
+            out = report_stdout if sub == "daily-report" else json.dumps({"written": [], "before_spec": []})
+            return subprocess.CompletedProcess(cmd, 0, out, "")
+        return real(cmd, **kw)
+    host = FakeHost(fake)
+    host.run = run
+    return c, state, host, calls
+
+
+def test_an_unregistered_ledger_is_not_charged_with_sessions_before_its_configured_first_session(tmp_path):
+    """15 Dec 22:36: v5 (first_session 2026-12-15) was activated before its first prediction; with no SPEC.json the
+    supervisor fell back to its own start and sent four false LEDGER_MISSED_PUBLICATION alerts for 2-11 Dec."""
+    c, state, host, _ = _v5_beside_v3(tmp_path, first_session="2026-12-15")
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-04", 21))                      # 2 Dec is past its cutoff
+    v5_missed = [m for m in n.sent if "v5 research prediction" in m["text"]]
+    assert v5_missed == [] and rep["ledgers"]["v5"]["due"] == []
+    st = json.loads((Path(state) / "state.json").read_text())
+    assert st["ledgers"]["v5"]["missed"] == {}
+    assert not (Path(state) / "ledger_missed.jsonl").exists() or "v5" not in (Path(state) / "ledger_missed.jsonl").read_text()
+
+
+def test_without_a_configured_first_session_the_old_fallback_still_records_misses(tmp_path):
+    c, state, host, _ = _v5_beside_v3(tmp_path)
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-04", 21))
+    assert any("v5 research prediction for 2026-12-02" in m["text"] for m in n.sent)
+
+
+def test_a_daily_report_that_wrote_nothing_is_not_announced_as_written(tmp_path):
+    """The v5 CLI answers NOT_REGISTERED (exit 0, no files) before its first prediction; the supervisor announced
+    'daily operational report ... written' anyway and marked the session done."""
+    c, state, host, calls = _v5_beside_v3(tmp_path)                          # no first_session: 2 Dec is 'missed'
+    _freeze(c, "2026-12-02")
+    rep, n = tick(state, host, at("2026-12-04", 21))
+    assert "daily-report" in calls
+    assert rep["ledger_reports"]["v5"]["status"] == "NOT_REGISTERED" and not rep["ledger_reports"]["v5"]["ok"]
+    assert "LEDGER_DAILY_REPORT" not in rep["alerts"]
+    st = json.loads((Path(state) / "state.json").read_text())
+    assert "2026-12-02" not in st["ledgers"]["v5"].get("daily_reports", [])
