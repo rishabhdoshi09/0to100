@@ -34,7 +34,7 @@ The v5 ledger's own `daily-report` measures items 1–5 for its lanes. Items 6�
 | --- | --- | --- |
 | 1 Selected and why | v5 report `today` | — |
 | 2 Experimental trades | v5 report open and completed formations | which completions are new since the last readable brief |
-| 3 Rejected and missed | v5 report (no prediction, no fill, refusals, overlay drops) + v5 `predictions/` + collector `outcomes/<s>/h10.json` | each name the AVOID overlay dropped is compared on its **recorded** 10-session gross with the names added instead: `EXCLUSION_HELPED`, `DROPPED_NAME_DID_BETTER` or `UNKNOWN` (never imputed) |
+| 3 Rejected and missed | v5 report (no prediction, no fill, refusals, overlay drops) + v5 `predictions/` + collector `outcomes/<s>/h10.json` | refusals reported once as new, then counted as earlier; each name the AVOID overlay dropped is compared on its **recorded** 10-session gross with the names added instead: `EXCLUSION_HELPED`, `DROPPED_NAME_DID_BETTER` or `UNKNOWN` (never imputed) |
 | 4 Net returns | v5 report `portfolio` | a lane with no scored formation shows "no result", not the Rs 0.00 the v5 report writes |
 | 5 Benchmark-relative | v5 report (vs plain 12-1 momentum, basket, beta-matched) | — |
 | 6 New hypotheses | experiment registry (programmes `native-screen-v1`, `native-search-v1`, confirmatory looks). If the registry can't be read, `cycles/*.json` (screens only, and it says so) | trials since the last brief whose registry was readable |
@@ -90,7 +90,7 @@ The supervisor validates the block before writing anything:
   Neither changed module is in their closures.
 - **Merge after v5 activation.** The supervisor change is inert without a `brief` block, but merging after v5 activation keeps the activation steps (T0b) exactly as handed over. The activation deadline is 09:15 IST on 16 Dec.
 - **Both input roots are needed.** The brief's discovery inputs must be the staging runtime's registry and Scientific Memory, the ones native discovery writes. The production runtime's databases would describe a different programme.
-- **Tests.** `tests/test_daily_brief.py` has 12 tests and `tests/test_ops_supervisor.py` gained 4. I deliberately broke the module five ways, one at a time, and each was caught by a failing test:
+- **Tests.** `tests/test_daily_brief.py` has 13 tests and `tests/test_ops_supervisor.py` gained 4. I deliberately broke the module five ways, one at a time, and each was caught by a failing test:
   - comparing with the last brief rather than the last readable one;
   - imputing an unknown outcome;
   - writing Rs 0 for no result;

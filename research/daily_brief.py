@@ -250,7 +250,9 @@ def resolved_exclusions(rep: dict, v5_root, collector_root) -> dict:
             "note": "gross 10-session outcomes as recorded; a single formation is anecdote, not evidence"}
 
 
-def rejected_and_missed(rep: dict, v5_root, collector_root) -> dict:
+def rejected_and_missed(rep: dict, v5_root, collector_root, prevs: list[dict]) -> dict:
+    prior = _prev_part(prevs, "experimental_trades")
+    seen = prior.get("completed_seen") or {}
     not_predicting, not_filled, filtered = [], [], []
     for lid, L in rep["lanes"].items():
         t = L.get("today") or {}
@@ -261,12 +263,15 @@ def rejected_and_missed(rep: dict, v5_root, collector_root) -> dict:
         for p in o.get("positions") or []:
             if p.get("fill") not in _WAITING:
                 not_filled.append({"lane": lid, "formed": o.get("formed"), "symbol": p.get("symbol"),
-                                   "status": p.get("fill"), "reason": "no simulated fill at the entry open"})
+                                   "status": p.get("fill"), "reason": "no simulated fill at the entry open",
+                                   "new_since_previous_brief": True})
         for f in L.get("completed_formations") or []:
             for p in f.get("positions") or []:
                 if p.get("refusal"):
                     not_filled.append({"lane": lid, "formed": f.get("formed"), "symbol": p.get("symbol"),
-                                       "status": p.get("exit_status"), "reason": p["refusal"]})
+                                       "status": p.get("exit_status"), "reason": p["refusal"],
+                                       "new_since_previous_brief": (f.get("formed") not in set(seen.get(lid) or []))
+                                       if prior else None})
         ov = t.get("overlay")
         if ov:
             filtered.append({"lane": lid, "session": t.get("session"), "rule": ov.get("rule"),
@@ -531,7 +536,7 @@ def compose(*, out_root, as_of: str | None = None, v5_root=None, collector_root=
                                                    "net_returns", "benchmark_relative")}
     else:
         s15 = {"selected": selected(rep), "experimental_trades": experimental_trades(rep, prevs),
-               "rejected_and_missed": rejected_and_missed(rep, v5_root, collector_root),
+               "rejected_and_missed": rejected_and_missed(rep, v5_root, collector_root, prevs),
                "net_returns": net_returns(rep), "benchmark_relative": benchmark_relative(rep)}
     inputs = {"v5_report": {"path": str(Path(v5_root) / "reports") if v5_root else None,
                             "available": rep is not None, "as_of": (rep or {}).get("as_of"),
@@ -634,8 +639,14 @@ def render_markdown(b: dict) -> str:
     else:
         for x in R["lanes_not_predicting"]:
             out.append(f"- {x['lane']} predicted nothing ({x['status']}): {x['reason']}")
+        older = 0
         for x in R["not_filled_or_refused"]:
+            if x.get("new_since_previous_brief") is False:
+                older += 1
+                continue
             out.append(f"- {x['lane']} {x['symbol']} (formed {x['formed']}): {x['status']}, {x['reason']}")
+        if older:
+            out.append(f"- {older} earlier refusal(s) already reported (all are listed in the JSON)")
         for x in R["filtered_today"]:
             for d in x["dropped_from_momentum"]:
                 out.append(f"- {x['lane']} overlay dropped {d['symbol']}: {d['reason']}")

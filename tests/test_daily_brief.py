@@ -333,3 +333,25 @@ def test_the_brief_never_writes_inside_a_ledger_or_state_root(tmp_path, monkeypa
     B.main(["--out-root", str(tmp_path / "out"), "--v5-root", str(tmp_path / "v5"), "--collector-root", str(c)])
     after = sorted(str(p.relative_to(tmp_path)) for p in tmp_path.rglob("*") if "out" not in p.parts)
     assert before == after and (tmp_path / "out" / "briefs" / f"{AS_OF}.md").exists()
+
+
+def test_a_refusal_is_reported_once_as_new_and_then_counted_as_earlier(tmp_path, monkeypatch):
+    c, starts, rep = _v5(tmp_path, monkeypatch)
+    # one book name of the first formation had no usable outcome: v5 records it as a refusal
+    lane = rep["lanes"]["N4_reversal_long"]
+    pos = lane["completed_formations"][0]["positions"][0]
+    pos.update(exit_status="NO_ENTRY", refusal="no usable outcome: scored at the formation's worst gross")
+    (tmp_path / "v5" / "reports" / f"{AS_OF}.json").write_text(json.dumps(rep))
+    out = tmp_path / "out"
+    B.write(B.compose(out_root=out, as_of="2027-01-19", v5_root=tmp_path / "v5"), out)    # no report that day
+    (tmp_path / "v5" / "reports" / "2027-01-21.json").write_text(json.dumps({**rep, "as_of": "2027-01-21"}))
+    first = B.compose(out_root=out, as_of=AS_OF, v5_root=tmp_path / "v5")
+    B.write(first, out)
+    x, = [r for r in first["sections"]["rejected_and_missed"]["not_filled_or_refused"] if r["symbol"] == pos["symbol"]]
+    assert x["new_since_previous_brief"] is None and x["status"] == "NO_ENTRY"          # no readable baseline yet
+    assert f"{pos['symbol']} (formed {x['formed']}): NO_ENTRY" in (out / "briefs" / f"{AS_OF}.md").read_text()
+    second = B.compose(out_root=out, as_of="2027-01-21", v5_root=tmp_path / "v5")
+    y, = [r for r in second["sections"]["rejected_and_missed"]["not_filled_or_refused"] if r["symbol"] == pos["symbol"]]
+    assert y["new_since_previous_brief"] is False
+    md = B.render_markdown(second)
+    assert f"{pos['symbol']} (formed" not in md and "1 earlier refusal(s) already reported" in md
