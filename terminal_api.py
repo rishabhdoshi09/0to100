@@ -1145,8 +1145,10 @@ def _fo_paper_payload() -> dict[str, Any]:
             status = store.status()
             open_positions = store.load_positions()
             recent_closed = store.load_trades(limit=50)
+        from product.fo_entry_suspension import read_state as _fo_entry_suspension
         return {
             "available": True,
+            "entry_suspension": _fo_entry_suspension(),
             "status": status,
             "open_positions": open_positions,
             "recent_closed_trades": recent_closed,

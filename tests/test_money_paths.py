@@ -6221,3 +6221,40 @@ class TestCroreAccountPaperCapital:
         assert PA.exploration_risk_pct() == PA.EXPLORATION_RISK_PCT
         monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "1.0")
         assert PA._risk_pct_for({"exploration_risk_pct": PA.exploration_risk_pct()}) <= 1.0
+
+
+class TestFoNewEntrySuspension:
+    """Owner 2026-12-15: F&O new paper entries can be suspended pending an audit
+    while every open option position keeps its stop/target/EOD supervision.
+    Enforced at the single F&O paper opener; an unreadable switch fails closed
+    for new entries only."""
+
+    def _cycle(self, store, now, client):
+        from product.fo_paper_runtime import run_fo_paper_cycle
+        from tests.test_fo_paper_runtime import _directional
+        return run_fo_paper_cycle(_directional(), client=client, now_ist=now,
+                                  allow_new_entries=True, store=store, capital=200_000)
+
+    def test_suspension_blocks_new_entries_and_still_settles_the_open_stop(self, tmp_path, monkeypatch):
+        from datetime import datetime, timedelta, timezone
+        from product import fo_entry_suspension as S
+        from product.fo_paper_store import FoPaperStore
+        from tests.test_fo_paper_runtime import _QuoteClient
+        monkeypatch.setenv("QT_RUNTIME_ROOT", str(tmp_path / "runtime"))
+        monkeypatch.delenv(S.ENV, raising=False)
+        now = datetime(2026, 9, 29, 10, 15, tzinfo=timezone(timedelta(hours=5, minutes=30)))
+        with FoPaperStore(tmp_path / "fo.sqlite3") as store:
+            assert self._cycle(store, now, _QuoteClient(last=50, high=50, low=50, bid=49))["opened_count"] == 1
+        S.suspend("F&O audit pending")
+        with FoPaperStore(tmp_path / "fo.sqlite3") as store:
+            later = self._cycle(store, now + timedelta(days=1), _QuoteClient(last=35, high=51, low=30, bid=34))
+        assert later["settled_count"] == 1 and later["opened_count"] == 0
+        assert later["entry_block_reason"] == S.REASON_CODE
+
+    def test_unreadable_switch_blocks_new_entries(self, tmp_path, monkeypatch):
+        from product import fo_entry_suspension as S
+        monkeypatch.setenv("QT_RUNTIME_ROOT", str(tmp_path / "runtime"))
+        path = S.state_path()
+        path.parent.mkdir(parents=True)
+        path.write_text("{torn")
+        assert S.read_state()["suspended"] is True

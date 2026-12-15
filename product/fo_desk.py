@@ -86,6 +86,11 @@ def build_fo_desk(
     if expired:
         # A durable book problem outranks scan gates: it blocks every new entry.
         gate_rows.insert(0, {"reason": "FNO_EXPIRED_POSITION_UNSETTLED", "count": len(expired)})
+    suspension = book.get("entry_suspension") if isinstance(book.get("entry_suspension"), Mapping) else {}
+    if suspension.get("suspended"):
+        # Owner switch: no new option entries; open positions stay managed.
+        gate_rows.insert(0, {"reason": str(suspension.get("reason_code") or "FNO_NEW_ENTRIES_SUSPENDED"),
+                             "count": 1, "detail": str(suspension.get("reason") or suspension.get("detail") or "")})
     return {
         "status": status, "reason": reason, "as_of": as_of,
         "generated_at": generated,
@@ -93,6 +98,8 @@ def build_fo_desk(
         "blockers": gate_rows,
         "expired_unsettled_positions": expired,
         "operator_action_required": bool(expired),
+        "new_entries_suspended": bool(suspension.get("suspended")),
+        "entry_suspension": dict(suspension),
         "paper_available": bool(book.get("available")),
         "paper_error": str(book.get("error") or book.get("reason") or ""),
         "open_positions": list(book.get("open_positions") or []),

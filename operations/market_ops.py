@@ -1102,6 +1102,7 @@ class MarketOperationsWorker:
             try:
                 from product.fo_costs import zerodha_nse_option_cost_model_from_env
                 from product.fo_paper_runtime import run_fo_paper_cycle
+                from product.fo_entry_suspension import read_state as _fo_entry_suspension
                 from product.fo_paper_store import FoPaperStore
                 from research.autonomy import schedules as SCH
 
@@ -1135,6 +1136,7 @@ class MarketOperationsWorker:
                         "reason": "NSE_PAPER_MANAGEMENT_WINDOW_CLOSED",
                         "session": now_ist.date().isoformat(),
                         "new_entries_allowed": False,
+                        "entry_suspension": _fo_entry_suspension(),
                         "cycle_ran": False,
                         "open_count": int(store_status.get("open_positions") or 0),
                         "open_positions": open_positions,

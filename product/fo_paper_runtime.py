@@ -328,6 +328,13 @@ def _run_fo_paper_cycle_locked(
             premium_ledger_error = str(exc)[:240]
             premium_deployed_today = 0.0
         allow_new_entries = bool(allow_new_entries and not premium_ledger_error)
+        # Owner switch (product.fo_entry_suspension): no NEW option risk while
+        # suspended. Read here, at the one opener of F&O paper positions, so no
+        # caller can bypass it. Settlement/exit supervision below never reads it.
+        from product.fo_entry_suspension import read_state as _entry_suspension_state
+        entry_suspension = _entry_suspension_state()
+        entries_suspended = bool(allow_new_entries and entry_suspension.get("suspended"))
+        allow_new_entries = bool(allow_new_entries and not entry_suspension.get("suspended"))
         book = FoPaperBook(
             capital=capital,
             risk_per_trade_pct=0.01,
@@ -611,6 +618,12 @@ def _run_fo_paper_cycle_locked(
                  "reason": "EXPIRED_POSITION_UNSETTLED"}
                 for c in ranked_candidates
             )
+        elif entries_suspended:
+            skipped.extend(
+                {"symbol": str(c.get("symbol") or "").upper(),
+                 "reason": entry_suspension.get("reason_code") or "FNO_NEW_ENTRIES_SUSPENDED"}
+                for c in ranked_candidates
+            )
         elif allow_new_entries and ranked_candidates:
             # The 5% open-risk ceiling is shared with both equity paper books.
             # Hold the account lock from this read until the new positions are
@@ -800,6 +813,10 @@ def _run_fo_paper_cycle_locked(
             "live_execution_allowed": False,
             "session": session,
             "new_entries_allowed": bool(allow_new_entries),
+            "entry_suspension": entry_suspension,
+            "entry_block_reason": (
+                entry_suspension.get("reason_code") if entries_suspended else ""
+            ),
             "opened_count": len(opened),
             "settled_count": len(settled_rows),
             "open_count": len(book.open),
