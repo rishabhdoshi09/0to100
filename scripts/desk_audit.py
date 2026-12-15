@@ -125,7 +125,7 @@ def paper_cycle_jobs(logs: Path, session: str) -> dict[str, Any]:
     rows, err = _ro_query(
         logs / "autonomy" / "jobs.db",
         "SELECT job_type, status, idempotency_key, result_summary, error_code, error_message, "
-        "scheduled_for, finished_at FROM jobs WHERE job_type IN ('paper_cycle','market_scan') "
+        "scheduled_for, started_at, finished_at FROM jobs WHERE job_type IN ('paper_cycle','market_scan') "
         "ORDER BY scheduled_for")
     if err:
         return _unavailable(err)
@@ -145,9 +145,17 @@ def paper_cycle_jobs(logs: Path, session: str) -> dict[str, Any]:
                 code, _, n = part.strip().partition("=")
                 if code and n.strip().isdigit():
                     reasons[code] += int(n)
+    def _dur(r: dict) -> float | None:
+        a, b = _f(r.get("started_at")), _f(r.get("finished_at"))
+        return round(b - a, 1) if a is not None and b is not None and b >= a else None
+
+    durations = [d for d in (_dur(r) for r in paper) if d is not None]
     return {
         "status": "OK",
         "paper_cycle_jobs": len(paper),
+        "paper_cycle_seconds": ({"max": max(durations), "median": sorted(durations)[len(durations) // 2],
+                                 "over_900s": sum(1 for d in durations if d > 900)}
+                                if durations else _unavailable("no started/finished times recorded")),
         "by_kind": {k: dict(v) for k, v in sorted(by_kind.items())},
         "entry_passes": sum(by_kind["ENTRY_PASS"].values()),
         "management_only_passes": sum(by_kind["MANAGEMENT_ONLY"].values()),
@@ -155,7 +163,7 @@ def paper_cycle_jobs(logs: Path, session: str) -> dict[str, Any]:
         "reason_counts_from_summaries": dict(reasons.most_common()),
         "last_summaries": [
             {"key_kind": _job_kind(str(r.get("idempotency_key") or "")), "status": r.get("status"),
-             "summary": str(r.get("result_summary") or "")[:400],
+             "summary": str(r.get("result_summary") or "")[:400], "seconds": _dur(r),
              "error": str(r.get("error_code") or "")} for r in paper[-6:]],
         "market_scans": dict(Counter(str(r.get("status") or "") for r in scans)),
     }
@@ -330,6 +338,11 @@ def equity_pipeline(logs: Path, session: str, settings: dict, top: int = 10) -> 
                  f"{jobs['management_only_passes']} management-only pass(es) and no entry pass: the decision "
                  "simulation authority was not granted for the current scan, so no new entry could be attempted",
                  "autonomy/jobs.db, product/decision_simulation_gate.json")
+        slow = jobs.get("paper_cycle_seconds") or {}
+        if isinstance(slow.get("over_900s"), int) and slow["over_900s"]:
+            find("job", "PAPER_CYCLE_OVERRUN",
+                 f"{slow['over_900s']} paper_cycle job(s) ran longer than the 15-minute slot (max {slow['max']} s)",
+                 "autonomy/jobs.db")
         for code, n in jobs["error_codes"].items():
             find("job", code, f"{n} paper_cycle job(s) failed with {code}", "autonomy/jobs.db")
     if isinstance(gate, dict) and not gate.get("approved"):
@@ -557,7 +570,7 @@ def render_markdown(a: dict[str, Any]) -> str:
     else:
         L.append("No blocking finding was recorded by any source.")
     jobs = eq["paper_cycle_jobs"]
-    L += ["", f"paper_cycle jobs: {json.dumps({k: jobs.get(k) for k in ('paper_cycle_jobs', 'by_kind', 'error_codes')}, default=str)}"]
+    L += ["", f"paper_cycle jobs: {json.dumps({k: jobs.get(k) for k in ('paper_cycle_jobs', 'by_kind', 'error_codes', 'paper_cycle_seconds')}, default=str)}"]
     for s in jobs.get("last_summaries") or []:
         L.append(f"- [{s['key_kind']}/{s['status']}] {s['summary']}")
     cap = eq["account_capacity"]

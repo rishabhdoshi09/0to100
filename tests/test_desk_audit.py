@@ -21,10 +21,12 @@ def _jobs_db(logs, rows):
     conn = sqlite3.connect(path)
     conn.execute("CREATE TABLE jobs (job_id TEXT, job_type TEXT, scheduled_for REAL, status TEXT, "
                  "idempotency_key TEXT, result_summary TEXT, error_code TEXT, error_message TEXT, "
-                 "finished_at REAL)")
+                 "started_at REAL, finished_at REAL)")
     for i, r in enumerate(rows):
-        conn.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?)",
-                     (f"j{i}", r[0], r[1], r[2], r[3], r[4], r[5] if len(r) > 5 else None, None, None))
+        seconds = r[6] if len(r) > 6 else 60.0
+        conn.execute("INSERT INTO jobs VALUES (?,?,?,?,?,?,?,?,?,?)",
+                     (f"j{i}", r[0], r[1], r[2], r[3], r[4], r[5] if len(r) > 5 else None, None,
+                      r[1], r[1] + seconds))
     conn.commit()
     conn.close()
 
@@ -69,7 +71,7 @@ def desk(tmp_path):
         ("paper_cycle", _epoch(9, 33), "SUCCEEDED", "snapshot_manage:s1:2026-12-15:0930",
          "paper cycle: BLOCKED_SAFETY · taken=0 rejected=3 wait=0 · reasons SIMULATION_APPROVAL_REQUIRED=3"),
         ("paper_cycle", _epoch(9, 48), "PERMANENT_FAILED", "snapshot_manage:s1:2026-12-15:0945", "x",
-         "PAPER_CYCLE_UPSTREAM_UNSAFE"),
+         "PAPER_CYCLE_UPSTREAM_UNSAFE", 1072.0),
         ("paper_cycle", datetime(2026, 12, 14, 10, 0, tzinfo=IST).timestamp(), "SUCCEEDED",
          "snapshot_slot_paper:s0:2026-12-14:1000", "yesterday · reasons LOW_QUALITY_SETUP=9"),
     ])
@@ -119,6 +121,8 @@ def test_names_the_blocking_layers_with_their_sources(desk):
     assert jobs["paper_cycle_jobs"] == 2                     # yesterday's job is not today's
     assert jobs["entry_passes"] == 0 and jobs["management_only_passes"] == 2
     assert jobs["reason_counts_from_summaries"] == {"SIMULATION_APPROVAL_REQUIRED": 3}
+    assert jobs["paper_cycle_seconds"] == {"max": 1072.0, "median": 1072.0, "over_900s": 1}
+    assert "PAPER_CYCLE_OVERRUN" in codes
     assert all(f["source"] for f in a["equity"]["findings"])
 
 
