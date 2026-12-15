@@ -292,8 +292,12 @@ def network_probe(hosts=PROBE_HOSTS, head_url: str = PROBE_HEAD_URL, timeout: fl
         resp = requests.head(head_url, timeout=timeout, allow_redirects=False)
         out["head"] = {"status": resp.status_code, "s": round(_time.monotonic() - t3, 3)}
     except Exception as exc:                                       # noqa: BLE001
-        from data.upstox_client import transport_category
-        out["head"] = {"category": transport_category(exc)}
+        try:
+            from data import upstox_client
+            out["head"] = {"category": upstox_client.transport_category(exc)}
+        except Exception:                                          # noqa: BLE001
+            # A diagnostic must never kill the tick (15 Dec 22:01: a categoriser bug did, before the heartbeat).
+            out["head"] = {"category": "UNCLASSIFIED", "exception_class": type(exc).__name__}
     return out
 
 

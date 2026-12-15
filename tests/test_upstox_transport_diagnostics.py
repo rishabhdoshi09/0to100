@@ -87,3 +87,37 @@ def test_collector_pending_reason_and_tick_diagnostic_carry_the_category():
     assert UC._unavailable("QUOTES_UNAVAILABLE", U.UpstoxError("x", code="RATE_LIMITED")) == \
         "QUOTES_UNAVAILABLE:RATE_LIMITED"
     assert UC._unavailable("MASTER_UNAVAILABLE", U.UpstoxRefused("budget")) == "MASTER_UNAVAILABLE:REFUSED"
+
+
+def _tls_eof_chain():
+    """The 14 Dec 22:50 crash, built the way requests/urllib3 raise it: ssl sets ``reason`` to a STRING
+    ('UNEXPECTED_EOF_WHILE_READING'), which the chain walk must not treat as an exception."""
+    eof = ssl.SSLEOFError(8, "EOF occurred in violation of protocol (_ssl.c:1006)")
+    eof.reason = "UNEXPECTED_EOF_WHILE_READING"
+    eof.library = "SSL"
+    inner = urllib3.exceptions.SSLError(eof)
+    inner.__context__ = eof
+    retry = urllib3.exceptions.MaxRetryError(None, "/v3/market-quote/ohlc", reason=inner)
+    retry.__cause__ = inner
+    return requests.exceptions.SSLError(retry)
+
+
+def test_tls_eof_with_string_reason_is_classified_not_raised():
+    assert U.transport_category(_tls_eof_chain()) == "TLS"
+
+
+def test_tls_eof_becomes_a_transport_error_through_the_client():
+    client = U.UpstoxClient(token=TOKEN, session=_Failing(_tls_eof_chain()),
+                            limiter=U.RateLimiter(sleep=lambda s: None))
+    with pytest.raises(U.UpstoxError) as ei:
+        client.instrument_file("NSE.json.gz")
+    assert ei.value.code == "TRANSPORT" and ei.value.detail == "TLS"
+    assert ei.value.exception_class == "SSLError"
+
+
+def test_exception_chain_ignores_non_exception_links():
+    e = RuntimeError("outer")
+    e.reason = "a string"            # e.g. ssl.SSLError.reason, http.client reasons
+    e.__context__ = ValueError("inner")
+    chain = U._exception_chain(e)
+    assert [type(x).__name__ for x in chain] == ["RuntimeError", "ValueError"]

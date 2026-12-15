@@ -322,3 +322,36 @@ def test_a_reporting_ledger_gets_its_daily_report_once_per_session_and_names_sta
     _freeze(c, "2026-12-03")
     rep3, _ = tick(state, host, at("2026-12-03", 21))
     assert rep3["ledgers"]["v5"]["refused"] == "LEDGER_CHECKOUT_MOVED" and len(reports) == 1
+
+
+def test_network_probe_survives_a_tls_eof_with_a_string_reason(monkeypatch):
+    """15 Dec 22:01: the probe's HEAD failed with SSLEOFError (ssl sets ``reason`` to a string) and the
+    categoriser raised AttributeError, so the whole tick died before its heartbeat. The probe is a diagnostic:
+    it must record a category, never kill the tick."""
+    import socket
+    import requests
+    from tests.test_upstox_transport_diagnostics import _tls_eof_chain
+
+    def no_dns(*a, **k):
+        raise socket.gaierror(8, "nodename nor servname provided")
+
+    def head(*a, **k):
+        raise _tls_eof_chain()
+
+    monkeypatch.setattr(socket, "getaddrinfo", no_dns)
+    monkeypatch.setattr(requests, "head", head)
+    out = S.network_probe(hosts=("example.invalid",), head_url="https://example.invalid/x", timeout=0.1)
+    assert out["hosts"]["example.invalid"] == {"dns": "FAIL"}
+    assert out["head"] == {"category": "TLS"}
+
+
+def test_network_probe_never_raises_when_the_categoriser_fails(monkeypatch):
+    import socket
+    import requests
+    from data import upstox_client as U
+
+    monkeypatch.setattr(socket, "getaddrinfo", lambda *a, **k: (_ for _ in ()).throw(socket.gaierror(8, "x")))
+    monkeypatch.setattr(requests, "head", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    monkeypatch.setattr(U, "transport_category", lambda exc: (_ for _ in ()).throw(AttributeError("bug")))
+    out = S.network_probe(hosts=("example.invalid",), head_url="https://example.invalid/x", timeout=0.1)
+    assert out["head"] == {"category": "UNCLASSIFIED", "exception_class": "RuntimeError"}
