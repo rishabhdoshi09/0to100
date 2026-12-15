@@ -355,3 +355,20 @@ def test_network_probe_never_raises_when_the_categoriser_fails(monkeypatch):
     monkeypatch.setattr(U, "transport_category", lambda exc: (_ for _ in ()).throw(AttributeError("bug")))
     out = S.network_probe(hosts=("example.invalid",), head_url="https://example.invalid/x", timeout=0.1)
     assert out["head"] == {"category": "UNCLASSIFIED", "exception_class": "RuntimeError"}
+
+
+def test_network_probe_tls_check_uses_the_same_trust_store_as_requests(monkeypatch):
+    """15 Dec: python.org Python on the host loads 0 CA certificates into ssl.create_default_context(), so the
+    probe recorded tls=FAIL on every run while requests (certifi) succeeded: a false diagnostic. The probe must
+    verify against certifi's bundle when it is installed, like the requests it diagnoses."""
+    import ssl
+    certifi = pytest.importorskip("certifi")
+    seen = {}
+
+    def ctx(*a, **k):
+        seen.update(k)
+        return ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+
+    monkeypatch.setattr(ssl, "create_default_context", ctx)
+    assert S._tls_context() is not None
+    assert seen.get("cafile") == certifi.where()

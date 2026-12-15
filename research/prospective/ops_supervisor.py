@@ -251,6 +251,16 @@ class Host:
         return network_probe()
 
 
+def _tls_context() -> ssl.SSLContext:
+    """Verify against the trust store `requests` uses (certifi) when it is installed. python.org Python on the host
+    loads 0 CA certificates into the default context, which made every probe report tls=FAIL (15 Dec)."""
+    try:
+        import certifi
+        return ssl.create_default_context(cafile=certifi.where())
+    except ImportError:
+        return ssl.create_default_context()
+
+
 def network_probe(hosts=PROBE_HOSTS, head_url: str = PROBE_HEAD_URL, timeout: float = 10.0) -> dict:
     """DNS, TCP and TLS to each host, and one unauthenticated HEAD on the public instrument file. Categories and
     timings only: no address, no message, no token (there is none on this path)."""
@@ -273,7 +283,7 @@ def network_probe(hosts=PROBE_HOSTS, head_url: str = PROBE_HEAD_URL, timeout: fl
                 r["tcp"], r["tcp_s"] = "OK", round(_time.monotonic() - t1, 3)
                 t2 = _time.monotonic()
                 try:
-                    with ssl.create_default_context().wrap_socket(sock, server_hostname=h):
+                    with _tls_context().wrap_socket(sock, server_hostname=h):
                         r["tls"], r["tls_s"] = "OK", round(_time.monotonic() - t2, 3)
                 except ssl.SSLError:
                     r["tls"] = "FAIL"
