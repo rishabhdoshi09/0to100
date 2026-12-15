@@ -86,19 +86,19 @@ def run(collector_root, out_root, *, store_root=None, now: datetime | None = Non
         committed = str(freeze.get("committed_at") or "")
         active = [L for L in lanes if committed and datetime.fromisoformat(L["registered_at"])
                   < datetime.fromisoformat(committed)]
-        if not active:
-            report["no_active_lane"].append(session)
-            continue
         present = [h for h in (1, 5, 10, 20, 60) if (croot / "outcomes" / session / f"h{h:02d}.json").exists()]
-        if present:
-            report["no_active_lane"].append(session)          # never predict a session with an outcome on disk
-            continue
-        eligible = [r["isin"] for r in freeze["rows"] if r.get("eligible")]
-        wide = v5.wide_frames(sroot, session, eligible)
         out_lanes = {}
+        if not active or present:
+            # An explicit, on-time record that this session had no lane to predict (or already had an outcome on
+            # disk): the supervisor sees a publication, not a miss. A lane registered later never enters it.
+            report["no_active_lane"].append(session)
+            active = []
+        else:
+            eligible = [r["isin"] for r in freeze["rows"] if r.get("eligible")]
+            wide = v5.wide_frames(sroot, session, eligible)
         for L in active:
             try:
-                vals = PR.compute(L["primitive"], wide).iloc[-1].reindex(eligible)
+                vals = PR.compute(L["primitive"], wide).iloc[-1].reindex(eligible)  # noqa: F821 - set when active
             except Exception as exc:                          # noqa: BLE001 - recorded, never fatal
                 out_lanes[L["lane_id"]] = {"status": "FEATURES_UNAVAILABLE", "error": type(exc).__name__}
                 continue
@@ -118,7 +118,8 @@ def run(collector_root, out_root, *, store_root=None, now: datetime | None = Non
                                             indent=1, sort_keys=True))
         pred = {"schema": SPEC["schema"], "spec_sha256": spec_sha256(), "code_sha256": code_sha256(),
                 "freeze_session": session, "freeze_sha256": hashlib.sha256(raw).hexdigest(),
-                "computed_at": clock().isoformat(), "outcomes_present_at_prediction": present, "lanes": out_lanes}
+                "computed_at": clock().isoformat(), "outcomes_present_at_prediction": present, "lanes": out_lanes,
+                "status": "PREDICTED" if out_lanes else "NO_ACTIVE_LANE"}
         text = json.dumps(pred, sort_keys=True)
         base._write_once(pdir, f"{session}.json", text)
         base._write_once(rdir, f"{session}.json", json.dumps({"session": session, "prediction_sha256":
