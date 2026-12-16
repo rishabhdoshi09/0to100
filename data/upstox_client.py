@@ -122,7 +122,9 @@ def _exception_chain(exc: BaseException) -> list[BaseException]:
     todo = [exc]
     while todo and len(out) < 32:
         e = todo.pop(0)
-        if e is None or any(e is x for x in out):
+        # ``reason`` is not always an exception: ssl.SSLError.reason is a string such as
+        # 'UNEXPECTED_EOF_WHILE_READING' (14 Dec 22:50: a TLS EOF crashed the tick here instead of recording TLS).
+        if not isinstance(e, BaseException) or any(e is x for x in out):
             continue
         out.append(e)
         todo += [e.__cause__, e.__context__, getattr(e, "reason", None)]
