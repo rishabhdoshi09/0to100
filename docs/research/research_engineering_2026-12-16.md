@@ -122,7 +122,9 @@ shadow v1 frozen-bytes test passes. The alternative, `9f97cf99`, would change ab
 
 **Evidence:**
 - **Local tests:** transport 15/15, frozen bytes 2/2, collector suite 54/54, atomic writers 8/8.
-- **Exact-SHA CI:** running at the time of writing.
+- **Exact-SHA CI:** all five workflows that exist on this base are green (CI 49705420068, Product Acceptance
+  49705419836, Terminal UI 49705419969, Host Migration 49705419858, Dependency Advisory 49705420041). The
+  FinTel and real-data workflows postdate `9a17262b`.
 - **`verify`** on the real root with the hotfix code: ok, chain 11.
 - **Offline tick** on a non-temp copy, with the network blocked: rc 0, no errors, and `verify` ok afterwards.
 
