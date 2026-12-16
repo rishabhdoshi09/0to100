@@ -80,6 +80,7 @@ class Paths:
         self.actions = self.root / "actions.jsonl"
         self.preregs = self.root / "preregs"
         self.lanes = self.root / "forward" / "lanes"
+        self.linked = self.root / "forward" / "linked"
         self.observations = self.root / "forward" / "observations"
         self.nominations = self.root / "nominations"
         self.confirm_lord = self.root / "confirm_lord.json"
@@ -150,105 +151,181 @@ def _primitive_of(w: dict) -> str | None:
     return sig.split(":")[1] if sig.startswith("primitive:") else None
 
 
+XGP = "X-GP"                    # the expression-search family: learned like a mechanism, outside the catalogue
+RELATED_RHO = 0.3               # |mean daily rank corr| >= this with a primitive: a VARIANT of that mechanism
+DISTINCT_RHO = 0.7              # >= this with an idea already looked at on the window: not distinct (search's rule)
+EXPR_FROZEN_FILES = FROZEN_FILES + ("research/native_discovery/search.py",)
+
+
 def confirmations() -> list[dict]:
-    """Every frozen confirmatory look of a primitive: manual preregistrations (MAX) and automatic ones."""
+    """Every frozen confirmatory look: manual preregistrations (MAX) and automatic ones, primitives and expressions."""
     from research import registry
     out = []
     for row in registry.list_experiments():
         w = _window(row)
         if w.get("stage") != "CONFIRMATORY" or not w.get("preregistration"):
             continue
-        prim = _primitive_of(w)
-        if prim not in PR.BY_NAME:
-            continue
+        sig = str((w.get("gate") or {}).get("signature") or "")
+        if w.get("expr") or sig.startswith("expr:"):
+            kind, name, mech = "expr", w.get("expr"), w.get("mechanism") or XGP
+            if not name:
+                continue
+        else:
+            kind, name = "primitive", _primitive_of(w)
+            if name not in PR.BY_NAME:
+                continue
+            mech = PR.BY_NAME[name].mechanism
         res = json.loads(row["result"]) if row.get("result") else None
-        out.append({"hypothesis_id": row["hypothesis_id"], "preregistration": w["preregistration"],
-                    "primitive": prim, "mechanism": PR.BY_NAME[prim].mechanism, "status": row.get("status"),
+        out.append({"hypothesis_id": row["hypothesis_id"], "preregistration": w["preregistration"], "kind": kind,
+                    "name": name, "primitive": name if kind == "primitive" else None, "signature": sig,
+                    "mechanism": mech, "description": row.get("description") or "", "status": row.get("status"),
                     "result": res, "window": w})
     return out
 
 
 def leads() -> list[dict]:
-    """Discovery screens of primitives with their outcome (PROMISING / INCONCLUSIVE / interrupted)."""
+    """Discovery leads with their outcome: primitive screens and expression-search winners (PROMISING /
+    INCONCLUSIVE / INTERRUPTED)."""
     from research import registry
     from research.native_discovery import engine as ENG
     out = []
     for row in registry.list_experiments():
         w = _window(row)
-        if w.get("programme") != ENG.PROGRAMME or w.get("primitive") not in PR.BY_NAME:
-            continue
         res = json.loads(row["result"]) if row.get("result") else {}
-        out.append({"hypothesis_id": row["hypothesis_id"], "name": w["primitive"],
-                    "mechanism": w.get("mechanism") or PR.BY_NAME[w["primitive"]].mechanism,
-                    "status": res.get("status") or ("INTERRUPTED" if row.get("status") == "RUNNING" else "NONE"),
-                    "p_two_sided": res.get("p_two_sided"), "rank_ic_mean": res.get("rank_ic_mean"),
-                    "rank_ic_se": res.get("rank_ic_se")})
+        st = res.get("status") or ("INTERRUPTED" if row.get("status") == "RUNNING" else "NONE")
+        common = {"hypothesis_id": row["hypothesis_id"], "status": st, "p_two_sided": res.get("p_two_sided"),
+                  "rank_ic_mean": res.get("rank_ic_mean"), "rank_ic_se": res.get("rank_ic_se")}
+        if w.get("programme") == ENG.PROGRAMME and w.get("primitive") in PR.BY_NAME:
+            out.append({**common, "kind": "primitive", "name": w["primitive"],
+                        "mechanism": w.get("mechanism") or PR.BY_NAME[w["primitive"]].mechanism})
+        elif w.get("programme") == ENG.SEARCH_PROGRAMME and w.get("expr"):
+            out.append({**common, "kind": "expr", "name": w["expr"], "mechanism": XGP})
     return out
+
+
+def _idea(a: dict) -> str | None:
+    return a.get("idea") or a.get("primitive")
 
 
 # ------------------------------------------------------------------ 1. learn --
 def learn(P: Paths, learner: Learner, now: datetime) -> list[dict]:
     done = []
+    learner.ensure(XGP)
     for c in confirmations():
         res = c["result"]
         if not res or "confirmed" not in res:
             continue
-        st = learner.state.get(c["mechanism"])
-        if st is None or any(t[0] == c["hypothesis_id"] for t in st.confirm_trials):
+        st = learner.ensure(c["mechanism"])
+        if any(t[0] == c["hypothesis_id"] for t in st.confirm_trials):
             continue
         confirmed = bool(int(res["confirmed"]))
         learner.record_confirmation(c["mechanism"], c["hypothesis_id"], confirmed)
         done.append(_act(P, "LEARNED_CONFIRMATION", now, hypothesis_id=c["hypothesis_id"], primitive=c["primitive"],
-                         mechanism=c["mechanism"], confirmed=confirmed,
+                         idea=c["name"], mechanism=c["mechanism"], confirmed=confirmed,
                          confirm_posterior_mean=round(st.confirm_mean, 4)))
+    # expression-search winners teach the X-GP screen posterior (a pass = LORD++ rejection on part B)
+    st = learner.state[XGP]
+    for x in leads():
+        if x["kind"] != "expr" or x["status"] not in ("PROMISING", "INCONCLUSIVE"):
+            continue
+        if any(t[0] == x["hypothesis_id"] for t in st.trials):
+            continue
+        learner.record(XGP, x["hypothesis_id"], x["status"] == "PROMISING")
+        done.append(_act(P, "LEARNED_SEARCH", now, hypothesis_id=x["hypothesis_id"], idea=x["name"],
+                         discovered=x["status"] == "PROMISING", screen_posterior_mean=round(st.mean, 4)))
     return done
 
 
 # ------------------------------------------------------------------ 2. forward --
+def _lane_core(c: dict, lane_id: str, now: datetime) -> dict:
+    res = c["result"] or {}
+    sign = int(res.get("sign") or c["window"].get("sign") or -1)
+    n_ind = res.get("independent_sessions") or 0
+    se = res.get("rank_ic_se")
+    return {"schema": "native-forward-lane/2", "lane_id": lane_id, "primitive": c["primitive"],
+            "expr": c["name"] if c["kind"] == "expr" else None, "mechanism": c["mechanism"], "sign": sign,
+            "role": "LONG" if sign > 0 else "AVOID", "confirmed_by": c["hypothesis_id"],
+            "preregistration": c["preregistration"], "confirmed_rank_ic": res.get("rank_ic_mean"),
+            "confirmed_rank_ic_se": se, "window_ic_scale": (se * math.sqrt(n_ind)) if (se and n_ind) else None,
+            # the exact belief confirm.py wrote, so a decay marks THAT belief (never a new one)
+            "belief": {"statement": f"{c['description']} (confirmatory, {VALIDATION[0]}..{VALIDATION[1]})",
+                       "signal": f"{c['signature']}:confirmed"},
+            "registered_at": now.isoformat()}
+
+
 def register_forward(P: Paths, now: datetime, *, existing: dict | None = None) -> list[dict]:
-    """``existing``: primitive -> name of a frozen ledger lane already forward-testing it (no duplicate)."""
+    """``existing``: primitive -> "<ledger>:<lane>" of a frozen ledger already forward-testing it. Such a finding
+    gets no duplicate lane but a write-once LINKED lane, so its forward evidence still reaches the decay monitor."""
     existing = existing or {}
     out = []
     for c in confirmations():
-        res = c["result"] or {}
-        if not int(res.get("confirmed") or 0):
+        if not int((c["result"] or {}).get("confirmed") or 0):
             continue
-        lane_id = f"L-{c['primitive']}-{c['hypothesis_id'][:8]}"
-        if (P.lanes / f"{lane_id}.json").exists() or any(a.get("lane_id") == lane_id for a in actions(P.root)):
-            continue
+        slug = c["primitive"] or f"expr-{c['signature'].split(':')[1] if c['signature'] else 'x'}"
+        lane_id = f"L-{slug}-{c['hypothesis_id'][:8]}"
         if c["primitive"] in existing:
-            out.append(_act(P, "FORWARD_ALREADY_COVERED", now, lane_id=lane_id, primitive=c["primitive"],
-                            by=existing[c["primitive"]]))
+            lf = P.linked / f"{lane_id}.json"
+            if lf.exists():
+                continue
+            ledger, lane = existing[c["primitive"]].split(":", 1)
+            _write_once(lf, json.dumps({**_lane_core(c, lane_id, now), "linked": {"ledger": ledger, "lane": lane}},
+                                       indent=1, sort_keys=True))
+            out.append(_act(P, "FORWARD_LINKED", now, lane_id=lane_id, primitive=c["primitive"], by=existing[c["primitive"]]))
             continue
-        sign = int(res.get("sign") or c["window"].get("sign") or -1)
-        n_ind = res.get("independent_sessions") or 0
-        se = res.get("rank_ic_se")
-        lane = {"schema": "native-forward-lane/1", "lane_id": lane_id, "primitive": c["primitive"],
-                "mechanism": c["mechanism"], "sign": sign, "role": "LONG" if sign > 0 else "AVOID",
-                "confirmed_by": c["hypothesis_id"], "preregistration": c["preregistration"],
-                "confirmed_rank_ic": res.get("rank_ic_mean"), "confirmed_rank_ic_se": se,
-                "window_ic_scale": (se * math.sqrt(n_ind)) if (se and n_ind) else None,
-                "registered_at": now.isoformat(),
+        if (P.lanes / f"{lane_id}.json").exists():
+            continue
+        lane = {**_lane_core(c, lane_id, now),
                 "first_session_rule": "the first collector freeze committed after registered_at; never backfilled"}
         _write_once(P.lanes / f"{lane_id}.json", json.dumps(lane, indent=1, sort_keys=True))
-        out.append(_act(P, "FORWARD_REGISTERED", now, lane_id=lane_id, primitive=c["primitive"]))
+        out.append(_act(P, "FORWARD_REGISTERED", now, lane_id=lane_id, primitive=c["primitive"], idea=c["name"]))
     return out
 
 
 # ------------------------------------------------------------------ 3. decay --
-def check_decay(P: Paths, learner: Learner, pri: dict, now: datetime) -> list[dict]:
+def linked_observations(P: Paths, linked: dict) -> list[dict]:
+    """A linked lane's forward rank ICs, computed by that ledger's OWN frozen checkout (`evaluate`, read-only).
+    Where it lives is data in <root>/linked_roots.json: {ledger: {code, root, collector, module, python}}."""
+    import subprocess
+    cfg_p = P.root / "linked_roots.json"
+    if not cfg_p.exists():
+        return []
+    cfg = json.loads(cfg_p.read_text()).get(linked["ledger"])
+    if not cfg:
+        return []
+    env = {"PATH": "/usr/bin:/bin", "HOME": str(Path.home()), "PYTHONPATH": cfg["code"], "PYTHONDONTWRITEBYTECODE": "1"}
+    try:
+        r = subprocess.run([cfg["python"], "-m", cfg["module"], "evaluate", "--collector-root", cfg["collector"],
+                            "--out-root", cfg["root"]], cwd=cfg["code"], env=env, capture_output=True, text=True,
+                           timeout=600)
+        lane = json.loads(r.stdout)["lanes"][linked["lane"]]
+    except Exception:                                   # noqa: BLE001 - no observation is never a fake one
+        return []
+    return [{"session": f["session"], "window_end": (f.get("window") or [None])[-1], "rank_ic": f.get("rank_ic")}
+            for f in lane.get("formations") or []]
+
+
+def check_decay(P: Paths, learner: Learner, pri: dict, now: datetime, *, provider=None) -> list[dict]:
+    """CUSUM on the SIGNED forward rank IC (score = sign x primitive, as v5 and the auto ledger measure it)
+    against sign x the confirmed IC; ``provider(P, linked)`` supplies a linked lane's observations."""
     out = []
     done = {a.get("lane_id") for a in actions(P.root) if a["kind"] == "DECAYED"}
-    for lf in sorted(P.lanes.glob("*.json")) if P.lanes.exists() else []:
+    files = [(lf, "auto") for lf in (sorted(P.lanes.glob("*.json")) if P.lanes.exists() else [])]
+    files += [(lf, "linked") for lf in (sorted(P.linked.glob("*.json")) if P.linked.exists() else [])]
+    for lf, kind in files:
         lane = json.loads(lf.read_text())
         lid = lane["lane_id"]
         if lid in done or lane.get("confirmed_rank_ic") is None:
             continue
-        of = P.observations / f"{lid}.jsonl"
-        obs = [json.loads(x) for x in of.read_text().splitlines() if x.strip()] if of.exists() else []
+        expected = int(lane["sign"]) * float(lane["confirmed_rank_ic"])
+        if expected <= 0:
+            continue                                     # cannot happen for a confirmed finding; never guessed
+        if kind == "auto":
+            of = P.observations / f"{lid}.jsonl"
+            obs = [json.loads(x) for x in of.read_text().splitlines() if x.strip()] if of.exists() else []
+        else:
+            obs = (provider or linked_observations)(P, lane["linked"])
         mon = DEC.DecayMonitor(finding=lid, family=pri.get(lane["mechanism"], {}).get("family", ""),
-                               expected=float(lane["confirmed_rank_ic"]),
-                               scale=float(lane.get("window_ic_scale") or 0.1))
+                               expected=expected, scale=float(lane.get("window_ic_scale") or 0.1))
         decayed = False
         for o in sorted(obs, key=lambda o: o["session"]):
             if o.get("rank_ic") is not None and mon.observe(float(o["rank_ic"])):
@@ -256,16 +333,16 @@ def check_decay(P: Paths, learner: Learner, pri: dict, now: datetime) -> list[di
                 break
         if not decayed:
             continue
-        statement = (f"Primitive {lane['primitive']} ({lane['mechanism']}) ranks executable 10-session forward "
-                     f"returns (confirmatory, {VALIDATION[0]}..{VALIDATION[1]})")
-        DEC.mark_decayed(statement, f"primitive:{lane['primitive']}:h10:confirmed", mon)
-        nom = DEC.nominate_replacement(mon.family, [x for x in leads() if x["name"] != lane["primitive"]],
+        belief = lane.get("belief") or {}
+        DEC.mark_decayed(belief.get("statement") or lid, belief.get("signal") or f"{lid}:confirmed", mon)
+        nom = DEC.nominate_replacement(mon.family, [x for x in leads() if x["name"] != (lane.get("primitive") or
+                                                                                     lane.get("expr"))],
                                        {m: s.mean * s.confirm_mean for m, s in learner.state.items()},
                                        {m: p.get("family") for m, p in pri.items()})
         if nom:
             _write_once(P.nominations / f"{lid}.json", json.dumps({**nom, "decayed_lane": lid,
                                                                    "at": now.isoformat()}, indent=1))
-        out.append(_act(P, "DECAYED", now, lane_id=lid, windows=mon.decayed_at, cusum=mon.path[-1],
+        out.append(_act(P, "DECAYED", now, lane_id=lid, lane_kind=kind, windows=mon.decayed_at, cusum=mon.path[-1],
                         nominee=(nom or {}).get("nominee")))
     return out
 
@@ -328,9 +405,10 @@ def _finish_confirmation(P: Paths, prereg_path: Path, out: dict, now: datetime) 
 # ------------------------------------------------------------------ 4b. confirm --
 def candidates(P: Paths, learner: Learner) -> list[dict]:
     """Eligible-looking leads, best first; the gate is asked before anything is written."""
-    looked = {c["primitive"] for c in confirmations()}
-    looked_mech = {c["mechanism"] for c in confirmations()}
-    refused = {a.get("primitive") for a in actions(P.root) if a["kind"] == "CONFIRM_REFUSED"}
+    looks = confirmations()
+    looked = {c["name"] for c in looks}
+    looked_mech = {c["mechanism"] for c in looks if c["kind"] == "primitive"}
+    refused = {_idea(a) for a in actions(P.root) if a["kind"] == "CONFIRM_REFUSED"}
     pool = {x["name"]: x for x in leads() if x["status"] == "PROMISING"}
     noms = []
     for nf in sorted(P.nominations.glob("*.json")) if P.nominations.exists() else []:
@@ -347,7 +425,8 @@ def candidates(P: Paths, learner: Learner) -> list[dict]:
         if x["name"] in looked or x["name"] in refused:
             continue
         x = dict(x)
-        x["distinct"] = x["mechanism"] not in looked_mech
+        # primitives: one look per mechanism per window; expressions: measured on development data (heavy step)
+        x["distinct"] = x["kind"] == "expr" or x["mechanism"] not in looked_mech
         out.append(x)
     return out
 
@@ -361,42 +440,138 @@ def _proposal(prim: PR.Primitive, panel_dir):
                       related=(f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ()))
 
 
+def expression_relations(expr, panel_dir, looked_exprs: list[str], *, _dev=None) -> dict:
+    """Mean daily cross-sectional rank correlation of the expression with every primitive and with every
+    expression already looked at, on DEVELOPMENT data only (decisions <= 2024-10-31; features, no outcomes)."""
+    from research.native_discovery import engine as ENG
+    from research.native_discovery import search as SR
+    import pandas as pd
+    _, wide = _dev if _dev is not None else PR.load_panel(panel_dir, ENG.DEV_END)
+    pairs = PR.eligible(wide)                     # LONG (date, symbol) pairs, not a wide mask (bug found 16 Dec)
+    elig = (pd.Series(True, index=pd.MultiIndex.from_frame(pairs[["date", "symbol"]]))
+            .unstack(fill_value=False).reindex(index=wide["ret"].index, columns=wide["ret"].columns,
+                                               fill_value=False).astype(bool))
+    data = SR.grammar_inputs(wide)
+    if any(data.get(f) is None for f in SR._fields(expr)):
+        return {"available": False}
+    dates = list(wide["ret"].index)[63::10]
+    feat = SR.evaluate(expr, data).where(elig)
+    prims = {}
+    for p in PR.PRIMITIVES:
+        try:
+            prims[p.name] = SR.mean_rank_corr(feat, PR.compute(p.name, wide).where(elig), dates)
+        except Exception:                               # noqa: BLE001 - a primitive the panel cannot compute
+            prims[p.name] = None
+    exprs = {}
+    for e2 in looked_exprs:
+        try:
+            exprs[e2] = SR.mean_rank_corr(feat, SR.evaluate(SR.parse(e2), data).where(elig), dates)
+        except Exception:                               # noqa: BLE001
+            exprs[e2] = None
+    return {"available": True, "primitives": prims, "expressions": exprs, "dates": len(dates)}
+
+
+def _expression_gate(P: Paths, x: dict, panel_dir, now: datetime, dev) -> tuple | None:
+    """(expr, proposal, decision, relations) for an expression lead, or None after recording why not."""
+    from research.knowledge_ledger import gate as G
+    from research.native_discovery import search as SR
+    try:
+        expr = SR.parse(x["name"])
+    except ValueError as exc:
+        _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code="UNPARSEABLE", reasons=[str(exc)])
+        return None
+    looks = confirmations()
+    rel = expression_relations(expr, panel_dir, [c["name"] for c in looks if c["kind"] == "expr"], _dev=dev)
+    if not rel.get("available"):
+        _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code="FIELDS_UNAVAILABLE",
+             reasons=["the confirmation panel lacks a field the expression uses"])
+        return None
+    looked_prims = {c["name"] for c in looks if c["kind"] == "primitive"}
+    close = [k for k, r in {**rel["primitives"], **rel["expressions"]}.items()
+             if r is not None and abs(r) >= DISTINCT_RHO and (k in looked_prims or k in rel["expressions"])]
+    if close:
+        if not any(a["kind"] == "CONFIRM_DEFERRED_NOT_DISTINCT" and _idea(a) == x["name"] for a in actions(P.root)):
+            _act(P, "CONFIRM_DEFERRED_NOT_DISTINCT", now, primitive=None, idea=x["name"], too_close_to=close,
+                 note=f"|mean daily rank corr| >= {DISTINCT_RHO} with an idea already looked at on this window")
+        return None
+    related = set()
+    for name, r in rel["primitives"].items():
+        if r is not None and abs(r) >= RELATED_RHO:
+            mech = PR.BY_NAME[name].mechanism
+            related |= {f"mechanism:{mech}", f"primitive:{name}:h10", *G.MECHANISM_LINKS.get(mech, ())}
+    proposal = G.Proposal(signature=f"expr:{expr.key()}:h10", stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
+                          start=VALIDATION[0], end=VALIDATION[1], definition_hash=SR.definition_hash(expr),
+                          related=tuple(sorted(related)))
+    d = G.check(proposal)
+    if not d.allowed:
+        _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code=d.code, reasons=d.reasons,
+             related=sorted(related))
+        return None
+    return expr, proposal, d, rel
+
+
+def _note_replacement(P: Paths, x: dict, now: datetime, outcome: str) -> None:
+    """A nominated replacement's investigation is on the record once per decayed lane, whatever it concluded."""
+    lane = x.get("nominated_by")
+    if lane and not any(a["kind"] == "REPLACEMENT_INVESTIGATED" and a.get("lane_id") == lane for a in actions(P.root)):
+        _act(P, "REPLACEMENT_INVESTIGATED", now, lane_id=lane, idea=x["name"], outcome=outcome)
+
+
 def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot: int,
                  _evaluate=None) -> dict | None:
     from research.knowledge_ledger import gate as G
     from research.native_discovery import confirm as C
     from research.native_discovery import engine as ENG
+    from research.native_discovery import search as SR
+    dev = None
     for x in candidates(P, learner):
-        prim = PR.BY_NAME[x["name"]]
-        if not x["distinct"]:
-            if not any(a["kind"] == "CONFIRM_DEFERRED_NOT_DISTINCT" and a.get("primitive") == prim.name
-                       for a in actions(P.root)):
-                _act(P, "CONFIRM_DEFERRED_NOT_DISTINCT", now, primitive=prim.name, mechanism=prim.mechanism,
-                     note="a look of this mechanism already used this validation window")
-            continue
-        d = G.check(_proposal(prim, panel_dir))
-        if not d.allowed:
-            _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code=d.code, reasons=d.reasons)
-            continue
         ic = x.get("rank_ic_mean")
+        if x["kind"] == "primitive":
+            prim = PR.BY_NAME[x["name"]]
+            if not x["distinct"]:
+                if not any(a["kind"] == "CONFIRM_DEFERRED_NOT_DISTINCT" and _idea(a) == prim.name
+                           for a in actions(P.root)):
+                    _act(P, "CONFIRM_DEFERRED_NOT_DISTINCT", now, primitive=prim.name, mechanism=prim.mechanism,
+                         note="a look of this mechanism already used this validation window")
+                _note_replacement(P, x, now, "NOT_DISTINCT: a look of this mechanism already used this window")
+                continue
+            d = G.check(_proposal(prim, panel_dir))
+            if not d.allowed:
+                _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code=d.code, reasons=d.reasons)
+                _note_replacement(P, x, now, f"REFUSED: {d.code}")
+                continue
+            extra, ident = {}, {"primitive": prim.name, "definition_hash": ENG._definition_hash(prim),
+                                "code_sha256": {f: _sha_file(REPO / f) for f in FROZEN_FILES}}
+            hypothesis_core, signature, label = prim.description, f"primitive:{prim.name}:h10", prim.name
+        else:
+            if dev is None:
+                dev = PR.load_panel(panel_dir, ENG.DEV_END)             # once per step; development data only
+            got = _expression_gate(P, x, panel_dir, now, dev)
+            if got is None:
+                _note_replacement(P, x, now, "NOT_ELIGIBLE: see the expression's refusal or deferral record")
+                continue
+            expr, proposal, d, rel = got
+            extra = {"related": list(proposal.related), "mechanism": XGP, "relations": rel}
+            ident = {"expr": str(expr), "definition_hash": SR.definition_hash(expr),
+                     "code_sha256": {f: _sha_file(REPO / f) for f in EXPR_FROZEN_FILES}}
+            hypothesis_core, signature, label = f"Expression {expr}", proposal.signature, f"expr-{expr.key()}"
         if ic is None or ic == 0:
-            _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code="NO_DIRECTION",
-                 reasons=["the discovery result carries no signed rank IC"])
+            _act(P, "CONFIRM_REFUSED", now, primitive=x["name"] if x["kind"] == "primitive" else None,
+                 idea=x["name"], code="NO_DIRECTION", reasons=["the discovery result carries no signed rank IC"])
             continue
         lord = _confirm_lord(P)
         level = lord.level()
         n = lord.tests + 1
-        pid = f"PR-AUTO-{now:%Y%m%d}-{prim.name}-{n:03d}"
+        pid = f"PR-AUTO-{now:%Y%m%d}-{label}-{n:03d}"
         sign = 1 if ic > 0 else -1
         pre = {"id": pid, "kind": "CONFIRMATORY", "generated_by": SCHEMA,
                "frozen_before_any_validation_data_was_read": True,
-               "hypothesis": f"{prim.description} (direction {'+' if sign > 0 else '-'}: the sign found in "
+               "hypothesis": f"{hypothesis_core} (direction {'+' if sign > 0 else '-'}: the sign found in "
                              f"discovery) ranks executable 10-session returns on data it never used.",
                "origin": {"discovery_hypothesis_id": x["hypothesis_id"], "rank_ic": ic,
                           "p_two_sided": x.get("p_two_sided"), "nominated_by": x.get("nominated_by")},
-               "signature": f"primitive:{prim.name}:h10",
-               "definition": {"primitive": prim.name, "definition_hash": ENG._definition_hash(prim), "sign": sign,
-                              "code_sha256": {f: _sha_file(REPO / f) for f in FROZEN_FILES},
+               "signature": signature,
+               "definition": {**ident, "sign": sign,
                               "universe": "point-in-time: 20-session median turnover >= 100 lacs and an OK return",
                               "label": "executable 10-session forward return from the next open", "horizon": 10},
                "sample": {"dataset": Path(panel_dir).name, "first_outcome_on_or_after": VALIDATION[0],
@@ -406,16 +581,17 @@ def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot
                                  "alpha_source": f"LORD++ over the automatic confirmation stream, test {n}, "
                                                  f"target mFDR {lord.alpha}",
                                  "single_test": "one look, no parameter changes, no re-run on this window"},
-               "gate": {"code": d.code, "disclosures": d.disclosures}}
+               "gate": {"code": d.code, "disclosures": d.disclosures}, **extra}
         path = P.preregs / f"{pid}.json"
-        text = json.dumps(pre, indent=1, sort_keys=True)
-        _write_once(path, text)
-        _act(P, "PREREGISTERED", now, preregistration=pid, primitive=prim.name, alpha=level,
-             sha256=_sha_bytes(path.read_bytes()), lord_test=n)
+        _write_once(path, json.dumps(pre, indent=1, sort_keys=True, default=str))
+        _note_replacement(P, x, now, f"PREREGISTERED: {pid}")
+        _act(P, "PREREGISTERED", now, preregistration=pid, primitive=x["name"] if x["kind"] == "primitive" else None,
+             idea=x["name"], alpha=level, sha256=_sha_bytes(path.read_bytes()), lord_test=n)
         try:
             out = C.run(path, panel_dir, freeze_commit="lifecycle", n_boot=n_boot, _evaluate=_evaluate)
         except C.Refused as exc:
-            return _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code="REFUSED_AT_RUN", reasons=[str(exc)])
+            return _act(P, "CONFIRM_REFUSED", now, primitive=x["name"] if x["kind"] == "primitive" else None,
+                        idea=x["name"], code="REFUSED_AT_RUN", reasons=[str(exc)])
         return _finish_confirmation(P, path, out, now)
     return None
 
@@ -440,7 +616,7 @@ def discover(P: Paths, panel_dir, now: datetime, *, budget: int, n_boot: int) ->
 # ------------------------------------------------------------------ the step --
 def step(root, panel_dir, *, heavy: bool = True, now: datetime | None = None, budget: int = 1,
          n_boot: int = 500, existing_forward: dict | None = None, _evaluate=None,
-         ingest_ledger: bool = True) -> dict:
+         ingest_ledger: bool = True, decay_provider=None) -> dict:
     """``ingest_ledger=False`` only for synthetic FIXTURE demonstrations (isolated stores, not market data)."""
     P = Paths(root)
     now = now or _now()
@@ -457,7 +633,7 @@ def step(root, panel_dir, *, heavy: bool = True, now: datetime | None = None, bu
         out["learned"] = learn(P, learner, now)
         learner.save()
         out["forward"] = register_forward(P, now, existing=existing_forward)
-        out["decay"] = check_decay(P, learner, pri, now)
+        out["decay"] = check_decay(P, learner, pri, now, provider=decay_provider)
         if not heavy:
             out["heavy"] = _act(P, "HEAVY_DEFERRED", now, note="the governor did not allow heavy work")
             return out

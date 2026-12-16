@@ -34,7 +34,8 @@ SPEC = {
     "collector_schema": "prospective-eod-upstox/1",
     "horizon": HORIZON, "top_k": 5, "min_names": 10,
     "primitives_sha256": "be889f080a1c2cfb4a49246dd0f765007cf31329adc995df40ec865427b8c520",
-    "lanes": "one per lifecycle-confirmed primitive, read from LANES.json's lanes_dir; a lane is predicted only on "
+    "lanes": "one per lifecycle-confirmed primitive or expression (search.py grammar; a field the Upstox series lacks "
+             "makes the lane FEATURES_UNAVAILABLE), read from LANES.json's lanes_dir; a lane is predicted only on "
              "freezes whose committed_at is after the lane's registered_at (no backfill)",
     "score": "lane sign x primitive value on the freeze session, among the collector's eligible names",
     "measure": "Spearman rank IC of the signed score against the outcome gross (>= 10 names), one per "
@@ -98,7 +99,12 @@ def run(collector_root, out_root, *, store_root=None, now: datetime | None = Non
             wide = v5.wide_frames(sroot, session, eligible)
         for L in active:
             try:
-                vals = PR.compute(L["primitive"], wide).iloc[-1].reindex(eligible)  # noqa: F821 - set when active
+                if L.get("expr"):                         # an expression-search finding (16 Dec)
+                    from research.native_discovery import search as SR
+                    feat = SR.evaluate(SR.parse(L["expr"]), SR.grammar_inputs(wide))  # noqa: F821
+                else:
+                    feat = PR.compute(L["primitive"], wide)                           # noqa: F821
+                vals = feat.iloc[-1].reindex(eligible)                                # noqa: F821
             except Exception as exc:                          # noqa: BLE001 - recorded, never fatal
                 out_lanes[L["lane_id"]] = {"status": "FEATURES_UNAVAILABLE", "error": type(exc).__name__}
                 continue

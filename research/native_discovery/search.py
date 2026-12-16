@@ -209,3 +209,65 @@ def search(wide: dict, *, budget: int = 160, generations: int = 3, elite: int = 
             "top": [{"expr": str(e), "fitness": round(f, 4), "ic": round(i, 5)} for f, i, e in scored[:10]],
             "winner": None if winner is None else {"expr": str(winner[2]), "fitness": round(winner[0], 4),
                                                    "part_a_mean_ic": round(winner[1], 5), "obj": winner[2]}}
+
+
+# ------------------------------------------------------------------ identity for confirmation (16 Dec) --
+_UNARY = {"ts_mean": WINDOWS, "ts_std": WINDOWS, "zprior": WINDOWS, "delta": LAGS}
+_BINARY = ("sub", "ratio")
+
+
+def parse(s: str) -> Expr:
+    """The exact inverse of ``str(Expr)`` for this grammar; anything else is refused (ValueError). An automatic
+    confirmation re-creates the expression from its registry text, so the round trip is part of its identity."""
+    s = str(s).strip()
+
+    def node(i: int) -> tuple[Expr, int]:
+        j = i
+        while j < len(s) and (s[j].isalnum() or s[j] == "_"):
+            j += 1
+        name = s[i:j]
+        if j >= len(s) or s[j] != "(":
+            if name not in FIELDS:
+                raise ValueError(f"unknown field {name!r}")
+            return leaf(name), j
+        if name not in _UNARY and name not in _BINARY:
+            raise ValueError(f"unknown operator {name!r}")
+        args, param, k = [], 0, j + 1
+        while True:
+            if s[k].isdigit():
+                m = k
+                while k < len(s) and s[k].isdigit():
+                    k += 1
+                param = int(s[m:k])
+            else:
+                a, k = node(k)
+                args.append(a)
+            if s.startswith(", ", k):
+                k += 2
+                continue
+            if k < len(s) and s[k] == ")":
+                k += 1
+                break
+            raise ValueError(f"malformed expression at {k}")
+        if name in _UNARY and (len(args) != 1 or param not in _UNARY[name]):
+            raise ValueError(f"{name} takes one argument and a parameter in {_UNARY[name]}")
+        if name in _BINARY and (len(args) != 2 or param):
+            raise ValueError(f"{name} takes two arguments and no parameter")
+        return Expr(name, tuple(args), param), k
+
+    e, end = node(0)
+    if end != len(s) or str(e) != s:
+        raise ValueError("expression does not round-trip")
+    return e
+
+
+def definition_hash(e: Expr, horizon: int = 10) -> str:
+    """The definition hash engine.run_search registers for a search winner (same formula)."""
+    return hashlib.sha256(json.dumps({"expr": str(e), "grammar": "v1", "horizon": horizon},
+                                     sort_keys=True).encode()).hexdigest()[:16]
+
+
+def mean_rank_corr(a: pd.DataFrame, b: pd.DataFrame, dates) -> float | None:
+    """Mean daily cross-sectional rank correlation of two features (the search's own diversity measure)."""
+    x = _rank_ic_series(a, b, dates)
+    return float(np.mean(x)) if len(x) else None

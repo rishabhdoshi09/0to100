@@ -41,16 +41,32 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
     for rel, want in definition["code_sha256"].items():
         if _sha(REPO / rel) != want:
             raise Refused(f"definition drift: {rel} changed since the freeze")
-    prim = PR.BY_NAME[definition["primitive"]]
-    if ENG._definition_hash(prim) != definition["definition_hash"]:
-        raise Refused("definition drift: primitive definition hash differs")
+    expr, prim = None, None
+    if definition.get("expr"):
+        # an expression-search lead (16 Dec): identity = exact round trip to its signature and definition hash
+        from research.native_discovery import search as SR
+        try:
+            expr = SR.parse(definition["expr"])
+        except ValueError as exc:
+            raise Refused(f"expression identity: {exc}") from exc
+        if str(expr) != definition["expr"] or pre["signature"] != f"expr:{expr.key()}:h10":
+            raise Refused("expression identity: the expression does not round-trip to its signature")
+        if SR.definition_hash(expr) != definition["definition_hash"]:
+            raise Refused("definition drift: expression definition hash differs")
+        mechanism, idea = str(pre.get("mechanism") or "X-GP"), str(expr)
+        related = tuple(pre.get("related") or ())
+    else:
+        prim = PR.BY_NAME[definition["primitive"]]
+        if ENG._definition_hash(prim) != definition["definition_hash"]:
+            raise Refused("definition drift: primitive definition hash differs")
+        mechanism, idea = prim.mechanism, prim.name
+        related = (f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ())
     first, reserve = pre["sample"]["first_outcome_on_or_after"], pre["sample"]["reserve_boundary"][:10]
     last = "2025-10-31" if reserve == "2025-11-01" else None
     if last is None:
         raise Refused("unregistered reserve boundary")
     proposal = G.Proposal(signature=pre["signature"], stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
-                          start=first, end=last, definition_hash=definition["definition_hash"],
-                          related=(f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ()))
+                          start=first, end=last, definition_hash=definition["definition_hash"], related=related)
     # Direction and level are part of the frozen preregistration. Defaults are the first (MAX) look's own rule:
     # a negative IC at one-sided 0.05. An automatically pre-registered look carries the level LORD++ assigned it
     # over the confirmation stream BEFORE any data was read (research.native_discovery.lifecycle).
@@ -60,8 +76,8 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
         raise Refused("preregistration carries an invalid sign or alpha")
     window = {"stage": "CONFIRMATORY", "gate": proposal.as_dict(), "preregistration": pre["id"],
               "preregistration_sha256": _sha(prereg_path), "freeze_commit": freeze_commit,
-              "programme": "native-confirm-v1", "primitive": prim.name, "mechanism": prim.mechanism,
-              "sign": sign, "alpha": alpha}
+              "programme": "native-confirm-v1", "mechanism": mechanism, "sign": sign, "alpha": alpha,
+              **({"expr": idea} if expr is not None else {"primitive": idea})}
     criteria = {"confirmed": {"==": 1}}
     name = f"Confirm · {pre['id']}"
     own = [row for row in registry.list_experiments()
@@ -87,8 +103,16 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
     if evaluate is None:
         from research.factor_eval import evaluate_factor as evaluate
     from research.native_discovery import panel_io
-    returns, wide = panel_io.load_panel_light(panel_dir, last, prim.name)     # proven equal to PR.load_panel
-    factor = PR.to_long(PR.compute(prim.name, wide))
+    if expr is None:
+        returns, wide = panel_io.load_panel_light(panel_dir, last, prim.name)     # proven equal to PR.load_panel
+        factor = PR.to_long(PR.compute(prim.name, wide))
+        loader = ("native_discovery.panel_io.load_panel_light (tested equal to the frozen primitives.load_panel; "
+                  "used for memory headroom)")
+    else:
+        from research.native_discovery import search as SR
+        returns, wide = PR.load_panel(panel_dir, last)
+        factor = PR.to_long(SR.evaluate(expr, SR.grammar_inputs(wide)))
+        loader = "native_discovery.primitives.load_panel (the frozen full loader: an expression may use any field)"
     dates = sorted(wide["ret"].index)
     start_decision = max(d for d in dates if str(d)[:10] < first)        # its outcome starts at `first`
     factor = factor[factor["date"] >= start_decision]
@@ -105,10 +129,9 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                            "mean_names_per_date": rep.get("mean_names_per_date"),
                            "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
                            "gate": decision.code, "disclosures": decision.disclosures,
-                           "sign": sign, "alpha": alpha, "mechanism": prim.mechanism,
+                           "sign": sign, "alpha": alpha, "mechanism": mechanism,
                            "attempt": 2 if resumed else 1, "interruption": resumed or None,
-                           "loader": "native_discovery.panel_io.load_panel_light (tested equal to the frozen "
-                                     "primitives.load_panel; used for memory headroom)"})
+                           "loader": loader})
     out = registry.record_result(hid, metrics)
     statement = f"{pre['hypothesis']} (confirmatory, {first}..{last})"
     if confirmed:

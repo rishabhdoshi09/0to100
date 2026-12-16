@@ -61,6 +61,15 @@ class Learner:
                 self.state[mid] = MechanismState(**raw[mid])
             else:
                 self.state[mid] = MechanismState(prior_a=p["prior_a"], prior_b=p["prior_b"])
+        for mid, st in raw.items():                         # learned families outside the catalogue (X-GP)
+            if mid not in self.state:
+                self.state[mid] = MechanismState(**st)
+
+    def ensure(self, mechanism: str, prior_a: float = 1.0, prior_b: float = 1.0) -> MechanismState:
+        """A family the catalogue does not list (expression search, "X-GP"): uniform prior, kept on save."""
+        if mechanism not in self.state:
+            self.state[mechanism] = MechanismState(prior_a=prior_a, prior_b=prior_b)
+        return self.state[mechanism]
 
     def record(self, mechanism: str, test_id: str, discovered: bool) -> MechanismState:
         st = self.state[mechanism]

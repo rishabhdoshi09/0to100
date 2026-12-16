@@ -143,7 +143,7 @@ def run_cycle(panel_dir, root, *, budget: int = 3, n_boot: int = 500) -> dict:
         FDR.save(lord, root / "lord.json")
         learner.save()
     report["mechanism_posteriors"] = {m: round(s.mean, 4) for m, s in learner.state.items()
-                                      if pri[m]["class"] == "SEARCHABLE"}
+                                      if pri.get(m, {}).get("class") == "SEARCHABLE"}
     report["lord"] = {"tests": lord.tests, "rejections": lord.rejections, "alpha": lord.alpha}
     (root / "cycles").mkdir(exist_ok=True)
     (root / "cycles" / f"cycle_{lord.tests:04d}.json").write_text(json.dumps(report, indent=1, default=str))

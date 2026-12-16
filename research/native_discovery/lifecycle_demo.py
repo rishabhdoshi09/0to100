@@ -106,3 +106,79 @@ def run(out, *, steps: int = 14, n_boot: int = 50) -> dict:
     report["status"] = LC.status(root)
     (out / "demo_report.json").write_text(json.dumps(report, indent=1, default=str))
     return report
+
+
+def efficiency_study(*, worlds: int = 2000, mechanisms: int = 8, per_mechanism: int = 5, budget: int = 30,
+                     share_real: float = 0.3, prior_noise: float = 0.15, seed: int = 0) -> dict:
+    """Does learning make research cheaper? A controlled simulation of the lifecycle's REAL selection rule
+    (learning.Learner, value of information = P(screen pass) x P(confirm | pass) x untested share) against a FIXED
+    baseline (the same priors, never updated) and RANDOM order, on identical simulated worlds (common random
+    numbers). Each world: some mechanisms are real (their primitives often carry information, and a lead from them
+    usually confirms); the rest produce occasional false screen passes that rarely confirm. Priors are the truth
+    plus noise (an imperfect literature). Cost: a screen = 1, a confirmation = 1; every screen pass is confirmed.
+    Not market evidence: it measures the learning rule, with failures and negative evidence counted."""
+    from tempfile import mkdtemp
+    from research.native_discovery.learning import Learner
+    rng = np.random.default_rng(seed)
+    nowhere = Path(mkdtemp()) / "never-written.json"
+    policies = ("adaptive", "fixed", "random")
+    rows = {p: [] for p in policies}
+    for _ in range(worlds):
+        real = rng.random(mechanisms) < share_real
+        p_screen = np.where(real, 0.55, 0.12)
+        p_confirm = np.where(real, 0.70, 0.05)
+        prior_mean = np.clip(p_screen + rng.normal(0, prior_noise, mechanisms), 0.05, 0.95)
+        priors = {f"m{i}": {"prior_a": 2 * prior_mean[i], "prior_b": 2 * (1 - prior_mean[i])} for i in range(mechanisms)}
+        screen = rng.random((mechanisms, per_mechanism)) < p_screen[:, None]
+        confirm = rng.random((mechanisms, per_mechanism)) < p_confirm[:, None]
+        order_rng = np.random.default_rng(int(rng.integers(1 << 31)))
+        for pol in policies:
+            L = Learner(nowhere, priors)
+            used = [0] * mechanisms
+            cost = true_c = false_c = failed_c = screens = passes = 0
+            first_true = None
+            while cost < budget:
+                open_m = [i for i in range(mechanisms) if used[i] < per_mechanism]
+                if not open_m:
+                    break
+                if pol == "random":
+                    m = int(order_rng.choice(open_m))
+                else:
+                    m = max(open_m, key=lambda i: (L.value_of_information(f"m{i}", 1 - used[i] / per_mechanism), -i))
+                j = used[m]
+                used[m] += 1
+                cost += 1
+                screens += 1
+                hit = bool(screen[m, j])
+                if pol == "adaptive":
+                    L.record(f"m{m}", f"s{m}-{j}", hit)
+                if hit and cost < budget:
+                    passes += 1
+                    cost += 1
+                    ok = bool(confirm[m, j])
+                    if pol == "adaptive":
+                        L.record_confirmation(f"m{m}", f"c{m}-{j}", ok)
+                    if ok and real[m]:
+                        true_c += 1
+                        first_true = first_true or cost
+                    elif ok:
+                        false_c += 1
+                    else:
+                        failed_c += 1
+            rows[pol].append({"true": true_c, "false": false_c, "failed_confirmations": failed_c,
+                              "screens": screens, "passes": passes, "cost_to_first_true": first_true or budget + 1})
+    out = {"label": "FIXTURE: simulation of the selection rule, not market evidence",
+           "design": {"worlds": worlds, "mechanisms": mechanisms, "per_mechanism": per_mechanism, "budget": budget,
+                      "share_real": share_real, "prior_noise": prior_noise, "seed": seed}, "policies": {}}
+    for pol in policies:
+        r = rows[pol]
+        out["policies"][pol] = {k: round(float(np.mean([x[k] for x in r])), 4) for k in r[0]}
+    for base in ("fixed", "random"):
+        d = np.array([a["true"] - b["true"] for a, b in zip(rows["adaptive"], rows[base])], dtype=float)
+        f = np.array([a["false"] - b["false"] for a, b in zip(rows["adaptive"], rows[base])], dtype=float)
+        se, sef = d.std(ddof=1) / np.sqrt(len(d)), f.std(ddof=1) / np.sqrt(len(f))
+        out[f"adaptive_minus_{base}"] = {
+            "true_confirmed_per_budget": [round(d.mean(), 4), round(d.mean() - 1.96 * se, 4), round(d.mean() + 1.96 * se, 4)],
+            "false_confirmed_per_budget": [round(f.mean(), 4), round(f.mean() - 1.96 * sef, 4), round(f.mean() + 1.96 * sef, 4)],
+            "worlds_adaptive_better": int((d > 0).sum()), "worlds_adaptive_worse": int((d < 0).sum())}
+    return out
