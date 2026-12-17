@@ -30,8 +30,12 @@ from product.evolution import policy_eval, tournament
 
 SCHEMA_VERSION = 1
 EVALUATOR_SCHEMA_VERSION = 1
+# The child's hard limit must exceed the tournament's own evaluation budget plus process start and the read
+# of a multi-MB bundle. 12 s did not on the Mac host (measured 18 Dec 2026: 14.0 s wall for an 8 s budget), so
+# every deferred item was killed three nights running and marked FAILED; Challengers were never graded.
 DEFAULT_CHILD_TIMEOUT_SECONDS = float(
-    os.environ.get("QT_EVOLUTION_DEFERRED_TIMEOUT_SECONDS") or 12.0
+    os.environ.get("QT_EVOLUTION_DEFERRED_TIMEOUT_SECONDS")
+    or max(60.0, tournament.DEFAULT_MAX_SECONDS + 30.0)
 )
 DEFAULT_MAX_ATTEMPTS = int(
     os.environ.get("QT_EVOLUTION_DEFERRED_MAX_ATTEMPTS") or 3

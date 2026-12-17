@@ -321,3 +321,17 @@ def test_correlation_freeze_uses_canonical_pre_evolution_eligibility():
         [champion_blocked_but_canonically_eligible, canonically_rejected]
     )
     assert [row["symbol"] for row in rows] == ["TCS"]
+
+
+def test_the_default_child_limit_leaves_room_for_the_tournament_budget(monkeypatch):
+    """18 Dec 2026: the hard kill (12 s) sat below the inner 8 s budget plus process start (~6 s on the host),
+    so every item timed out. Without an override, the limit must clear the budget with a wide margin."""
+    import importlib
+    from product.evolution import deferred_work as DW, tournament as T
+    monkeypatch.delenv("QT_EVOLUTION_DEFERRED_TIMEOUT_SECONDS", raising=False)
+    DW = importlib.reload(DW)
+    try:
+        assert DW.DEFAULT_CHILD_TIMEOUT_SECONDS >= T.DEFAULT_MAX_SECONDS + 30.0
+        assert DW.DEFAULT_CHILD_TIMEOUT_SECONDS >= 60.0
+    finally:
+        importlib.reload(DW)
