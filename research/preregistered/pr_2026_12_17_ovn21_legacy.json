@@ -1,0 +1,53 @@
+{
+  "id": "PR-2026-12-17-OVN21-LEGACY",
+  "kind": "CONFIRMATORY",
+  "frozen_before_any_data_of_the_window_was_read": true,
+  "freeze": "this file's first commit is the freeze; its SHA-256 is recorded in the registry row before computation",
+  "owner_directive": "17 Dec 2026 priority 5: complete the frozen confirmation tests for delivery_z_60, reversal_5 and overnight_mean_21",
+  "hypothesis": "Stocks with a high mean next-open gap return over 21 sessions (overnight_mean_21) earn lower executable 10-session returns than other liquid NSE cash stocks.",
+  "origin": "Native discovery cycle 1 lead (development 2019-10..2024-10, rank IC -0.033 (se 0.008), LORD++ PROMISING). Its v5 prospective lane stays frozen and is never pooled with this look.",
+  "signature": "primitive:overnight_mean_21:h10",
+  "definition": {
+    "primitive": "overnight_mean_21",
+    "definition_hash": "e561086061e77647",
+    "code_sha256": {
+      "research/native_discovery/primitives.py": "be889f080a1c2cfb4a49246dd0f765007cf31329adc995df40ec865427b8c520",
+      "research/factor_eval.py": "e6d8bbc1c52d4bbe469b4271f3267b25508d4f9030e284a08f8f786094ba29f4",
+      "research/overlap_inference.py": "016ca20bb00070ca21e65e2b6058756a1e109d8095e4fd15cf9cb33f44c46bac",
+      "research/native_discovery/panel_io.py": "d7edec98637db59d2da202f814e27e748c4d937d09f4791b6b7da4a7814bcadc",
+      "research/native_discovery/confirm.py": "4739d737e2aec9c636fb15771216b8cefde2de6b6a3d102573f16a87f9bc3cf1"
+    },
+    "sign": -1,
+    "universe": "point-in-time: 20-session median turnover >= 100 lacs and an OK return on the decision date",
+    "label": "executable 10-session forward return from the next open (research.factor_eval.forward_returns)",
+    "horizon": 10
+  },
+  "sample": {
+    "dataset": "legacy-cm-752d5067-2014-bridged-v2 (2014-01-01..2019-09-30, survivorship-aware, rename-bridged, IN_EQ_MARKET)",
+    "decisions": "every session whose 10-session outcome window starts on or after 2014-03-03 and ends on or before 2017-12-31",
+    "first_outcome_on_or_after": "2014-03-03",
+    "last_outcome_on_or_before": "2017-12-31",
+    "reserve_boundary": "2018-01-01",
+    "warm_up": "feature history may use sessions before 2014-03-03 (inputs, not outcomes)",
+    "why_this_window": "The gate reports it FRESH (17 Dec, staging registry, 42 records). The 2024-11..2025-10 validation window is consumed for these mechanisms (Gauntlet, 27-28 Nov) and E3 consumed 2018-2025 for 1-month reversal and 60-session overnight variants, so 2018-2019 is left unread."
+  },
+  "primary_statistic": "mean daily cross-sectional rank IC, overlap-robust test (research.overlap_inference via factor_eval)",
+  "decision_rule": {
+    "alpha": 0.025,
+    "family": "two looks registered together (PR-2026-12-17-REV5-LEGACY, PR-2026-12-17-OVN21-LEGACY); Bonferroni: one-sided 0.025 each, family-wise 0.05",
+    "confirmed": "mean rank IC < 0 AND one-sided p (from the overlap-robust two-sided p, halved, sign-checked) < 0.025",
+    "not_confirmed": "otherwise; recorded REJECTED for this definition on this window, with the numbers",
+    "single_test": "one look, no parameter changes, no re-run on this window"
+  },
+  "secondary_reported_not_decisive": [
+    "top-quintile minus basket, net, per year",
+    "rank IC by year"
+  ],
+  "power_before_data": "discovery IC -0.033: z about 3.7 (se about 0.009) -> power about 96% at alpha 0.025 one-sided; at half the discovery effect about 45%",
+  "disclosures": [
+    "The legacy panel's dividend capture is incomplete (admission conditional): a missed dividend makes an ex-date return (and next-open gap) look negative.",
+    "The universe threshold is the nominal 100 lacs of the discovery, a higher real threshold in 2014-2017.",
+    "delivery_z_60 is not part of this family: the legacy bars carry no delivery data (0% populated 2014-2019) and no permitted prospective delivery source exists; its v5 lane records DATA_UNAVAILABLE.",
+    "A confirmation here is an information finding, not a strategy; the AVOID role of overnight_mean_21 is usable in long-only cash only as a filter."
+  ]
+}

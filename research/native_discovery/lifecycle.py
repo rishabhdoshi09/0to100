@@ -237,6 +237,13 @@ def learn(P: Paths, learner: Learner, now: datetime) -> list[dict]:
 
 
 # ------------------------------------------------------------------ 2. forward --
+def _look_period(c: dict) -> tuple:
+    """The outcome period confirm.py wrote into the look's belief: the gate window of the look itself (a historical
+    confirmation has its own window), else the validation window of the automatic looks."""
+    g = (c.get("window") or {}).get("gate") or {}
+    return (g["start"], g["end"]) if g.get("start") and g.get("end") else VALIDATION
+
+
 def _lane_core(c: dict, lane_id: str, now: datetime) -> dict:
     res = c["result"] or {}
     sign = int(res.get("sign") or c["window"].get("sign") or -1)
@@ -248,7 +255,7 @@ def _lane_core(c: dict, lane_id: str, now: datetime) -> dict:
             "preregistration": c["preregistration"], "confirmed_rank_ic": res.get("rank_ic_mean"),
             "confirmed_rank_ic_se": se, "window_ic_scale": (se * math.sqrt(n_ind)) if (se and n_ind) else None,
             # the exact belief confirm.py wrote, so a decay marks THAT belief (never a new one)
-            "belief": {"statement": f"{c['description']} (confirmatory, {VALIDATION[0]}..{VALIDATION[1]})",
+            "belief": {"statement": f"{c['description']} (confirmatory, {_look_period(c)[0]}..{_look_period(c)[1]})",
                        "signal": f"{c['signature']}:confirmed"},
             "registered_at": now.isoformat()}
 

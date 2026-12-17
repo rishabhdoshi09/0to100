@@ -92,3 +92,61 @@ def test_a_consumed_window_is_refused_by_the_gate(stores, tmp_path):
     p.write_text(json.dumps(pre))
     with pytest.raises(C.Refused, match="CONSUMED_PERIOD"):                # 20-session reversal used 2024-08..2025-10
         C.run(p, tmp_path, _evaluate=_report(-0.04, 0.002))
+
+
+def _historical(tmp_path, primitive="reversal_5", sign=1, alpha=0.025, first="2014-03-03",
+                last="2017-12-31", reserve="2018-01-01", name="pr_hist.json"):
+    from research.native_discovery import engine as ENG, primitives as PR
+    pre = json.loads(PREREG.read_text())
+    pre["id"] = f"PR-TEST-{primitive}-HIST"
+    pre["signature"] = f"primitive:{primitive}:h10"
+    pre["definition"]["primitive"] = primitive
+    pre["definition"]["definition_hash"] = ENG._definition_hash(PR.BY_NAME[primitive])
+    pre["definition"]["sign"] = sign
+    pre["decision_rule"] = {"alpha": alpha}
+    pre["sample"] = {"first_outcome_on_or_after": first, "last_outcome_on_or_before": last,
+                     "reserve_boundary": reserve}
+    p = tmp_path / name
+    p.write_text(json.dumps(pre))
+    return p
+
+
+def test_a_historical_window_uses_its_own_registered_end(stores, tmp_path):
+    """17 Dec: a fully historical confirmation (e.g. 2014-2017) records exactly its own window, and the data
+    loaded stops at its registered last outcome day."""
+    seen = {}
+
+    def ev(factor, returns, horizon, **k):
+        seen["reserve"], seen["last_return"] = k["reserve_boundary"], str(returns["date"].max())[:10]
+        return _report(0.03, 0.004)()
+    pdir = _panel(tmp_path, n=30, start="2014-01-01", end="2019-09-30")
+    out = C.run(_historical(tmp_path), pdir, _evaluate=ev)
+    w = json.loads(REG.get_experiment(out["hypothesis_id"])["data_window"])
+    assert (w["gate"]["start"], w["gate"]["end"]) == ("2014-03-03", "2017-12-31")
+    assert seen["reserve"] == "2018-01-01" and seen["last_return"] <= "2017-12-31"
+    assert out["confirmed"] == 1 and out["sign"] == 1 and out["alpha"] == 0.025
+
+
+@pytest.mark.parametrize("last,reserve", [
+    ("", "2018-01-01"),                 # no registered end
+    ("2018-01-01", "2018-01-01"),       # end not strictly before the boundary
+    ("2017-12-31", "2025-12-01"),       # boundary past the reserved holdout's start
+    ("2014-01-01", "2018-01-01"),       # end before the first outcome
+])
+def test_a_historical_window_without_a_valid_registered_end_is_refused(stores, tmp_path, last, reserve):
+    before = len(REG.list_experiments())
+    with pytest.raises(C.Refused, match="unregistered reserve boundary"):
+        C.run(_historical(tmp_path, last=last, reserve=reserve), tmp_path, _evaluate=_report(0.03, 0.004))
+    assert len(REG.list_experiments()) == before
+
+
+def test_the_lifecycle_belief_names_the_looks_own_period(stores, tmp_path):
+    """A forward lane's belief must be the exact statement confirm.py wrote, so a decay marks that belief."""
+    from research.native_discovery import lifecycle as LC
+    pdir = _panel(tmp_path, n=30, start="2014-01-01", end="2019-09-30")
+    out = C.run(_historical(tmp_path), pdir, _evaluate=_report(0.03, 0.004))
+    c = next(x for x in LC.confirmations() if x["hypothesis_id"] == out["hypothesis_id"])
+    lane = LC._lane_core(c, "L-test", __import__("datetime").datetime(2026, 12, 17))
+    belief = next(b for b in SM.list_beliefs() if b["signal"] == lane["belief"]["signal"])
+    assert lane["belief"]["statement"] == belief["statement"]
+    assert "2014-03-03..2017-12-31" in belief["statement"]

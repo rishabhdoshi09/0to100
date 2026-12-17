@@ -1,0 +1,69 @@
+{
+  "id": "PR-2026-12-17-MAX5-EXCLUSION-LEGACY",
+  "kind": "CONFIRMATORY",
+  "frozen_before_any_data_of_the_window_was_read": true,
+  "freeze": "this file's first commit is the freeze; its SHA-256 is recorded in the registry row before computation",
+  "owner_directive": "17 Dec 2026 priority 6: evaluate MAX as an exclusion filter through a separately preregistered experiment; incremental returns, drawdown, turnover and transaction costs against an identical baseline on eligible untouched data",
+  "hypothesis": "Excluding the highest-MAX fifth of liquid NSE cash stocks from an equal-weight book raises its after-cost 10-session return relative to the identical unfiltered book.",
+  "origin": "MAX (max5_of_21) discovery lead (2019-10..2024-10, IC -0.046) and its confirmation on 2024-11..2025-10 (IC -0.061, one-sided p 0.009). The information finding says nothing about after-cost portfolio value: that is this test.",
+  "signature": "portfolio:max5_exclusion_ew:h10",
+  "related": [
+    "primitive:max5_of_21:h10",
+    "mechanism:M-VOL-MAX"
+  ],
+  "definition_hash": "246073c19e0f61a0",
+  "rule": {
+    "horizon": 10,
+    "exclude_share": 0.2,
+    "one_way_cost": 0.00228,
+    "min_names": 50,
+    "secondary_momentum_top_n": 30,
+    "label": "research.factor_eval.forward_returns (next open to the 10th close)",
+    "universe": "research.native_discovery.primitives.eligible (20-session median turnover >= 100 lacs, OK return on the decision date) AND a max5_of_21 value",
+    "books": {
+      "BASELINE": "equal weight over the universe",
+      "FILTERED": "equal weight over the universe minus the top 20% by max5_of_21 (highest first; ties by symbol)"
+    },
+    "rebalance": "every 10th session from the decision before the first outcome day (non-overlapping)",
+    "missing_outcome": "the formation's worst measured gross, in both books",
+    "costs": "0.228% per unit of drift-adjusted traded weight (45.6 bp round trip, the v5 model); first formation pays a full entry in both books"
+  },
+  "code_sha256": {
+    "research/max_exclusion_study.py": "b9b6029c6d09090b965a2a4211eee0ca45ac27e208372489938e0ae949b9bd67",
+    "research/native_discovery/primitives.py": "be889f080a1c2cfb4a49246dd0f765007cf31329adc995df40ec865427b8c520",
+    "research/native_discovery/panel_io.py": "d7edec98637db59d2da202f814e27e748c4d937d09f4791b6b7da4a7814bcadc",
+    "research/factor_eval.py": "e6d8bbc1c52d4bbe469b4271f3267b25508d4f9030e284a08f8f786094ba29f4",
+    "research/harness.py": "85c3eb725d51c9b71a5178001c80dc6583bd2d87592cc9ad320eabfe65f28c21"
+  },
+  "sample": {
+    "dataset": "legacy-cm-752d5067-2014-bridged-v2 (2014-01-01..2019-09-30, survivorship-aware, rename-bridged, IN_EQ_MARKET)",
+    "first_outcome_on_or_after": "2014-03-03",
+    "last_outcome_on_or_before": "2017-12-31",
+    "reserve_boundary": "2018-01-01",
+    "why_this_window": "The gate reports it FRESH for this idea (17 Dec, staging registry, 42 records). 2018-2019 is left unread: E3 consumed 2018-2025 stock outcomes for overlapping ideas, so this look stays inside the window only XS8 stage A used (momentum, Amihud, turnover; never MAX)."
+  },
+  "primary_statistic": "mean over non-overlapping formations of d = net(FILTERED) - net(BASELINE); stationary bootstrap (mean block 3 formations, 10,000 draws, seed 20261217), one-sided p for mean(d) > 0",
+  "decision_rule": {
+    "alpha": 0.05,
+    "PASS": "mean d > 0 AND one-sided p < 0.05 at the base cost",
+    "INCONCLUSIVE": "mean d > 0 and p >= 0.05",
+    "NEGATIVE": "mean d <= 0",
+    "single_test": "one look, no parameter changes, no re-run on this window",
+    "consequence_of_PASS": "a candidate risk filter for an owner-approved PAPER trial only; no BUY, no capital or limit change"
+  },
+  "secondary_reported_not_decisive": [
+    "incremental net per year",
+    "CAGR, max drawdown, volatility, Sharpe of both books and the relative curve's drawdown",
+    "turnover per rebalance and cost drag per year of both books",
+    "hit rate and mean difference by year",
+    "cost sensitivity at 0.15% and 0.50% one way",
+    "the same exclusion on a 12-1 momentum top-30 book (v5 N1 overlay), from the first session with 12-1 history"
+  ],
+  "power_before_data": "Discovery's top-quintile-minus-basket of -2.7%/yr implies d of about +0.7%/yr (+0.03% per formation); with about 95 formations and a plausible sd(d) of 0.5% per formation, power is about 15%. The confirmed IC of -0.061 implies a larger d (about +3%/yr), power about 70%. An INCONCLUSIVE result is therefore likely and is not evidence of absence.",
+  "disclosures": [
+    "The legacy panel's dividend capture is incomplete (admission conditional); a missed dividend is a negative return on its ex-date in BOTH books.",
+    "The universe threshold is the nominal 100 lacs of the discovery, a higher real threshold in 2014-2017.",
+    "Returns between windows (the decision-close to next-open gap) are not earned by either book; costs treat continuing holdings as not re-traded.",
+    "MAX's information content was confirmed on 2024-11..2025-10; this window has never been used for MAX by QuantTerm."
+  ]
+}

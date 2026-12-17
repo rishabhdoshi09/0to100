@@ -62,9 +62,14 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
         mechanism, idea = prim.mechanism, prim.name
         related = (f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ())
     first, reserve = pre["sample"]["first_outcome_on_or_after"], pre["sample"]["reserve_boundary"][:10]
-    last = "2025-10-31" if reserve == "2025-11-01" else None
-    if last is None:
-        raise Refused("unregistered reserve boundary")
+    if reserve == "2025-11-01":
+        last = "2025-10-31"
+    else:
+        # A fully historical window (17 Dec): its own registered last outcome day, strictly before its own
+        # boundary, and the boundary never past the start of the reserved holdout.
+        last = str(pre["sample"].get("last_outcome_on_or_before") or "")[:10] or None
+        if last is None or not (first <= last < reserve <= G.RESERVED_HOLDOUT[0]):
+            raise Refused("unregistered reserve boundary")
     proposal = G.Proposal(signature=pre["signature"], stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
                           start=first, end=last, definition_hash=definition["definition_hash"], related=related)
     # Direction and level are part of the frozen preregistration. Defaults are the first (MAX) look's own rule:
