@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import json
 import os
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping
@@ -68,6 +69,47 @@ def _write_ledger(path: Path, rows: list[dict[str, Any]]) -> None:
     atomic_write_text(path, "".join(json.dumps(row, default=str) + "\n" for row in rows))
 
 
+# One read and one write per batch (18 Dec 2026). Without a batch, every frozen decision re-read and
+# atomically rewrote the whole ledger (18 MB on the host, a USB disk): a deferred Challenger item ran
+# past its child time limit every night, so no Challenger was graded. Inside a batch the ledger is read
+# STRICTLY (a damaged line raises instead of reading as empty, which would let the write erase it).
+_BATCHES: dict[Path, dict[str, Any]] = {}
+
+
+def _read_ledger_strict(path: Path) -> list[dict[str, Any]]:
+    if not path.exists():
+        return []
+    out: list[dict[str, Any]] = []
+    for n, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if not line.strip():
+            continue
+        row = json.loads(line)                       # raises on a damaged line: never treated as empty
+        if not isinstance(row, dict):
+            raise ValueError(f"shadow ledger line {n} is not an object")
+        out.append(row)
+    return out
+
+
+@contextmanager
+def ledger_batch(path: str | Path | None = None):
+    """Defer ledger writes of ``freeze_shadow_decision`` to one write at the end. Nested use joins the outer
+    batch. If the body raises, rows added inside are not written (each decision is already in the freeze
+    store, and a later run re-adds its row idempotently)."""
+    target = ledger_path(path)
+    if target in _BATCHES:
+        yield
+        return
+    rows = _read_ledger_strict(target)
+    _BATCHES[target] = {"rows": rows, "ids": {str(r.get("shadow_id")) for r in rows}, "dirty": False}
+    try:
+        yield
+        state = _BATCHES[target]
+        if state["dirty"]:
+            _write_ledger(target, state["rows"])
+    finally:
+        _BATCHES.pop(target, None)
+
+
 def freeze_shadow_decision(
     snapshot: Mapping[str, Any], verdict: Mapping[str, Any],
     *, path: str | Path | None = None,
@@ -107,10 +149,16 @@ def freeze_shadow_decision(
     shadow_id = str(frozen["freeze_id"])
 
     target = ledger_path(path)
-    existing_rows = _read_ledger(target)
-    for row in existing_rows:
-        if row.get("shadow_id") == shadow_id:
-            return row
+    batch = _BATCHES.get(target)
+    if batch is not None:
+        existing_rows = batch["rows"]
+        if shadow_id in batch["ids"]:
+            return next(r for r in existing_rows if str(r.get("shadow_id")) == shadow_id)
+    else:
+        existing_rows = _read_ledger(target)
+        for row in existing_rows:
+            if row.get("shadow_id") == shadow_id:
+                return row
 
     row = {
         "schema_version": SCHEMA_VERSION,
@@ -149,7 +197,11 @@ def freeze_shadow_decision(
         "evidence_class": verdict.get("evidence_class") or "EVOLUTION_SHADOW",
     }
     existing_rows.append(row)
-    _write_ledger(target, existing_rows)
+    if batch is not None:
+        batch["ids"].add(shadow_id)
+        batch["dirty"] = True
+    else:
+        _write_ledger(target, existing_rows)
     return row
 
 

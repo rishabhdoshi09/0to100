@@ -208,65 +208,68 @@ def evaluate_challengers_from_bundle(
     challenger_rows: dict[str, dict[str, dict[str, Any]]] = {}
     budget_start = time.monotonic()
     budget_exhausted = False
-    for policy in challengers:
-        policy_id = policy["policy_id"]
-        if max_seconds is not None and (time.monotonic() - budget_start) > max_seconds:
-            if not budget_exhausted:
-                log.warning(
-                    "evolution_tournament_budget_exhausted",
-                    max_seconds=max_seconds,
-                    evaluated=len(challenger_rows),
-                    remaining=len(challengers) - len(challenger_rows),
-                )
-                budget_exhausted = True
-            continue
-        try:
-            if challenger_batch_evaluator is not None:
-                verdicts = list(
-                    challenger_batch_evaluator(list(snapshots.values()), policy) or []
-                )
-                normalized_verdicts: list[dict[str, Any]] = []
-                for verdict in verdicts:
-                    row = dict(verdict or {})
-                    symbol = str(row.get("symbol") or "").upper()
-                    snap = snapshots.get(symbol)
-                    if snap is None:
-                        raise ValueError(
-                            f"Challenger {policy['policy_id']} returned unknown symbol {symbol!r}"
-                        )
-                    row["policy_id"] = str(policy["policy_id"])
-                    row["market_snapshot_id"] = str(snap["market_snapshot_id"])
-                    row["domain"] = domain
-                    normalized_verdicts.append(row)
-                verdicts = normalized_verdicts
-            else:
-                verdicts = [
-                    policy_eval.evaluate_snapshot(snap, policy) for snap in snapshots.values()
-                ]
-                verdicts = _rank_and_cap(verdicts, max_new=max_new)
-            rows: dict[str, dict[str, Any]] = {}
-            for raw_verdict in verdicts:
-                v = dict(raw_verdict)
-                symbol = str(v.get("symbol") or "").upper()
-                if symbol not in snapshots:
-                    continue
-                snap = snapshots[symbol]
-                # Canonical batch evaluators return the real decision object
-                # shape; tournament-owned provenance is attached here so every
-                # Challenger freeze is attributable to this exact policy and
-                # immutable Market Twin snapshot.
-                v.setdefault("policy_id", policy_id)
-                v.setdefault("market_snapshot_id", snap["market_snapshot_id"])
-                v.setdefault("domain", domain)
-                row = shadow_decisions.freeze_shadow_decision(snap, v, path=shadow_path)
-                rows[symbol] = row
-            challenger_rows[policy_id] = rows
-        except Exception as exc:
-            # Failure isolation (section 32): one broken Challenger must never
-            # interrupt the Champion's real execution path or any sibling
-            # Challenger's evaluation.
-            log.warning("evolution_challenger_failed", policy_id=policy_id, error=str(exc))
-            continue
+    # one ledger read and one write for the whole bundle (18 Dec 2026: per-decision rewrites of an 18 MB
+    # ledger on the host made every deferred item exceed its time limit)
+    with shadow_decisions.ledger_batch(shadow_path):
+        for policy in challengers:
+            policy_id = policy["policy_id"]
+            if max_seconds is not None and (time.monotonic() - budget_start) > max_seconds:
+                if not budget_exhausted:
+                    log.warning(
+                        "evolution_tournament_budget_exhausted",
+                        max_seconds=max_seconds,
+                        evaluated=len(challenger_rows),
+                        remaining=len(challengers) - len(challenger_rows),
+                    )
+                    budget_exhausted = True
+                continue
+            try:
+                if challenger_batch_evaluator is not None:
+                    verdicts = list(
+                        challenger_batch_evaluator(list(snapshots.values()), policy) or []
+                    )
+                    normalized_verdicts: list[dict[str, Any]] = []
+                    for verdict in verdicts:
+                        row = dict(verdict or {})
+                        symbol = str(row.get("symbol") or "").upper()
+                        snap = snapshots.get(symbol)
+                        if snap is None:
+                            raise ValueError(
+                                f"Challenger {policy['policy_id']} returned unknown symbol {symbol!r}"
+                            )
+                        row["policy_id"] = str(policy["policy_id"])
+                        row["market_snapshot_id"] = str(snap["market_snapshot_id"])
+                        row["domain"] = domain
+                        normalized_verdicts.append(row)
+                    verdicts = normalized_verdicts
+                else:
+                    verdicts = [
+                        policy_eval.evaluate_snapshot(snap, policy) for snap in snapshots.values()
+                    ]
+                    verdicts = _rank_and_cap(verdicts, max_new=max_new)
+                rows: dict[str, dict[str, Any]] = {}
+                for raw_verdict in verdicts:
+                    v = dict(raw_verdict)
+                    symbol = str(v.get("symbol") or "").upper()
+                    if symbol not in snapshots:
+                        continue
+                    snap = snapshots[symbol]
+                    # Canonical batch evaluators return the real decision object
+                    # shape; tournament-owned provenance is attached here so every
+                    # Challenger freeze is attributable to this exact policy and
+                    # immutable Market Twin snapshot.
+                    v.setdefault("policy_id", policy_id)
+                    v.setdefault("market_snapshot_id", snap["market_snapshot_id"])
+                    v.setdefault("domain", domain)
+                    row = shadow_decisions.freeze_shadow_decision(snap, v, path=shadow_path)
+                    rows[symbol] = row
+                challenger_rows[policy_id] = rows
+            except Exception as exc:
+                # Failure isolation (section 32): one broken Challenger must never
+                # interrupt the Champion's real execution path or any sibling
+                # Challenger's evaluation.
+                log.warning("evolution_challenger_failed", policy_id=policy_id, error=str(exc))
+                continue
 
     per_symbol: list[dict[str, Any]] = []
     for symbol, snap in snapshots.items():
