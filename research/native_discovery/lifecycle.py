@@ -410,12 +410,40 @@ def _finish_confirmation(P: Paths, prereg_path: Path, out: dict, now: datetime) 
 
 
 # ------------------------------------------------------------------ 4b. confirm --
-def candidates(P: Paths, learner: Learner) -> list[dict]:
+VALIDATION_SOURCE = "validation"
+
+
+def sources(P: Paths, panel_dir) -> list[dict]:
+    """Confirmation sources, tried in order: the validation window of the configured panel, then any registered
+    historical window (``<root>/confirm_sources.json``, written by the operator with the owner's authorization:
+    a panel, its outcome window and boundary). A source is only a place a look MAY happen: the gate still
+    decides every look, and a window is never past the reserved holdout."""
+    out = [{"name": VALIDATION_SOURCE, "panel": str(panel_dir), "first": VALIDATION[0], "last": VALIDATION[1],
+            "reserve": RESERVE}]
+    f = P.root / "confirm_sources.json"
+    if f.exists():
+        for s in json.loads(f.read_text()):
+            if not (s["first"] <= s["last"] < s["reserve"] <= RESERVE) or s["name"] == VALIDATION_SOURCE:
+                raise ValueError(f"invalid confirmation source {s.get('name')}")
+            out.append({k: str(s[k]) for k in ("name", "panel", "first", "last", "reserve")})
+    return out
+
+
+def _refused_everywhere(P: Paths, names: list[str]) -> set:
+    """Ideas refused on EVERY current source (an old refusal without a source was on the validation window)."""
+    by = {}
+    for a in actions(P.root):
+        if a["kind"] == "CONFIRM_REFUSED":
+            by.setdefault(_idea(a), set()).add(a.get("source") or VALIDATION_SOURCE)
+    return {i for i, s in by.items() if set(names) <= s}
+
+
+def candidates(P: Paths, learner: Learner, source_names: list[str] | None = None) -> list[dict]:
     """Eligible-looking leads, best first; the gate is asked before anything is written."""
     looks = confirmations()
     looked = {c["name"] for c in looks}
     looked_mech = {c["mechanism"] for c in looks if c["kind"] == "primitive"}
-    refused = {_idea(a) for a in actions(P.root) if a["kind"] == "CONFIRM_REFUSED"}
+    refused = _refused_everywhere(P, source_names or [VALIDATION_SOURCE])
     pool = {x["name"]: x for x in leads() if x["status"] == "PROMISING"}
     noms = []
     for nf in sorted(P.nominations.glob("*.json")) if P.nominations.exists() else []:
@@ -438,11 +466,12 @@ def candidates(P: Paths, learner: Learner) -> list[dict]:
     return out
 
 
-def _proposal(prim: PR.Primitive, panel_dir):
+def _proposal(prim: PR.Primitive, panel_dir, src: dict | None = None):
     from research.knowledge_ledger import gate as G
     from research.native_discovery import engine as ENG
+    src = src or {"panel": str(panel_dir), "first": VALIDATION[0], "last": VALIDATION[1]}
     return G.Proposal(signature=f"primitive:{prim.name}:h10", stage=G.CONFIRMATORY,
-                      dataset_id=Path(panel_dir).name, start=VALIDATION[0], end=VALIDATION[1],
+                      dataset_id=Path(src["panel"]).name, start=src["first"], end=src["last"],
                       definition_hash=ENG._definition_hash(prim),
                       related=(f"mechanism:{prim.mechanism}",) + G.MECHANISM_LINKS.get(prim.mechanism, ()))
 
@@ -478,20 +507,22 @@ def expression_relations(expr, panel_dir, looked_exprs: list[str], *, _dev=None)
     return {"available": True, "primitives": prims, "expressions": exprs, "dates": len(dates)}
 
 
-def _expression_gate(P: Paths, x: dict, panel_dir, now: datetime, dev) -> tuple | None:
+def _expression_gate(P: Paths, x: dict, panel_dir, now: datetime, dev, src: dict | None = None) -> tuple | None:
     """(expr, proposal, decision, relations) for an expression lead, or None after recording why not."""
     from research.knowledge_ledger import gate as G
     from research.native_discovery import search as SR
     try:
         expr = SR.parse(x["name"])
     except ValueError as exc:
-        _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code="UNPARSEABLE", reasons=[str(exc)])
+        _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code="UNPARSEABLE", reasons=[str(exc)],
+             source=(src or {}).get("name", VALIDATION_SOURCE))
         return None
     looks = confirmations()
     rel = expression_relations(expr, panel_dir, [c["name"] for c in looks if c["kind"] == "expr"], _dev=dev)
     if not rel.get("available"):
         _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code="FIELDS_UNAVAILABLE",
-             reasons=["the confirmation panel lacks a field the expression uses"])
+             reasons=["the confirmation panel lacks a field the expression uses"],
+             source=(src or {}).get("name", VALIDATION_SOURCE))
         return None
     looked_prims = {c["name"] for c in looks if c["kind"] == "primitive"}
     close = [k for k, r in {**rel["primitives"], **rel["expressions"]}.items()
@@ -506,13 +537,14 @@ def _expression_gate(P: Paths, x: dict, panel_dir, now: datetime, dev) -> tuple 
         if r is not None and abs(r) >= RELATED_RHO:
             mech = PR.BY_NAME[name].mechanism
             related |= {f"mechanism:{mech}", f"primitive:{name}:h10", *G.MECHANISM_LINKS.get(mech, ())}
-    proposal = G.Proposal(signature=f"expr:{expr.key()}:h10", stage=G.CONFIRMATORY, dataset_id=Path(panel_dir).name,
-                          start=VALIDATION[0], end=VALIDATION[1], definition_hash=SR.definition_hash(expr),
-                          related=tuple(sorted(related)))
+    src = src or {"name": VALIDATION_SOURCE, "panel": str(panel_dir), "first": VALIDATION[0], "last": VALIDATION[1]}
+    proposal = G.Proposal(signature=f"expr:{expr.key()}:h10", stage=G.CONFIRMATORY,
+                          dataset_id=Path(src["panel"]).name, start=src["first"], end=src["last"],
+                          definition_hash=SR.definition_hash(expr), related=tuple(sorted(related)))
     d = G.check(proposal)
     if not d.allowed:
         _act(P, "CONFIRM_REFUSED", now, primitive=None, idea=x["name"], code=d.code, reasons=d.reasons,
-             related=sorted(related))
+             related=sorted(related), source=src["name"])
         return None
     return expr, proposal, d, rel
 
@@ -531,7 +563,12 @@ def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot
     from research.native_discovery import engine as ENG
     from research.native_discovery import search as SR
     dev = None
-    for x in candidates(P, learner):
+    srcs = sources(P, panel_dir)
+    refused_on = {}
+    for a in actions(P.root):
+        if a["kind"] == "CONFIRM_REFUSED":
+            refused_on.setdefault(_idea(a), set()).add(a.get("source") or VALIDATION_SOURCE)
+    for x in candidates(P, learner, [s["name"] for s in srcs]):
         ic = x.get("rank_ic_mean")
         if x["kind"] == "primitive":
             prim = PR.BY_NAME[x["name"]]
@@ -539,38 +576,54 @@ def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot
                 if not any(a["kind"] == "CONFIRM_DEFERRED_NOT_DISTINCT" and _idea(a) == prim.name
                            for a in actions(P.root)):
                     _act(P, "CONFIRM_DEFERRED_NOT_DISTINCT", now, primitive=prim.name, mechanism=prim.mechanism,
-                         note="a look of this mechanism already used this validation window")
-                _note_replacement(P, x, now, "NOT_DISTINCT: a look of this mechanism already used this window")
+                         note="a look of this mechanism already used a confirmation window")
+                _note_replacement(P, x, now, "NOT_DISTINCT: a look of this mechanism already used a window")
                 continue
-            d = G.check(_proposal(prim, panel_dir))
-            if not d.allowed:
-                _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code=d.code, reasons=d.reasons)
-                _note_replacement(P, x, now, f"REFUSED: {d.code}")
+        got_src = None
+        for src in srcs:
+            if src["name"] in refused_on.get(x["name"], set()):
                 continue
-            extra, ident = {}, {"primitive": prim.name, "definition_hash": ENG._definition_hash(prim),
-                                "code_sha256": {f: _sha_file(REPO / f) for f in FROZEN_FILES}}
-            hypothesis_core, signature, label = prim.description, f"primitive:{prim.name}:h10", prim.name
-        else:
-            if dev is None:
-                dev = PR.load_panel(panel_dir, ENG.DEV_END)             # once per step; development data only
-            got = _expression_gate(P, x, panel_dir, now, dev)
-            if got is None:
-                _note_replacement(P, x, now, "NOT_ELIGIBLE: see the expression's refusal or deferral record")
-                continue
-            expr, proposal, d, rel = got
-            extra = {"related": list(proposal.related), "mechanism": XGP, "relations": rel}
-            ident = {"expr": str(expr), "definition_hash": SR.definition_hash(expr),
-                     "code_sha256": {f: _sha_file(REPO / f) for f in EXPR_FROZEN_FILES}}
-            hypothesis_core, signature, label = f"Expression {expr}", proposal.signature, f"expr-{expr.key()}"
+            if x["kind"] == "primitive":
+                d = G.check(_proposal(prim, panel_dir, src))
+                if not d.allowed:
+                    _act(P, "CONFIRM_REFUSED", now, primitive=prim.name, code=d.code, reasons=d.reasons,
+                         source=src["name"])
+                    _note_replacement(P, x, now, f"REFUSED on {src['name']}: {d.code}")
+                    continue
+                extra, ident = {}, {"primitive": prim.name, "definition_hash": ENG._definition_hash(prim),
+                                    "code_sha256": {f: _sha_file(REPO / f) for f in FROZEN_FILES}}
+                hypothesis_core, signature, label = prim.description, f"primitive:{prim.name}:h10", prim.name
+            else:
+                if dev is None:
+                    dev = PR.load_panel(panel_dir, ENG.DEV_END)         # once per step; development data only
+                got = _expression_gate(P, x, panel_dir, now, dev, src)
+                if got is None:
+                    _note_replacement(P, x, now, "NOT_ELIGIBLE: see the expression's refusal or deferral record")
+                    continue
+                expr, proposal, d, rel = got
+                extra = {"related": list(proposal.related), "mechanism": XGP, "relations": rel}
+                ident = {"expr": str(expr), "definition_hash": SR.definition_hash(expr),
+                         "code_sha256": {f: _sha_file(REPO / f) for f in EXPR_FROZEN_FILES}}
+                hypothesis_core, signature, label = f"Expression {expr}", proposal.signature, f"expr-{expr.key()}"
+            got_src = src
+            break
+        if got_src is None:
+            continue
+        src = got_src
         if ic is None or ic == 0:
             _act(P, "CONFIRM_REFUSED", now, primitive=x["name"] if x["kind"] == "primitive" else None,
-                 idea=x["name"], code="NO_DIRECTION", reasons=["the discovery result carries no signed rank IC"])
+                 idea=x["name"], code="NO_DIRECTION", reasons=["the discovery result carries no signed rank IC"],
+                 source=src["name"])
             continue
         lord = _confirm_lord(P)
         level = lord.level()
         n = lord.tests + 1
         pid = f"PR-AUTO-{now:%Y%m%d}-{label}-{n:03d}"
         sign = 1 if ic > 0 else -1
+        sample = {"dataset": Path(src["panel"]).name, "first_outcome_on_or_after": src["first"],
+                  "reserve_boundary": src["reserve"], "source": src["name"]}
+        if src["name"] != VALIDATION_SOURCE:
+            sample["last_outcome_on_or_before"] = src["last"]
         pre = {"id": pid, "kind": "CONFIRMATORY", "generated_by": SCHEMA,
                "frozen_before_any_validation_data_was_read": True,
                "hypothesis": f"{hypothesis_core} (direction {'+' if sign > 0 else '-'}: the sign found in "
@@ -581,8 +634,7 @@ def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot
                "definition": {**ident, "sign": sign,
                               "universe": "point-in-time: 20-session median turnover >= 100 lacs and an OK return",
                               "label": "executable 10-session forward return from the next open", "horizon": 10},
-               "sample": {"dataset": Path(panel_dir).name, "first_outcome_on_or_after": VALIDATION[0],
-                          "reserve_boundary": RESERVE},
+               "sample": sample,
                "primary_statistic": "mean daily cross-sectional rank IC, overlap-robust test",
                "decision_rule": {"alpha": level, "confirmed": "sign x mean rank IC > 0 AND one-sided p < alpha",
                                  "alpha_source": f"LORD++ over the automatic confirmation stream, test {n}, "
@@ -593,12 +645,12 @@ def confirm_next(P: Paths, learner: Learner, panel_dir, now: datetime, *, n_boot
         _write_once(path, json.dumps(pre, indent=1, sort_keys=True, default=str))
         _note_replacement(P, x, now, f"PREREGISTERED: {pid}")
         _act(P, "PREREGISTERED", now, preregistration=pid, primitive=x["name"] if x["kind"] == "primitive" else None,
-             idea=x["name"], alpha=level, sha256=_sha_bytes(path.read_bytes()), lord_test=n)
+             idea=x["name"], alpha=level, sha256=_sha_bytes(path.read_bytes()), lord_test=n, source=src["name"])
         try:
-            out = C.run(path, panel_dir, freeze_commit="lifecycle", n_boot=n_boot, _evaluate=_evaluate)
+            out = C.run(path, src["panel"], freeze_commit="lifecycle", n_boot=n_boot, _evaluate=_evaluate)
         except C.Refused as exc:
             return _act(P, "CONFIRM_REFUSED", now, primitive=x["name"] if x["kind"] == "primitive" else None,
-                        idea=x["name"], code="REFUSED_AT_RUN", reasons=[str(exc)])
+                        idea=x["name"], code="REFUSED_AT_RUN", reasons=[str(exc)], source=src["name"])
         return _finish_confirmation(P, path, out, now)
     return None
 

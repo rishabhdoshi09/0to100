@@ -370,3 +370,62 @@ def test_learning_beats_a_fixed_baseline_modestly_and_records_its_failures():
     assert r["policies"]["adaptive"]["failed_confirmations"] > 2       # negative evidence is produced and counted
     assert r["adaptive_minus_random"]["true_confirmed_per_budget"][1] > 1.0
     assert r["policies"]["adaptive"]["cost_to_first_true"] >= r["policies"]["fixed"]["cost_to_first_true"] - 0.5
+
+
+# ---- registered historical confirmation sources (18 Dec 2026) ---------------------------------------------
+def _hist(root, panel, **kw):
+    # a separate, earlier panel that discovery never used (the discovery cycle consumed the fixture panel's
+    # development years, so a window there is correctly refused by the gate)
+    hp = root.parent / "histpanel"
+    if not hp.exists():
+        hp.mkdir(parents=True)
+        DEMO.synthetic_panel(hp, start="2019-01-01", end="2021-12-31")
+    hp = next(p for p in [hp] + list(hp.iterdir()) if (p / "returns.parquet").exists())
+    src = {"name": "hist-2021", "panel": str(hp), "first": "2019-07-01", "last": "2021-06-30",
+           "reserve": "2021-07-01", **kw}
+    root.mkdir(parents=True, exist_ok=True)
+    (root / "confirm_sources.json").write_text(json.dumps([src]))
+    return src
+
+
+def test_a_lead_refused_on_validation_is_confirmed_on_a_registered_historical_source(stores, panel, monkeypatch):
+    from research.knowledge_ledger import gate as G
+    root = stores / "life"
+    _run(root, panel, 1)                                               # discovery: leads exist
+    real = G.check
+    monkeypatch.setattr(G, "check", lambda p, recs=None: (G.Decision(False, G.CONSUMED_PERIOD, ["validation consumed (test)"])
+                                                          if p.end == LC.VALIDATION[1] else real(p, recs)))
+    LC.step(root, panel, now=T0 + timedelta(hours=1), n_boot=40, existing_forward={}, ingest_ledger=False)
+    refused = [a for a in LC.actions(root) if a["kind"] == "CONFIRM_REFUSED"]
+    assert refused and all(a["source"] == "validation" for a in refused)
+    assert not list((root / "preregs").glob("*.json")) if (root / "preregs").exists() else True
+    src = _hist(root, panel)
+    out = LC.step(root, panel, now=T0 + timedelta(hours=2), n_boot=40, existing_forward={}, ingest_ledger=False)
+    pre_acts = [a for a in LC.actions(root) if a["kind"] == "PREREGISTERED"]
+    assert pre_acts and pre_acts[-1]["source"] == "hist-2021"
+    pre = json.loads((root / "preregs" / f"{pre_acts[-1]['preregistration']}.json").read_text())
+    assert pre["sample"]["last_outcome_on_or_before"] == src["last"] and pre["sample"]["reserve_boundary"] == src["reserve"]
+    assert pre["decision_rule"]["alpha"] <= 0.025                     # a LORD++ level, never more than half the target
+    c = next(c for c in LC.confirmations() if c["preregistration"] == pre["id"])
+    assert (c["window"]["gate"]["start"], c["window"]["gate"]["end"]) == (src["first"], src["last"])
+    assert (out.get("heavy") or {}).get("kind") == "CONFIRMATION_RESULT"
+
+
+def test_a_source_past_the_reserved_holdout_or_named_validation_is_refused(stores, panel):
+    root = stores / "life"
+    _hist(root, panel, last="2025-12-31", reserve="2026-01-01")
+    with pytest.raises(ValueError):
+        LC.sources(LC.Paths(root), panel)
+    _hist(root, panel, name="validation")
+    with pytest.raises(ValueError):
+        LC.sources(LC.Paths(root), panel)
+
+
+def test_an_old_refusal_without_a_source_counts_as_the_validation_window(stores, panel):
+    root = stores / "life"
+    root.mkdir(parents=True)
+    (root / "actions.jsonl").write_text(json.dumps({"at": T0.isoformat(), "kind": "CONFIRM_REFUSED",
+                                                    "primitive": "reversal_5", "schema": LC.SCHEMA}) + "\n")
+    P = LC.Paths(root)
+    assert LC._refused_everywhere(P, ["validation"]) == {"reversal_5"}
+    assert LC._refused_everywhere(P, ["validation", "hist-2021"]) == set()
