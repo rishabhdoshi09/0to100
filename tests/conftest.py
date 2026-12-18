@@ -223,6 +223,11 @@ def isolate_mutable_runtime_state(tmp_path_factory, monkeypatch, request):
 
     reset_in_memory_store()
     reset_analog_corpus_cache()
+    if request.module.__name__.rsplit(".", 1)[-1] != "test_fno_index_paper_policy":
+        # The legacy F&O suites exercise the book with stock underlyings and many same-day entries; the
+        # release defaults (index only, shared exploration cap) are tested in test_fno_index_paper_policy.
+        monkeypatch.setenv("QT_FNO_PAPER_UNDERLYINGS", "*")
+        monkeypatch.setenv("QT_FNO_SHARED_EXPLORATION_CAP", "0")
     paper_mem = tmp_path_factory.mktemp("paper_memory") / "paper_memory.json"
     monkeypatch.setenv("QT_PAPER_MEMORY", str(paper_mem))
     auto_journal = tmp_path_factory.mktemp("autopilot_journal") / "journal.json"

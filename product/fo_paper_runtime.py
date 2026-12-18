@@ -1,6 +1,8 @@
 """Durable paper-cycle orchestration for NSE long-premium option candidates."""
 from __future__ import annotations
 
+import os
+
 from pathlib import Path
 
 from contextlib import ExitStack
@@ -254,6 +256,33 @@ def _iv_crush_state(
         and last < pos.entry_price
     )
     return triggered, "IV_CRUSH_TRIGGERED" if triggered else "IV_CRUSH_CLEAR", current_iv
+
+
+def fno_paper_underlyings() -> frozenset[str] | None:
+    """Underlyings the F&O paper book may trade (QT_FNO_PAPER_UNDERLYINGS). Default: Nifty and Bank Nifty.
+
+    Stock F&O is analysis only in this release; "*" lifts the restriction (None = every underlying).
+    """
+    raw = os.environ.get("QT_FNO_PAPER_UNDERLYINGS", "NIFTY,BANKNIFTY").strip()
+    if raw == "*":
+        return None
+    return frozenset(x.strip().upper() for x in raw.split(",") if x.strip())
+
+
+def fno_paper_underlying_allowed(underlying: str) -> bool:
+    allowed = fno_paper_underlyings()
+    return allowed is None or str(underlying or "").upper() in allowed
+
+
+def _reserve_exploration_slot(day: str, key: str) -> bool:
+    """One slot of the shared daily exploration cap; False when the cap is reached or cannot be recorded."""
+    if os.environ.get("QT_FNO_SHARED_EXPLORATION_CAP", "1") == "0":
+        return True
+    from product.paper_autopilot import _exploration_taken, _record_exploration, exploration_max_per_day
+
+    if len(_exploration_taken(day)) >= exploration_max_per_day():
+        return False
+    return _record_exploration(day, key)
 
 
 def _candidate_rows(directional: Mapping[str, Any]) -> list[dict[str, Any]]:
@@ -676,6 +705,9 @@ def _run_fo_paper_cycle_locked(
                     skipped.append({"symbol": underlying, "reason": "CANDIDATE_NOT_EXECUTABLE"})
                     continue
                 expected = setup.get("expected_move") if isinstance(setup.get("expected_move"), Mapping) else {}
+                if not fno_paper_underlying_allowed(underlying):
+                    skipped.append({"symbol": underlying, "reason": "STOCK_FNO_ANALYSIS_ONLY"})
+                    continue
                 if (now_ist.hour, now_ist.minute) < (
                     FNO_ENTRY_START_HOUR,
                     FNO_ENTRY_START_MINUTE,
@@ -692,6 +724,11 @@ def _run_fo_paper_cycle_locked(
                         else "FNO_LATE_ENTRY_CUTOFF_REACHED"
                     )
                     skipped.append({"symbol": underlying, "reason": reason})
+                    continue
+                # F&O entries are exploration-lane trades: they draw on the same
+                # daily exploration cap as equities (reserved under the account lock).
+                if not _reserve_exploration_slot(now_ist.date().isoformat(), f"FNO:{underlying}"):
+                    skipped.append({"symbol": underlying, "reason": "EXPLORATION_DAILY_CAP_REACHED"})
                     continue
                 pos = book.open_position(
                     underlying=underlying,

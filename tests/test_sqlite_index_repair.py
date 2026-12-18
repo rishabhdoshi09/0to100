@@ -189,7 +189,7 @@ def _bad_freelist(db: Path) -> None:
 def test_damage_beyond_the_indexes_is_never_ready(tmp_path, with_index_damage):
     db = _db_in_subdir(tmp_path, _corrupt if with_index_damage else _healthy)
     _bad_freelist(db)
-    assert any("Freelist" in m for m in _integrity(db))
+    assert any("freelist" in m.lower() for m in _integrity(db))
     m = _plan(tmp_path, db)
     assert not m["ready"] and m["gates"]["index_damage_only"] is False, m["gates"]
     with pytest.raises(SystemExit, match="gates did not all pass"):
@@ -661,7 +661,7 @@ def test_already_applied_is_never_claimed_over_new_damage(tmp_path, damaged):
     with open(damaged, "r+b") as fh:
         fh.seek(36)
         fh.write(struct.pack(">I", free + 3))
-    assert any("Freelist" in m for m in _integrity(damaged))
+    assert any("freelist" in m.lower() for m in _integrity(damaged))
     with pytest.raises(SystemExit, match="neither the planned original nor the repaired"):
         sir.apply(tmp_path / "manifest.json", "words", target_is_copy=True)
 

@@ -752,6 +752,40 @@ def research_lab() -> dict[str, Any]:
     }
 
 
+@app.get("/api/daily-desk")
+def daily_desk() -> dict[str, Any]:
+    """The day's decision desk: top five with lane labels, five decision states, lanes, scorecard. Read-only."""
+    try:
+        from product import daily_desk as desk
+        from product.home_os import build_decision_funnel
+
+        try:
+            scan = core._scan_payload()
+        except Exception:
+            scan = {}
+        try:
+            directional = core._fo_directional_payload()
+        except Exception:
+            directional = {}
+        try:
+            funnel = build_decision_funnel(history_current=True)
+        except Exception:
+            funnel = {}
+        import time
+        key = (str((scan or {}).get("scanned_at") or ""), str((directional or {}).get("cache_mtime") or ""))
+        now = time.monotonic()
+        if _DAILY_DESK_CACHE.get("key") == key and now - float(_DAILY_DESK_CACHE.get("at") or 0.0) < 30.0:
+            return _DAILY_DESK_CACHE["value"]
+        value = core._json_safe(desk.collect(scan=scan, funnel=funnel, directional=directional))
+        _DAILY_DESK_CACHE.update(key=key, at=now, value=value)
+        return value
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"Daily desk failed: {type(exc).__name__}") from exc
+
+
+_DAILY_DESK_CACHE: dict[str, Any] = {}
+
+
 def _xs_study(name: str, block: str, window: str) -> dict[str, Any]:
     root = os.environ.get("QT_UPSTOX_BULK_ROOT", "").strip()
     path = Path(root) / name / "result.json" if root else None

@@ -166,6 +166,10 @@ class TelegramNotifier:
                     receipts.update((self.state.get("message_ids") or {}).get(day) or {})
                     if receipts:
                         self.state.setdefault("message_ids", {})[day] = receipts
+                    once = dict(disk.get("once") or {})
+                    once.update(self.state.get("once") or {})
+                    if once:
+                        self.state["once"] = once
                     from core.atomic_io import atomic_write_text
                     atomic_write_text(self.path, json.dumps(self.state, indent=2, sort_keys=True))
                 finally:
@@ -1026,6 +1030,66 @@ class TelegramNotifier:
         if why:
             return f"{head}\n  {why[:220]}"
         return head
+
+    def notify_daily_desk(self, desk: Mapping[str, Any] | None) -> dict[str, Any]:
+        """The session's top five with lane labels, once per data session. Paper only."""
+        desk = dict(desk or {})
+        session = str(desk.get("session") or "")
+        top = dict(desk.get("top_five") or {})
+        cards = [c for c in top.get("cards") or [] if isinstance(c, Mapping)]
+        if not session:
+            return {"sent": False, "reason": "no_session"}
+        key = f"daily_desk:{session}"
+        if self._once_seen(key):
+            return {"sent": False, "reason": "already_sent"}
+        if not cards:
+            body = "NO TRADE: nothing qualifies today, not even for exploration."
+        else:
+            lines = []
+            for c in cards[:5]:
+                prob = dict(c.get("probability") or {})
+                odds = prob.get("text") if prob.get("available") else "insufficient evidence"
+                lines.append(
+                    f"{int(c.get('rank') or 0)}. <b>{self._esc(c.get('symbol'))}</b> · {self._esc(c.get('lane'))} · "
+                    f"{self._esc(c.get('decision_state'))}\n   Entry ₹{self._f(c.get('entry')):,.2f} · stop "
+                    f"₹{self._f(c.get('stop')):,.2f} · target ₹{self._f(c.get('target')):,.2f} · {self._esc(c.get('holding_period'))}"
+                    f"\n   Probability: {self._esc(odds)}")
+            body = "\n".join(lines)
+        note = ("Exploration candidates are unproven experimental paper trades, not validated signals."
+                if top.get("mode") != "VALIDATED" else "Ranked by net expectancy after costs.")
+        msg = (f"🧭 <b>Daily desk — session {self._esc(session)}</b>\n\n{body}\n\n{note}\n"
+               f"LIVE broker order: <b>NO</b>")
+        return {"sent": self._send_once_ever(key, msg), "kind": "daily_desk", "cards": len(cards)}
+
+    def _once_seen(self, key: str) -> bool:
+        return key in self.state.setdefault("once", {})
+
+    def _send_once_ever(self, key: str, message: str) -> bool:
+        """Like _send_once, but remembered across days (a data session can be scanned again on a later day)."""
+        if self._once_seen(key):
+            return False
+        if self._send_status(key, message) != "sent":
+            return False
+        once = self.state.setdefault("once", {})
+        once[key] = self._day()
+        for old in sorted(once, key=lambda k: once[k])[:-60]:
+            del once[old]
+        self._save()
+        return True
+
+    def notify_daily_pnl(self, pnl: Mapping[str, Any] | None) -> dict[str, Any]:
+        """Observed paper P&L for the day, once per day after settlement."""
+        pnl = dict(pnl or {})
+        day = str(pnl.get("day") or self._day())
+        key = f"daily_pnl:{day}"
+        if self._once_seen(key):
+            return {"sent": False, "reason": "already_sent"}
+        msg = (f"📒 <b>Paper P&amp;L — {self._esc(day)}</b>\n\n"
+               f"Equity: {int(pnl.get('equity_closed') or 0)} closed · ₹{self._f(pnl.get('equity_pnl')):+,.2f}\n"
+               f"Index F&amp;O: {int(pnl.get('fno_closed') or 0)} closed · ₹{self._f(pnl.get('fno_pnl')):+,.2f}\n"
+               f"Total realised: <b>₹{self._f(pnl.get('total_pnl')):+,.2f}</b> · open positions "
+               f"{int(pnl.get('open_positions') or 0)}\n\nObserved paper trades only. LIVE broker order: <b>NO</b>")
+        return {"sent": self._send_once_ever(key, msg), "kind": "daily_pnl"}
 
     def notify_incident(self, code: str, message: str) -> bool:
         important = {

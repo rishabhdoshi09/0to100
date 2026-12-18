@@ -1,3 +1,4 @@
+import { DailyDeskPanel } from './dailyDesk'
 import { DecisionFunnelPanel } from './decisionFunnel'
 import './decisionFunnel.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
@@ -1198,6 +1199,7 @@ export function RadarHomeView(props: ExperienceViewProps & {
   return (
     <section className="radar-home">
       <BuyOnlyPanel section={homeOs?.buy_only} onOpenPage={setActive} setSelected={setSelected} />
+      <DailyDeskPanel />
       <DecisionFunnelPanel funnel={homeOs?.decision_funnel} />
       {homeOs ? (
         <HomeOsCard

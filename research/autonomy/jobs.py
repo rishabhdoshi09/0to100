@@ -239,6 +239,11 @@ class Deps:
             sent["desk"] = self.telegram.drain_desk_alerts()
         except Exception:
             pass
+        try:
+            from product.daily_desk import on_scan
+            sent["daily_desk"] = on_scan(payload, notifier=self.telegram)
+        except Exception:
+            pass
         return sent
 
     def run_long_term_scan(self, *, refresh_fundamentals=False):
@@ -1457,6 +1462,11 @@ def run_outcome_resolution(ctx) -> JobResult:
     # learning stack (live edge, EV, drift) reads them. Best effort: the paper
     # book settlement above is this job's authority, not the signal ledger.
     signal_note = settle_signal_log(result)
+    try:
+        from product.daily_desk import on_close
+        on_close(notifier=getattr(ctx.deps, "telegram", None))
+    except Exception:
+        pass
     return JobResult(
         JS.SUCCEEDED,
         f"outcomes resolved · {closed} book closes · {recorded} decoded · {matured} official{signal_note}",

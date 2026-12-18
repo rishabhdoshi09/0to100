@@ -1125,6 +1125,14 @@ class MarketOperationsWorker:
                         cost_model_name=cost_model_name,
                     )
                     paper["cycle_ran"] = True
+                    try:
+                        from product.fo_futures_paper import run_cycle as run_futures_cycle
+                        paper["futures"] = run_futures_cycle(
+                            directional, client=market_client, now=now_ist,
+                            allow_new_entries=allow_new_entries, capital=account_paper_capital())
+                    except Exception as exc:
+                        paper["futures"] = {"status": "BLOCKED", "code": "FUTURES_PAPER_CYCLE_ERROR",
+                                            "reason": f"{type(exc).__name__}: {exc}"[:200]}
                 else:
                     with FoPaperStore() as paper_store:
                         store_status = paper_store.status()

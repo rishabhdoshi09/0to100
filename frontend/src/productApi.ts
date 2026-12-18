@@ -2032,6 +2032,46 @@ export type ResearchLab = {
 export const fetchResearchLab = (): Promise<ResearchLab> =>
   request('/api/research-lab', { headers: { Accept: 'application/json' } })
 
+export type DeskProbability = { available?: boolean; text?: string; quality?: string; p_win?: number; effective_n?: number | null; calibrated?: boolean }
+export type DailyDeskCard = {
+  symbol: string; company?: string; rank: number; lane: string; decision_state: string; state_reason?: string
+  horizon: string; holding_period?: string; entry?: number | null; stop?: number | null; target?: number | null
+  quantity?: number | null; capital?: number | null; rupee_risk?: number | null
+  probability?: DeskProbability; expectancy?: { available?: boolean; text?: string }
+  rationale?: string; invalidation?: string; label?: string
+  exploration_rank?: { eligible?: boolean; score?: number; components?: { name: string; value: string; points: number; max: number }[] }
+}
+export type DailyDeskFnoRow = {
+  symbol: string; contract?: string | null; asset?: string; decision_state: string; state_reason?: string
+  bid?: number | null; ask?: number | null; lot_size?: number | null; expiry?: string | null; horizon?: string | null
+  probability?: DeskProbability; lane?: string
+}
+export type DailyDeskHolding = {
+  holding_sessions: number; settled_sessions: number; verdict: string; text?: string
+  mean_net_pct?: Partial<Record<'TOP5' | 'MARKET' | 'MOMENTUM5' | 'RANDOM5' | 'SETUPS', number>>
+}
+export type DailyDesk = {
+  schema: string; session: string; day_state: string; live_trading: string; capital: number; scan_available: boolean
+  top_five: { mode: string; text: string; ranking_rule?: string; cards: DailyDeskCard[]; rejected: { symbol: string; decision_state: string; reason: string }[] }
+  horizons: Record<string, { label: string; note?: string; cards: (DailyDeskCard | DailyDeskFnoRow)[] }>
+  lanes: Record<string, { text?: string; strategies?: string[]; cap_per_day?: number; used_today?: number; remaining?: number }>
+  fno: { text: string; session_ready: boolean; index: DailyDeskFnoRow[]; stock_count?: number }
+  lane_performance: { lane: string; evidence: string; settled?: number; text?: string }[]
+  scorecard: { available?: boolean; text?: string; definition?: string; frozen_sessions?: number; holdings?: DailyDeskHolding[] }
+  strategies: { id: string; name: string; lane: string; proof: string; software: string; note: string }[]
+  learning_on_off: { status: string; text: string; evidence: string }
+  overnight_research?: { available?: boolean; text?: string; events?: Record<string, unknown>[] }
+  context_factors?: {
+    available?: boolean; text?: string; evidence_class?: string; note?: string
+    factors?: { factor: string; months: number; ic_alone: number; t_alone: number; ic_incremental: number; t_incremental: number; status: string }[]
+    unmeasured?: { factor: string; status: string; note: string }[]
+  }
+  labels: { probability?: string; simulation?: string }
+}
+
+export const fetchDailyDesk = (): Promise<DailyDesk> =>
+  request('/api/daily-desk', { headers: { Accept: 'application/json' } })
+
 export const fetchSourcePermissions = (): Promise<SourcePermissionsStatus> =>
   request('/api/source-permissions', { headers: { Accept: 'application/json' } })
 

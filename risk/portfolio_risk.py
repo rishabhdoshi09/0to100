@@ -154,12 +154,19 @@ def _combined_open_rows(extra_trade: dict | None = None, *,
             rows.extend(_fno_open_rows())
         except Exception as exc:
             raise AccountRiskUnreadable(f"F&O paper ledger unreadable: {exc}") from exc
+        try:
+            from product.fo_futures_paper import open_risk_rows
+            rows.extend(open_risk_rows())
+        except Exception as exc:
+            raise AccountRiskUnreadable(f"index-futures paper book unreadable: {exc}") from exc
     if extra_trade:
         rows.append(extra_trade)
     return rows
 
 
 def _row_risk(row: dict) -> float:
+    if row.get("book") == "FNO_FUTURES":
+        return float(row.get("risk_rupees") or 0.0)       # long or short: recorded at entry
     if row.get("book") == FNO_BOOK:
         # The stop may not fill, especially across a gap or at expiry.
         # Legacy F&O rows contain no premium_loss_exposure; count at least
