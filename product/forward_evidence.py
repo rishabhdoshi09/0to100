@@ -149,32 +149,71 @@ def decision_id(
     ])
 
 
-def prediction_snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
-    """What the desk SHOWED at decision time, recorded beside the frozen decision (18 Dec 2026).
+PREDICTION_SCHEMA = "forward-prediction/2"
 
-    Never an input to the decision and never part of its identity: it exists so calibration can later compare the
-    shown probability and expectancy with the settled outcome. Until now no decision recorded it (0 of 6,852
-    freezes), so the displayed probabilities could not be audited against what happened."""
+
+def _num(x: Any) -> float | None:
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if v == v and v not in (float("inf"), float("-inf")) else None
+
+
+def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
+    """The probabilities the desk SHOWED at decision time, recorded beside the frozen decision (18 Dec 2026).
+
+    Three quantities, never mixed:
+    - ``card``: the recommendation card's pooled Beta-Binomial estimate (product.win_probability; descriptive,
+      sources with different exit rules);
+    - ``thesis``: ``trade_quality.win_probability`` (product.trading_thesis.decision_quality) - the number Home
+      renders as "Profit probability";
+    - ``calibrated_model``: the thesis probability ONLY when its source is ACTIVE_FORWARD_PROVEN_MODEL.
+    A quantity is available only when its probability VALUE is a finite number; labels or metadata never make it
+    available. Never an input to the decision and never part of its identity; ``sha256`` makes a later change
+    detectable. Settlement never touches this field."""
+    import hashlib
+    import json as _json
     card = row.get("card") if isinstance(row.get("card"), Mapping) else {}
     src = {**card, **{k: v for k, v in row.items() if k != "card"}}
-    out: dict[str, Any] = {}
     wp = src.get("win_probability")
-    if isinstance(wp, Mapping):
-        for k in ("p_win", "low_80", "high_80", "effective_n", "label"):
-            out[f"card_{k}"] = wp.get(k)
-    elif isinstance(wp, (int, float)):
-        out["card_p_win"] = float(wp)
-    q = src.get("quality") if isinstance(src.get("quality"), Mapping) else {}
-    for k in ("win_probability", "win_probability_source", "win_probability_lower_95", "shrunk_expectancy_R",
-              "lower_95_R", "reward_risk_R", "effective_n"):
-        if k in q:
-            out[f"thesis_{k}"] = q.get(k)
-    for k in ("edge_r", "edge_lower_r", "edge_source", "p_win", "expected_R", "ev_n_eff"):
-        if src.get(k) is not None:
-            out[k] = src.get(k)
-    out["available"] = any(v is not None for v in out.values())
-    out["recorded_at_decision"] = True
-    return out
+    wp = wp if isinstance(wp, Mapping) else ({"p_win": wp} if _num(wp) is not None else {})
+    card_p = _num(wp.get("p_win"))
+    tq = src.get("trade_quality") if isinstance(src.get("trade_quality"), Mapping) else (
+        src.get("quality") if isinstance(src.get("quality"), Mapping) else {})
+    th_p = _num(tq.get("win_probability"))
+    th_src = str(tq.get("win_probability_source") or "INSUFFICIENT_EVIDENCE")
+    try:
+        from product.win_probability import HISTORICAL_WEIGHT, LIVE_HALF_LIFE_DAYS, LIVE_WEIGHT, PRIOR_ALPHA, PRIOR_BETA
+        card_model = (f"product.win_probability beta({PRIOR_ALPHA:g},{PRIOR_BETA:g}) hist_w={HISTORICAL_WEIGHT:g} "
+                      f"live_w={LIVE_WEIGHT:g} half_life={LIVE_HALF_LIFE_DAYS:g}d")
+    except Exception:
+        card_model = "product.win_probability"
+    snap = {
+        "schema": PREDICTION_SCHEMA,
+        "recorded_at": now or _now(),
+        "outcome_definition": "P(trade R > 0) under the evidence source's own exit rule",
+        "card": {"available": card_p is not None, "p": card_p,
+                 "low_80": _num(wp.get("low_80")), "high_80": _num(wp.get("high_80")),
+                 "effective_n": _num(wp.get("effective_n")), "label": wp.get("label"),
+                 "sources": [{"source": x.get("source"), "n": _num(x.get("n"))} for x in (wp.get("sources") or [])
+                             if isinstance(x, Mapping)],
+                 "model_version": card_model,
+                 "horizon": "pooled: each source's own exit rule (descriptive, not a calibrated forecast)"},
+        "thesis": {"available": th_p is not None, "p": th_p, "source": th_src,
+                   "lower_95": _num(tq.get("win_probability_lower_95")),
+                   "shrunk_expectancy_R": _num(tq.get("shrunk_expectancy_R")), "lower_95_R": _num(tq.get("lower_95_R")),
+                   "effective_n": _num(tq.get("effective_n")),
+                   "model_version": f"product.trading_thesis:{tq.get('thesis_hash') or src.get('thesis_hash') or 'unknown'}",
+                   "horizon": tq.get("horizon") or src.get("holding_limit_sessions") or "UNSPECIFIED"},
+        "calibrated_model": {"available": th_p is not None and th_src == "ACTIVE_FORWARD_PROVEN_MODEL",
+                             "p": th_p if th_src == "ACTIVE_FORWARD_PROVEN_MODEL" else None},
+        "evidence_edge": {"edge_r": _num(src.get("edge_r")), "edge_lower_r": _num(src.get("edge_lower_r")),
+                          "edge_source": src.get("edge_source")},
+    }
+    snap["available"] = bool(snap["card"]["available"] or snap["thesis"]["available"])
+    snap["sha256"] = hashlib.sha256(_json.dumps(snap, sort_keys=True, default=str).encode()).hexdigest()
+    return snap
 
 
 def freeze_observation(
