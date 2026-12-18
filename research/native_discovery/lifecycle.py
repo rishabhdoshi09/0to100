@@ -669,7 +669,8 @@ def discover(P: Paths, panel_dir, now: datetime, *, budget: int, n_boot: int) ->
     seed = 7 + len(last)
     s = ENG.run_search(panel_dir, P.root, seed=seed, n_boot=n_boot)
     return _act(P, "DISCOVERY_SEARCH", now, seed=seed, result=s.get("result") or s.get("status"),
-                hypothesis_id=s.get("hypothesis_id"), winner=(s.get("winner") or {}).get("expr"))
+                hypothesis_id=s.get("hypothesis_id"), winner=(s.get("winner") or {}).get("expr"),
+                top5_diagnostic=s.get("top5_diagnostic"))
 
 
 # ------------------------------------------------------------------ the step --
