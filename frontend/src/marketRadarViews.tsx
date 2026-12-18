@@ -1,3 +1,5 @@
+import { DecisionFunnelPanel } from './decisionFunnel'
+import './decisionFunnel.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { LearningScorecardBlock } from './homeScorecard'
 import { ChartWorkspace, Panel } from './components'
@@ -1196,6 +1198,7 @@ export function RadarHomeView(props: ExperienceViewProps & {
   return (
     <section className="radar-home">
       <BuyOnlyPanel section={homeOs?.buy_only} onOpenPage={setActive} setSelected={setSelected} />
+      <DecisionFunnelPanel funnel={homeOs?.decision_funnel} />
       {homeOs ? (
         <HomeOsCard
           os={homeOs}
