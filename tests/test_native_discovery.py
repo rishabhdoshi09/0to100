@@ -82,6 +82,7 @@ def test_one_cycle_finds_the_planted_mechanism_and_learns(stores, tmp_path):
     assert set(trials) == {p.name for p in ENG.PR.PRIMITIVES if CAT.priors()[p.mechanism]["class"] == "SEARCHABLE"} - \
         {r["primitive"] for r in rep["refused"]}
     assert trials["reversal_5"]["status"] == "PROMISING"
+    assert all(t["round_trip_cost"] == 0.00456 for t in trials.values())
     noise = [t for name, t in trials.items() if name not in ("reversal_5", "max5_of_21", "overnight_mean_21",
                                                                 "intraday_mean_21", "same_month_5y")]
     assert all(t["status"] == "INCONCLUSIVE" for t in noise)              # volume / delivery are pure noise
@@ -122,6 +123,10 @@ def test_search_selects_on_part_a_and_tests_once_on_part_b(stores, tmp_path):
     root = tmp_path / "native"
     rep = ENG.run_search(pdir, root, budget=60, generations=2, seed=3, n_boot=50)
     assert rep["winner"] is not None
+    diagnostic = rep["top5_diagnostic"]
+    assert diagnostic["direction_from_search"] == np.sign(rep["winner"]["part_a_mean_ic"])
+    assert diagnostic["status"] == "DESCRIPTIVE_ONLY"
+    assert diagnostic["top5_gross"] - diagnostic["top5_net"] == pytest.approx(.00456)
     assert any(f in rep["winner"]["expr"] for f in ("ret", "gap_ret", "intraday"))   # the planted mechanism
     assert rep["status"] == "PROMISING"
     assert rep["first_date"] >= "2023-01-02" and rep["last_date"] <= "2024-10-31"     # part B only
