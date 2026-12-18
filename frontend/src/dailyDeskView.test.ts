@@ -8,7 +8,7 @@ const card = {
   symbol: 'AAA', company: 'AAA Ltd', rank: 1, lane: 'EXPLORATION', decision_state: 'RESEARCH ONLY', horizon: 'SWING',
   holding_period: '1-5 sessions', entry: 100, stop: 95, target: 104, quantity: 10000, capital: 1000000, rupee_risk: 50000,
   probability: { available: false, text: 'insufficient evidence' }, expectancy: { available: false, text: 'insufficient evidence' },
-  rationale: 'Breakout with volume', invalidation: 'Closes below the stop at Rs 95.00.', state_reason: 'No proven edge after costs.',
+  rationale: 'Breakout with volume', invalidation: 'Closes below the stop at ₹95.00.', state_reason: 'No proven edge after costs.',
   exploration_rank: { eligible: true, score: 71.5, components: [{ name: 'Reward to risk', value: '0.80', points: 6.7, max: 25 }] },
 }
 

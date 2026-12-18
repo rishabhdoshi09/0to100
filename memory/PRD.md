@@ -73,3 +73,14 @@ P1: observed forward evidence (scorecard needs 20 sessions); remote CI at the sa
     register a forward test for the 1-month reversal lead (factor report); stock F&O paper (Phase 2)
 P2: SPAN margin from broker; equity intraday engine; exclude frontend/e2e from vitest glob; restore accepts parent backup dir
 - 18 Dec follow-up: full CI re-run after fixes = 655/656 (only load-sensitive test_host_supervisor_stop); restore accepts the parent backup folder; desk shows stock F&O as paper only when QT_FNO_PAPER_UNDERLYINGS="*".
+
+## Final release additions (18 Dec 2026, owner futures decision)
+- product/fo_futures_paper.py v2: margin 10%/index from broker calculator (NfoMarketDataClient.order_margins), notional 25%/index,
+  gross F&O notional 50% (futures + options strike*qty; gates futures entries only), gap allowance QT_FUT_GAP_PCT 0.5%, available cash,
+  MTM each cycle, margin-rise square-off; unverified margin => SHADOW simulation (13% assumption, shadow_open/shadow_closed, no slot).
+- tests/test_host_supervisor_stop.py: readiness handshake (race fix, assertions unchanged).
+- 1-month reversal NOT registered (docs/research/reversal_1m_eligibility_2026-12-18.md): -0.54%/mo after costs, REJECT_SPEED_LIMIT.
+- tests/test_daily_workflow_wiring.py: scheduler/backend wiring. Mac API port is 8765 (release scripts fixed).
+- docs/e3/INSTALL_AND_DAILY_OPERATIONS.md: install command + daily routine.
+- Final CI emulation: 657 files, 0 failed. vitest 39/192. Testing agent not re-run after these additions.
+- Global CSS note: class "desk-note" collides with an existing app style (block children); use desk-line for inline bold text.

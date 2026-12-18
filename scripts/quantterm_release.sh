@@ -12,8 +12,9 @@
 set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
+if [[ -z "${PYTHON:-}" && -x "$ROOT/.venv/bin/python" ]]; then PYTHON="$ROOT/.venv/bin/python"; fi
 PY="${PYTHON:-python3}"
-API="${QT_API_URL:-http://127.0.0.1:8000}"
+API="${QT_API_URL:-http://127.0.0.1:8765}"
 export QT_PAPER_EXPLORATION_MAX_PER_DAY="${QT_PAPER_EXPLORATION_MAX_PER_DAY:-8}"
 
 say() { printf '\n[release] %s\n' "$*"; }

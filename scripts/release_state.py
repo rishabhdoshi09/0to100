@@ -140,7 +140,20 @@ def _get(api: str, path: str):
         return json.loads(resp.read().decode("utf-8"))
 
 
+def _load_host_env() -> None:
+    """The desk reads its settings from the host .env; a plain shell does not. Read it here (never printed)."""
+    path = Path(os.environ.get("QT_HOST_ENV_FILE") or ROOT / ".env")
+    try:
+        for line in path.read_text(encoding="utf-8").splitlines():
+            key, sep, value = line.strip().partition("=")
+            if sep and key and not key.startswith("#"):
+                os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
+    except OSError:
+        pass
+
+
 def verify(api: str, telegram_test: bool) -> int:
+    _load_host_env()
     checks: list[tuple[str, bool, str]] = []
 
     def check(name: str, fn):
@@ -184,6 +197,21 @@ def verify(api: str, telegram_test: bool) -> int:
         return True, "session token present" if token else "no session today: log in from the desk (paper entries and F&O quotes wait for it)"
     check("Zerodha session", _zerodha)
 
+    def _futures():
+        lim = desk["fno"]["futures_limits"]
+        ok = (lim["margin_per_underlying_pct"], lim["notional_per_underlying_pct"], lim["gross_fno_notional_pct"]) == (10, 25, 50)
+        return ok, "margin 10% / notional 25% per index, gross F&O notional 50%; unverified margin = shadow simulation"
+    check("Index futures limits", _futures)
+
+    def _research():
+        root = os.environ.get("QT_NATIVE_LIFECYCLE_ROOT", "").strip()
+        journal = Path(root) / "actions.jsonl" if root else None
+        if not journal or not journal.exists():
+            return True, "NOTE: research journal not found (set QT_NATIVE_LIFECYCLE_ROOT); overnight research not confirmed"
+        age_h = (datetime.now(timezone.utc).timestamp() - journal.stat().st_mtime) / 3600.0
+        return True, f"last research action {age_h:.0f}h ago" + ("" if age_h < 80 else " — NOTE: stale, check the research supervisor")
+    check("Overnight research journal", _research)
+
     width = max(len(n) for n, _, _ in checks)
     for name, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name.ljust(width)}  {detail}")
@@ -200,9 +228,9 @@ def main(argv=None) -> int:
     r = sub.add_parser("restore")
     r.add_argument("--from", dest="src", type=Path, required=True)
     r.add_argument("--yes", action="store_true")
-    r.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8000"))
+    r.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8765"))
     v = sub.add_parser("verify")
-    v.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8000"))
+    v.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8765"))
     v.add_argument("--telegram-test", action="store_true")
     args = ap.parse_args(argv)
     if args.cmd == "backup":

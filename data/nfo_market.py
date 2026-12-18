@@ -51,6 +51,10 @@ class NfoMarketDataClient:
     def quote(self, keys: Sequence[str]) -> Mapping[str, Any]:
         return self._session.quote(list(keys))
 
+    def order_margins(self, orders: Sequence[Mapping[str, Any]]) -> list:
+        """Broker margin calculator: computes a number for a hypothetical order and commits nothing."""
+        return list(self._session.order_margins([dict(o) for o in orders]))
+
     def historical_with_oi(
         self,
         instrument_token: int,

@@ -2055,7 +2055,10 @@ export type DailyDesk = {
   top_five: { mode: string; text: string; ranking_rule?: string; cards: DailyDeskCard[]; rejected: { symbol: string; decision_state: string; reason: string }[] }
   horizons: Record<string, { label: string; note?: string; cards: (DailyDeskCard | DailyDeskFnoRow)[] }>
   lanes: Record<string, { text?: string; strategies?: string[]; cap_per_day?: number; used_today?: number; remaining?: number }>
-  fno: { text: string; session_ready: boolean; index: DailyDeskFnoRow[]; stock_count?: number }
+  fno: {
+    text: string; session_ready: boolean; index: DailyDeskFnoRow[]; stock_count?: number
+    futures_limits?: { margin_per_underlying_pct: number; notional_per_underlying_pct: number; gross_fno_notional_pct: number; margin_source: string }
+  }
   lane_performance: { lane: string; evidence: string; settled?: number; text?: string }[]
   scorecard: { available?: boolean; text?: string; definition?: string; frozen_sessions?: number; holdings?: DailyDeskHolding[] }
   strategies: { id: string; name: string; lane: string; proof: string; software: string; note: string }[]

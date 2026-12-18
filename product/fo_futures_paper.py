@@ -1,10 +1,17 @@
 """Index-futures paper book (Nifty and Bank Nifty only). Paper accounting; it cannot reach a broker order API.
 
-Admission needs an executable quote: a live bid and ask, a tight spread and traded volume. Without one the
-contract is refused with that reason. Sizing obeys the account rules: at most 1% of capital at risk per trade, the
-aggregate open-risk ceiling shared with every other paper book, and at most 10% of capital committed as margin
-per underlying. Margin is a declared rate of notional (QT_FUT_MARGIN_RATE), labelled as an estimate: it is not
-the exchange SPAN figure. Charges follow the Zerodha NSE futures schedule (rates below, dated).
+Owner decision, 18 Dec 2026 (initial paper testing):
+- required margin per underlying at most 10% of capital; notional per underlying at most 25%; gross F&O notional
+  (index futures plus the underlying notional of open paper options) at most 50%;
+- planned risk at most 1% a trade and the shared 5% open-risk ceiling, unchanged. Planned risk includes a gap
+  allowance (QT_FUT_GAP_PCT of the entry price) on top of the stop distance;
+- margin comes from the broker's margin calculator for the actual contract and quantity. If it cannot be read,
+  the trade is recorded as a SHADOW SIMULATION only (no capital, no exploration slot) on a declared 13% of
+  notional, labelled as an assumption;
+- new margin must fit in available cash (capital less capital deployed elsewhere, futures margin in use and
+  open mark-to-market losses). Open positions are marked every cycle; a margin increase past the 10% cap squares
+  the position off.
+Admission also needs an executable quote: a live bid and ask, a tight spread and traded volume.
 """
 from __future__ import annotations
 
@@ -23,7 +30,13 @@ MIN_VOLUME_LOTS = 500
 RISK_PCT = 1.0
 OPEN_RISK_PCT = 5.0
 NAME_MARGIN_PCT = 10.0
-DEFAULT_MARGIN_RATE = 0.13
+NAME_NOTIONAL_PCT = 25.0
+GROSS_FNO_NOTIONAL_PCT = 50.0
+DEFAULT_GAP_PCT = 0.5
+SIMULATION_MARGIN_RATE = 0.13
+MARGIN_BROKER = "BROKER_MARGIN_CALCULATOR"
+MARGIN_ASSUMED = "SIMULATION_ASSUMPTION_13PCT_OF_NOTIONAL"
+PAPER, SHADOW_SIM = "EXPLORATION", "SHADOW"
 COST_SCHEDULE = "ZERODHA_NSE_FUTURES_2024_10"
 BROKERAGE_RATE, BROKERAGE_CAP = 0.0003, 20.0
 STT_SELL, TXN, SEBI, STAMP_BUY, GST = 0.0002, 0.0000173, 0.000001, 0.00002, 0.18
@@ -34,12 +47,24 @@ def book_path() -> Path:
     return logs_dir() / "product" / "fo_futures_paper.json"
 
 
-def margin_rate() -> float:
+def gap_pct() -> float:
     try:
-        value = float(os.environ.get("QT_FUT_MARGIN_RATE", ""))
-        return value if 0.05 <= value <= 1.0 else DEFAULT_MARGIN_RATE
+        value = float(os.environ.get("QT_FUT_GAP_PCT", ""))
+        return value if 0.0 <= value <= 10.0 else DEFAULT_GAP_PCT
     except ValueError:
-        return DEFAULT_MARGIN_RATE
+        return DEFAULT_GAP_PCT
+
+
+def broker_margin(client: Any, symbol: str, side: str, quantity: int) -> float | None:
+    """Required margin in rupees from the broker's calculator, or None when it cannot be verified."""
+    try:
+        rows = client.order_margins([{
+            "exchange": "NFO", "tradingsymbol": symbol, "transaction_type": "BUY" if side == LONG else "SELL",
+            "variety": "regular", "product": "NRML", "order_type": "MARKET", "quantity": int(quantity)}])
+        total = float(rows[0]["total"])
+        return total if math.isfinite(total) and total > 0 else None
+    except Exception:
+        return None
 
 
 def futures_costs(buy_value: float, sell_value: float) -> float:
@@ -79,11 +104,21 @@ def executable_quote(quote: Mapping[str, Any] | None, lot_size: int) -> tuple[di
 def load_book(path: Path | None = None) -> dict[str, Any]:
     target = Path(path) if path else book_path()
     if not target.exists():
-        return {"schema": "fo-futures-paper/1", "open": [], "closed": []}
+        return {"schema": "fo-futures-paper/2", "open": [], "closed": [], "shadow_open": [], "shadow_closed": []}
     book = json.loads(target.read_text(encoding="utf-8"))
     if not isinstance(book, dict) or not isinstance(book.get("open"), list) or not isinstance(book.get("closed"), list):
         raise ValueError("fo_futures_paper.json is not a futures paper book")
+    book.setdefault("shadow_open", [])
+    book.setdefault("shadow_closed", [])
     return book
+
+
+def exposure(path: Path | None = None) -> dict[str, float]:
+    """Capital-backed futures exposure: notional, margin in use and open mark-to-market loss. Shadow excluded."""
+    opens = load_book(path)["open"]
+    return {"notional": sum(_f(p["notional"]) for p in opens),
+            "margin": sum(_f(p.get("margin_current") or p["margin"]) for p in opens),
+            "mtm_loss": sum(max(0.0, -_f(p.get("mtm_pnl"))) for p in opens)}
 
 
 def _save(book: Mapping[str, Any], path: Path | None) -> None:
@@ -102,8 +137,13 @@ def open_risk_rows(path: Path | None = None) -> list[dict[str, Any]]:
 
 def open_position(*, underlying: str, contract: Mapping[str, Any], quote: Mapping[str, Any] | None, side: str,
                   spot_entry: float, spot_stop: float, spot_target: float, capital: float, other_open_risk: float,
-                  now: datetime, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
-    """Admit and open one index future, or return (None, reason). Caller holds the account lock."""
+                  now: datetime, margin_per_lot: float | None = None, other_fno_notional: float = 0.0,
+                  available_cash: float | None = None, path: Path | None = None) -> tuple[dict[str, Any] | None, str]:
+    """Admit and open one index future, or return (None, reason). Caller holds the account lock.
+
+    ``margin_per_lot`` is the broker-verified margin for one lot. None means it could not be verified: the trade
+    is then a SHADOW SIMULATION on the declared 13% assumption and commits no capital.
+    """
     underlying = str(underlying or "").upper()
     if underlying not in INDEX_UNDERLYINGS:
         return None, "UNDERLYING_NOT_INDEX"
@@ -123,67 +163,130 @@ def open_position(*, underlying: str, contract: Mapping[str, Any], quote: Mappin
     q, reason = executable_quote(quote, lot)
     if q is None:
         return None, reason
+    shadow = margin_per_lot is None or not math.isfinite(margin_per_lot) or margin_per_lot <= 0
     book = load_book(path)
-    if any(p["underlying"] == underlying for p in book["open"]):
+    opens = book["shadow_open"] if shadow else book["open"]
+    if any(p["underlying"] == underlying for p in opens):
         return None, "UNDERLYING_ALREADY_OPEN"
     entry = q["ask"] if side == LONG else q["bid"]
     stop = round(entry * spot_stop / spot_entry, 2)
     target = round(entry * spot_target / spot_entry, 2)
-    risk_per_lot = abs(entry - stop) * lot
-    margin_per_lot = entry * lot * margin_rate()
-    if risk_per_lot <= 0:
+    gap_allowance = entry * gap_pct() / 100.0
+    risk_per_lot = (abs(entry - stop) + gap_allowance) * lot
+    notional_per_lot = entry * lot
+    if shadow:
+        margin_per_lot, basis = notional_per_lot * SIMULATION_MARGIN_RATE, MARGIN_ASSUMED
+    else:
+        basis = MARGIN_BROKER
+    if abs(entry - stop) <= 0:
         return None, "INVALID_TRADE_PLAN"
-    futures_risk = sum(_f(p["risk_rupees"]) for p in book["open"])
-    room = min(capital * RISK_PCT / 100.0, capital * OPEN_RISK_PCT / 100.0 - other_open_risk - futures_risk)
-    lots = int(min(room // risk_per_lot, (capital * NAME_MARGIN_PCT / 100.0) // margin_per_lot))
+    held = exposure(path) if not shadow else {"notional": 0.0, "margin": 0.0, "mtm_loss": 0.0}
+    futures_risk = 0.0 if shadow else sum(_f(p["risk_rupees"]) for p in book["open"])
+    limits = {
+        "RISK_PER_TRADE_1PCT": capital * RISK_PCT / 100.0 // risk_per_lot,
+        "OPEN_RISK_5PCT": (capital * OPEN_RISK_PCT / 100.0 - other_open_risk - futures_risk) // risk_per_lot,
+        "MARGIN_10PCT_PER_UNDERLYING": capital * NAME_MARGIN_PCT / 100.0 // margin_per_lot,
+        "NOTIONAL_25PCT_PER_UNDERLYING": capital * NAME_NOTIONAL_PCT / 100.0 // notional_per_lot,
+        "GROSS_FNO_NOTIONAL_50PCT": (capital * GROSS_FNO_NOTIONAL_PCT / 100.0 - other_fno_notional - held["notional"])
+                                    // notional_per_lot,
+    }
+    if available_cash is not None and not shadow:
+        limits["AVAILABLE_CASH"] = (available_cash - held["margin"] - held["mtm_loss"]) // margin_per_lot
+    binding = min(limits, key=lambda k: limits[k])
+    lots = int(limits[binding])
     if lots < 1:
-        return None, "RISK_OR_MARGIN_LIMIT" if room >= risk_per_lot else "RISK_LIMIT_ONE_LOT_TOO_LARGE"
+        return None, f"LIMIT_{binding}"
     opened_at = now.isoformat()
-    trade_id = hashlib.sha256(f"{symbol}|{side}|{opened_at[:16]}".encode()).hexdigest()[:16]
-    if any(t.get("trade_id") == trade_id for t in book["open"] + book["closed"]):
+    trade_id = hashlib.sha256(f"{symbol}|{side}|{opened_at[:16]}|{'S' if shadow else 'P'}".encode()).hexdigest()[:16]
+    if any(t.get("trade_id") == trade_id for t in opens + book["shadow_closed" if shadow else "closed"]):
         return None, "DUPLICATE_ENTRY"
     pos = {"trade_id": trade_id, "underlying": underlying, "symbol": symbol, "expiry": expiry, "side": side,
            "lot_size": lot, "lots": lots, "quantity": lots * lot, "entry_price": entry, "stop_price": stop,
            "target_price": target, "risk_rupees": round(risk_per_lot * lots, 2),
-           "margin": round(margin_per_lot * lots, 2), "margin_basis": f"DECLARED_RATE_{margin_rate():.2f}_ESTIMATE",
-           "notional": round(entry * lot * lots, 2), "entry_spread_pct": q["spread_pct"], "opened_at": opened_at,
-           "lane": "EXPLORATION", "evidence_lane": "FORWARD_PAPER", "instrument_token": int(contract.get("instrument_token") or 0)}
-    book["open"].append(pos)
+           "stop_risk_rupees": round(abs(entry - stop) * lot * lots, 2),
+           "gap_allowance_rupees": round(gap_allowance * lot * lots, 2),
+           "margin": round(margin_per_lot * lots, 2), "margin_basis": basis, "margin_current": round(margin_per_lot * lots, 2),
+           "notional": round(notional_per_lot * lots, 2), "binding_limit": binding, "mtm_pnl": 0.0,
+           "entry_spread_pct": q["spread_pct"], "opened_at": opened_at,
+           "lane": SHADOW_SIM if shadow else PAPER,
+           "evidence_lane": "SHADOW_SIMULATION_MARGIN_UNVERIFIED" if shadow else "FORWARD_PAPER",
+           "instrument_token": int(contract.get("instrument_token") or 0)}
+    opens.append(pos)
     _save(book, path)
     return pos, ""
 
 
-def manage(quotes: Mapping[str, Mapping[str, Any]], *, now: datetime, eod_exit: bool = False,
-           path: Path | None = None) -> list[dict[str, Any]]:
-    """Exit on stop, target, the session end before expiry, or expiry day. Fills at the executable side."""
+def manage(quotes: Mapping[str, Mapping[str, Any]], *, now: datetime, eod_exit: bool = False, path: Path | None = None,
+           margin_fn: Any = None, capital: float | None = None) -> list[dict[str, Any]]:
+    """Mark to market, then exit on stop, target, a margin breach or expiry. Fills at the executable side, so a
+    gap through the stop is booked at the gap price. Paper and shadow-simulation positions follow the same rules
+    and are kept apart."""
     book = load_book(path)
-    closed, still = [], []
-    for pos in book["open"]:
-        q, _ = executable_quote(quotes.get(pos["symbol"]), 0)
-        long = pos["side"] == LONG
-        expiring = date.fromisoformat(pos["expiry"]) <= now.date()
-        if q is None:
-            still.append(pos)                       # no quote: hold, never invent an exit price
-            continue
-        px = q["bid"] if long else q["ask"]
-        hit_stop = px <= pos["stop_price"] if long else px >= pos["stop_price"]
-        hit_target = px >= pos["target_price"] if long else px <= pos["target_price"]
-        reason = "STOP" if hit_stop else "TARGET" if hit_target else "EXPIRY_SQUARE_OFF" if expiring and eod_exit else ""
-        if not reason:
-            still.append(pos)
-            continue
-        qty = pos["quantity"]
-        buy, sell = (pos["entry_price"] * qty, px * qty) if long else (px * qty, pos["entry_price"] * qty)
-        costs = futures_costs(buy, sell)
-        gross = sell - buy
-        closed.append({**pos, "exit_price": px, "exit_reason": reason, "settled_at": now.isoformat(),
-                       "gross_pnl": round(gross, 2), "costs": costs, "net_pnl": round(gross - costs, 2),
-                       "realized_R": round((gross - costs) / pos["risk_rupees"], 3) if pos["risk_rupees"] else None,
-                       "cost_schedule": COST_SCHEDULE, "settled": True})
-    if closed:
-        book["open"], book["closed"] = still, book["closed"] + closed
+    all_closed, dirty = [], False
+    for open_key, closed_key in (("open", "closed"), ("shadow_open", "shadow_closed")):
+        closed, still = [], []
+        for pos in book[open_key]:
+            q, _ = executable_quote(quotes.get(pos["symbol"]), 0)
+            long = pos["side"] == LONG
+            expiring = date.fromisoformat(pos["expiry"]) <= now.date()
+            if q is None:
+                still.append(pos)                       # no quote: hold, never invent an exit or a mark
+                continue
+            px = q["bid"] if long else q["ask"]
+            qty = pos["quantity"]
+            mtm = round((px - pos["entry_price"]) * qty * (1 if long else -1), 2)
+            if mtm != pos.get("mtm_pnl"):
+                pos["mtm_pnl"], pos["marked_at"], dirty = mtm, now.isoformat(), True
+            breach = False
+            if open_key == "open" and margin_fn is not None and capital:
+                current = margin_fn(pos)
+                if current is None:
+                    if pos.get("margin_status") != "UNVERIFIED":
+                        pos["margin_status"], dirty = "UNVERIFIED", True
+                else:
+                    current = round(float(current), 2)
+                    if current != pos.get("margin_current") or pos.get("margin_status") != "VERIFIED":
+                        pos["margin_current"], pos["margin_status"], dirty = current, "VERIFIED", True
+                    breach = current > capital * NAME_MARGIN_PCT / 100.0
+            hit_stop = px <= pos["stop_price"] if long else px >= pos["stop_price"]
+            hit_target = px >= pos["target_price"] if long else px <= pos["target_price"]
+            reason = ("STOP" if hit_stop else "TARGET" if hit_target else "MARGIN_INCREASE_SQUARE_OFF" if breach
+                      else "EXPIRY_SQUARE_OFF" if expiring and eod_exit else "")
+            if not reason:
+                still.append(pos)
+                continue
+            buy, sell = (pos["entry_price"] * qty, px * qty) if long else (px * qty, pos["entry_price"] * qty)
+            costs = futures_costs(buy, sell)
+            gross = sell - buy
+            closed.append({**pos, "exit_price": px, "exit_reason": reason, "settled_at": now.isoformat(),
+                           "gross_pnl": round(gross, 2), "costs": costs, "net_pnl": round(gross - costs, 2),
+                           "realized_R": round((gross - costs) / (pos.get("stop_risk_rupees") or pos["risk_rupees"]), 3),
+                           "gapped_through_stop": bool(hit_stop and (px < pos["stop_price"] if long else px > pos["stop_price"])),
+                           "cost_schedule": COST_SCHEDULE, "settled": True})
+        if closed:
+            book[open_key], book[closed_key], dirty = still, book[closed_key] + closed, True
+        all_closed += closed
+    if dirty:
         _save(book, path)
-    return closed
+    return all_closed
+
+
+def options_gross_notional() -> float:
+    """Underlying notional of open paper options (strike x quantity). An unreadable position raises."""
+    from core.runtime_paths import logs_path
+    from product.fo_paper_store import FoPaperStore
+    if not logs_path("product", "fo_paper.sqlite3").exists():
+        return 0.0
+    with FoPaperStore(read_only=True) as store:
+        positions = store.load_positions()
+    total = 0.0
+    for pos in positions:
+        level = _f(pos.get("strike")) or _f(pos.get("entry_underlying_spot"))
+        qty = int(pos.get("quantity") or 0)
+        if level <= 0 or qty <= 0:
+            raise ValueError(f"F&O paper position {pos.get('trade_id')} has no strike: gross notional unknown")
+        total += level * qty
+    return total
 
 
 def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, allow_new_entries: bool,
@@ -193,9 +296,10 @@ def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, all
     from product.fo_paper_runtime import _reserve_exploration_slot
     from risk.portfolio_risk import _combined_open_rows, _row_risk, account_mutation_lock
 
-    out: dict[str, Any] = {"opened": [], "closed": [], "skipped": [], "paper_only": True, "live_execution_allowed": False}
+    out: dict[str, Any] = {"opened": [], "shadow_opened": [], "closed": [], "skipped": [], "paper_only": True,
+                           "live_execution_allowed": False}
     book = load_book(path)
-    symbols = [p["symbol"] for p in book["open"]]
+    symbols = [p["symbol"] for p in book["open"] + book["shadow_open"]]
     wanted = []
     if allow_new_entries:
         instruments = read_nfo_instruments(client)
@@ -215,23 +319,62 @@ def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, all
             symbols.append(str(fut.get("tradingsymbol") or ""))
     quotes = read_nfo_quotes(sorted(set(symbols)), client) if symbols else {}
     minute = now.hour * 60 + now.minute
-    out["closed"] = manage(quotes, now=now, eod_exit=minute >= 15 * 60 + 15, path=path)
+    out["closed"] = manage(quotes, now=now, eod_exit=minute >= 15 * 60 + 15, path=path, capital=capital,
+                           margin_fn=lambda p: broker_margin(client, p["symbol"], p["side"], p["quantity"]))
     for und, setup, fut in wanted:
         plan = dict(setup.get("underlying_trade_plan") or {})
+        side = str(setup.get("direction") or "").upper()
+        symbol = str(fut.get("tradingsymbol") or "")
+        per_lot = broker_margin(client, symbol, side, int(fut.get("lot_size") or 0)) if side in (LONG, SHORT) else None
+        common = dict(underlying=und, contract=fut, quote=quotes.get(symbol), side=side, spot_entry=_f(plan.get("entry")),
+                      spot_stop=_f(plan.get("stop")), spot_target=_f(plan.get("target")), capital=capital, now=now, path=path)
+        if per_lot is None:                             # margin unverified: shadow simulation, no capital, no slot
+            pos, reason = open_position(**common, other_open_risk=0.0, margin_per_lot=None)
+            if pos is None:
+                out["skipped"].append({"symbol": und, "reason": f"SHADOW:{reason}"})
+            else:
+                out["shadow_opened"].append(pos)
+            continue
         with account_mutation_lock():
-            other = sum(_row_risk(r) for r in _combined_open_rows() if r.get("book") != "FNO_FUTURES")
-            if any(str(r.get("symbol") or "").upper() == und for r in _combined_open_rows()):
+            rows = _combined_open_rows()
+            others = [r for r in rows if r.get("book") != "FNO_FUTURES"]
+            if any(str(r.get("symbol") or "").upper() == und for r in rows):
                 out["skipped"].append({"symbol": und, "reason": "UNDERLYING_ALREADY_OPEN"})
+                continue
+            try:
+                options_notional = options_gross_notional()
+            except Exception:
+                out["skipped"].append({"symbol": und, "reason": "FNO_NOTIONAL_UNKNOWN"})
+                continue
+            cash = capital - sum(_f(r.get("qty")) * _f(r.get("entry")) for r in others)
+            # dry run first so a refused trade never spends an exploration slot
+            probe_book = load_book(path)
+            if any(p["underlying"] == und for p in probe_book["open"]):
+                out["skipped"].append({"symbol": und, "reason": "UNDERLYING_ALREADY_OPEN"})
+                continue
+            args = dict(**common, other_open_risk=sum(_row_risk(r) for r in others), margin_per_lot=per_lot,
+                        other_fno_notional=options_notional, available_cash=cash)
+            ok, reason = admissible(**args)
+            if not ok:
+                out["skipped"].append({"symbol": und, "reason": reason})
                 continue
             if not _reserve_exploration_slot(now.date().isoformat(), f"FUT:{und}"):
                 out["skipped"].append({"symbol": und, "reason": "EXPLORATION_DAILY_CAP_REACHED"})
                 continue
-            pos, reason = open_position(
-                underlying=und, contract=fut, quote=quotes.get(str(fut.get("tradingsymbol") or "")),
-                side=str(setup.get("direction") or ""), spot_entry=_f(plan.get("entry")), spot_stop=_f(plan.get("stop")),
-                spot_target=_f(plan.get("target")), capital=capital, other_open_risk=other, now=now, path=path)
+            pos, reason = open_position(**args)
         if pos is None:
             out["skipped"].append({"symbol": und, "reason": reason})
         else:
             out["opened"].append(pos)
     return out
+
+
+def admissible(**kwargs) -> tuple[bool, str]:
+    """Would ``open_position`` admit this trade? Runs it against a scratch copy of the book; writes nothing."""
+    import tempfile
+    path = kwargs.pop("path", None)
+    with tempfile.TemporaryDirectory() as tmp:
+        scratch = Path(tmp) / "book.json"
+        scratch.write_text(json.dumps(load_book(path)), encoding="utf-8")
+        pos, reason = open_position(**kwargs, path=scratch)
+    return pos is not None, reason

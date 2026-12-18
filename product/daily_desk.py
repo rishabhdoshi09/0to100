@@ -47,6 +47,9 @@ STRATEGY_REGISTER: tuple[dict[str, str], ...] = (
      "proof": "NOT PROVEN", "note": "Prospective lanes; N3 delivery records DATA_UNAVAILABLE."},
     {"id": "V6", "name": "Delivery and NSE momentum-score lanes (v6)", "lane": SHADOW,
      "proof": "NOT PROVEN", "note": "Prospective lanes frozen 18 Dec; no checkpoint reached."},
+    {"id": "REV-1M", "name": "1-month reversal", "lane": "REJECTED", "proof": "FAILED",
+     "software": "SCREENED, NOT REGISTERED",
+     "note": "Not registered: negative after costs and rejected by the economic screen (18 Dec)."},
     {"id": "H-TS-01", "name": "Index trend exposure", "lane": "REJECTED", "proof": "FAILED", "note": "Failed its registered test."},
     {"id": "H-SR-01", "name": "Sector rotation", "lane": "REJECTED", "proof": "FAILED", "note": "Failed 3-, 6- and 12-month variants."},
     {"id": "H-XS-E3-01/02", "name": "Cross-sectional stock ranking", "lane": "REJECTED", "proof": "FAILED",
@@ -166,7 +169,7 @@ def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: f
         "expectancy": expectancy_view(row, validated=validated),
         "fill_probability": {"available": False, "text": INSUFFICIENT},
         "rationale": str(row.get("why") or ""), "signals": list(row.get("signals") or [])[:5],
-        "invalidation": f"Closes below the stop at Rs {_f(row.get('stop')):,.2f}." if _f(row.get("stop")) else "",
+        "invalidation": f"Closes below the stop at ₹{_f(row.get('stop')):,.2f}." if _f(row.get("stop")) else "",
         "label": "VALIDATED" if validated else "EXPLORATION · experimental paper trade, not a validated signal",
     })
     if not validated:
@@ -220,7 +223,8 @@ def _stats(rs: Sequence[float], pnl: Sequence[float]) -> dict[str, Any]:
 
 def lane_performance(*, equity_closed: Sequence[Mapping[str, Any]] = (), lane_by_decision: Mapping[str, str] | None = None,
                      fno_closed: Sequence[Mapping[str, Any]] = (), shadow: Mapping[str, Any] | None = None,
-                     gated_shadow: Mapping[str, Any] | None = None) -> list[dict[str, Any]]:
+                     gated_shadow: Mapping[str, Any] | None = None,
+                     futures_shadow: Sequence[Mapping[str, Any]] = ()) -> list[dict[str, Any]]:
     lanes = dict(lane_by_decision or {})
     buckets: dict[str, tuple[list[float], list[float]]] = {VALIDATED: ([], []), EXPLORATION: ([], [])}
     for t in equity_closed:
@@ -247,7 +251,10 @@ def lane_performance(*, equity_closed: Sequence[Mapping[str, Any]] = (), lane_by
          "turn_of_month": {"settled": int(sh.get("n_settled") or 0), "mean_net": sh.get("mean_net"), "claim": sh.get("claim")},
          "gate_rejections": {"settled": int(gs.get("n") or 0), "mean_net_pct": gs.get("mean_net_pct"),
                              "signal_days": gs.get("signal_days")},
-         "settled": int(sh.get("n_settled") or 0) + int(gs.get("n") or 0),
+         "index_futures_simulation": {**_stats([_f(t.get("realized_R")) or 0.0 for t in futures_shadow],
+                                               [_f(t.get("net_pnl")) or 0.0 for t in futures_shadow]),
+                                      "evidence": "SHADOW SIMULATION · margin unverified, 13% assumption"},
+         "settled": int(sh.get("n_settled") or 0) + int(gs.get("n") or 0) + len(futures_shadow),
          "text": "Tracked without capital; never pooled with paper trades."},
     ]
 
@@ -294,6 +301,10 @@ def fno_view(directional: Mapping[str, Any] | None, *, session_ready: bool) -> d
             stock_rows.append(row)
     return {"session_ready": bool(session_ready), "paper_underlyings": list(INDEX_FNO), "index": index_rows,
             "stock_analysis_only": stock_rows[:10], "stock_count": len(stock_rows),
+            "futures_limits": {"margin_per_underlying_pct": 10, "notional_per_underlying_pct": 25,
+                               "gross_fno_notional_pct": 50, "risk_per_trade_pct": 1, "open_risk_pct": 5,
+                               "margin_source": "Broker margin calculator. If it cannot be read, the trade is a shadow "
+                                                "simulation on an assumed 13% of notional and commits no capital."},
             "text": ("Index F&O paper trades need a logged-in Zerodha session with live bid and ask. None is active, so "
                      "no F&O paper trade can open.") if not session_ready else
                     (f"{len(index_rows)} index contract(s) evaluated." if index_rows else "No index F&O candidate right now.")}
@@ -339,7 +350,7 @@ def build_daily_desk(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any
         "fno": fno,
         "lane_performance": list(performance),
         "scorecard": dict(scorecard or {}),
-        "strategies": [{**s, "software": "RAN ITS REGISTERED TEST" if s["lane"] == "REJECTED" else
+        "strategies": [{**s, "software": s.get("software") or "RAN ITS REGISTERED TEST" if s["lane"] == "REJECTED" else
                         verified.get(s["id"], verified.get("default", "NOT VERIFIED HERE"))} for s in STRATEGY_REGISTER],
         "lifecycle_verification": {k: verified.get(k) for k in ("run_at", "passed", "failed", "source") if k in verified},
         "learning_on_off": dict(LEARNING_ON_OFF),
@@ -426,9 +437,12 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
             fno_closed = store.load_trades(limit=5000)
     except Exception:
         pass
+    futures_shadow: list[dict[str, Any]] = []
     try:
         from product.fo_futures_paper import load_book
-        fno_closed = fno_closed + list(load_book()["closed"])
+        _fut = load_book()
+        fno_closed = fno_closed + list(_fut["closed"])
+        futures_shadow = list(_fut["shadow_closed"])
     except Exception:
         pass
     shadow: dict[str, Any] = {}
@@ -453,7 +467,8 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         scan=scan, funnel=funnel, directional=directional, capital=capital, exploration_cap=cap,
         exploration_used=used, exploration_risk_pct=risk, session_ready=session_ready,
         performance=lane_performance(equity_closed=[t for t in book.get("closed") or [] if isinstance(t, Mapping)],
-                                     lane_by_decision=lanes, fno_closed=fno_closed, shadow=shadow, gated_shadow=gated),
+                                     lane_by_decision=lanes, fno_closed=fno_closed, shadow=shadow, gated_shadow=gated,
+                                     futures_shadow=futures_shadow),
         scorecard=selection_scorecard.summary(),
         research=overnight_research(__import__("os").environ.get("QT_NATIVE_LIFECYCLE_ROOT", "").strip()),
         lifecycle=_read_json(runtime_root() / "research" / "strategy_lifecycle_verification.json", {}))

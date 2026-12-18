@@ -70,7 +70,7 @@ def main() -> int:
     for f in X.FEATURES:
         a_mean, a_t, n = _t(alone[f])
         i_mean, i_t, _ = _t(incr[f])
-        status = "LEAD, NOT CONFIRMED" if abs(i_t) >= BONFERRONI_T else "SUGGESTIVE, NOT PROVEN" if abs(i_t) >= 2.0 else "ADDS NOTHING"
+        status = "LEAD BEFORE COSTS, NOT CONFIRMED" if abs(i_t) >= BONFERRONI_T else "SUGGESTIVE, NOT PROVEN" if abs(i_t) >= 2.0 else "ADDS NOTHING"
         out.append({"factor": NAMES[f], "id": f, "months": n, "ic_alone": round(a_mean, 4), "t_alone": round(a_t, 2),
                     "ic_incremental": round(i_mean, 4), "t_incremental": round(i_t, 2), "status": status})
     out.sort(key=lambda r: -abs(r["t_incremental"]))

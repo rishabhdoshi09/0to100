@@ -135,6 +135,13 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
         </ul>
       ) : <p className="desk-empty" data-testid="daily-desk-empty">No candidate in this holding period. No trade is a valid outcome.</p>}
       {tab === 'INTRADAY' ? <p className="desk-note" data-testid="daily-desk-fno-note">{desk.fno?.text}</p> : null}
+      {tab === 'INTRADAY' && desk.fno?.futures_limits ? (
+        <p className="desk-note" data-testid="daily-desk-futures-limits">
+          Index futures (paper): margin at most {desk.fno.futures_limits.margin_per_underlying_pct}% and notional at
+          most {desk.fno.futures_limits.notional_per_underlying_pct}% of capital per index, gross F&amp;O notional at
+          most {desk.fno.futures_limits.gross_fno_notional_pct}%. {desk.fno.futures_limits.margin_source} Stock F&amp;O is analysis only.
+        </p>
+      ) : null}
 
       <div className="desk-two">
         <div className="desk-box" data-testid="daily-desk-scorecard">
@@ -158,7 +165,7 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
           <ul className="desk-plain">{perf.map((p) => (
             <li key={p.lane}><b>{p.lane}</b> · {p.evidence} · {p.text}</li>))}</ul>
           <span className="desk-eyebrow">LEARNING ON VERSUS OFF · {desk.learning_on_off?.evidence}</span>
-          <p className="desk-note" data-testid="daily-desk-learning"><b>{desk.learning_on_off?.status}</b> · {desk.learning_on_off?.text}</p>
+          <p className="desk-line desk-muted" data-testid="daily-desk-learning"><b>{desk.learning_on_off?.status}</b> · {desk.learning_on_off?.text}</p>
         </div>
       </div>
 
