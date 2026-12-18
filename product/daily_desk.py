@@ -350,10 +350,15 @@ def overnight_research(root: str | Path | None, *, limit: int = 12) -> dict[str,
     """What the native research loop learned and refused most recently (its own append-only action journal)."""
     if not root:
         return {"available": False, "text": "Research journal not configured on this host (QT_NATIVE_LIFECYCLE_ROOT)."}
-    try:
-        from research.native_discovery.lifecycle import actions
-        rows = actions(root)
-    except Exception as exc:
+    rows = []
+    try:                       # read the journal file directly: the desk must not import the research stack
+        journal = Path(root) / "actions.jsonl"
+        for line in journal.read_text(encoding="utf-8").splitlines() if journal.exists() else []:
+            try:
+                rows.append(json.loads(line))
+            except ValueError:
+                continue                                # a torn last line is ignored
+    except OSError as exc:
         return {"available": False, "text": f"Research journal unreadable: {type(exc).__name__}"}
     if not rows:
         return {"available": True, "events": [], "text": "The research loop has recorded no action yet."}

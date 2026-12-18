@@ -3,7 +3,7 @@
 
     python scripts/release_state.py backup  [--to DIR]
     python scripts/release_state.py restore --from DIR --yes      (desk must be stopped)
-    python scripts/release_state.py verify  [--api http://127.0.0.1:8000] [--telegram-test]
+    python scripts/release_state.py verify  [--telegram-test]      (API address: --api or QT_API_URL)
 
 backup : every SQLite database under the runtime logs is copied with SQLite's online backup API and checked with
          integrity_check; JSON and JSONL state is copied byte for byte. A sha256 manifest records each file and

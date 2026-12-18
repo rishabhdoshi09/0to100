@@ -52,3 +52,23 @@ P2: remove legacy_app.py, ui/, fintel/, ems/, simulator/ with their tests; Educa
 - Kite login hardened: single-use 10-min state via redirect_params + httponly cookie, constant-time compare, bounded store
 - Docs: e3_research_cycle_2, e3_root_cause_ranking, H-XS preregs; Research Lab shows H-XS studies
 - Next: D2 decision or licensed survivorship-free data → momentum on 20y; crash-protected momentum prereg; owner Zerodha login for forward paper
+
+## Release candidate: integrated daily desk (18 Dec 2026) — see docs/e3/RELEASE_CANDIDATE_2026-12-18.md
+Approved plan: one daily workflow; honest probabilities; exploration top five; 3 lanes; index F&O paper; Telegram once; Mac scripts.
+- Integrated: fast-forward to claude/overnight-20261217 (391c05f2, +162) + cherry-picks 78fec9c5, 06bb5af1, e4f653a4, 95465ae7. Tag pre-integration-fd4588bf. Branch name locally still claude/takeover-20261129 (owner saves as an integration branch).
+- New: product/daily_desk.py, product/selection_scorecard.py, product/fo_futures_paper.py, GET /api/daily-desk,
+  frontend dailyDesk.tsx/.css (Today page, above the decision funnel), Telegram notify_daily_desk / notify_daily_pnl,
+  hooks in research/autonomy/jobs.py (notify_scan -> on_scan; outcome resolution -> on_close),
+  F&O: QT_FNO_PAPER_UNDERLYINGS (default NIFTY,BANKNIFTY), shared exploration cap (QT_FNO_SHARED_EXPLORATION_CAP=0 only in tests),
+  scripts: quantterm_release.sh, release_state.py, verify_daily_cycle_fixture.py, verify_strategy_lifecycle.py, factor_usefulness.py
+- Env on the Mac: QT_PAPER_EXPLORATION_MAX_PER_DAY=8 (install script adds it), QT_NATIVE_LIFECYCLE_ROOT (research journal on the desk), QT_FUT_MARGIN_RATE
+- Tests: CI emulation 656 files (all green after fixes; test_host_supervisor_stop is load-sensitive), vitest 39/192, iteration_5.json 100%
+- Gotchas: product/ must not import research.native_discovery (v5 code-identity closure test); no bare URL followed by ']' in
+  scripts (egress-guard URL scan); a stray /app/node_modules breaks nothing but should not be committed
+
+### Backlog
+P0 (owner): Save to GitHub as integration branch; run `bash scripts/quantterm_release.sh install` on the Mac; Zerodha login in market
+    hours -> first observed paper entries; confirm futures margin basis (declared 13% rate, 10% cap on margin)
+P1: observed forward evidence (scorecard needs 20 sessions); remote CI at the saved SHA; Champion/Challenger graded on host;
+    register a forward test for the 1-month reversal lead (factor report); stock F&O paper (Phase 2)
+P2: SPAN margin from broker; equity intraday engine; exclude frontend/e2e from vitest glob; restore accepts parent backup dir
