@@ -121,16 +121,17 @@ def collect(client, root: Path, *, now: datetime | None = None, hol: set[str] | 
     state[session] = {"credits": spent_s + spent, "attempts": int(state.get(session, {}).get("attempts", 0)) + 1,
                       "last_status": status, "last_attempt": now.isoformat()}
     root.mkdir(parents=True, exist_ok=True)
-    state_f.write_text(json.dumps(state, indent=1))
+    from core.atomic_io import atomic_write_text as _aw
+    _aw(state_f, json.dumps(state, indent=1))
     result = {"session": session, "status": status, "accepted": len(accepted), "universe": len(syms),
               "credits": spent, "verify": verify}
     if status == "ACCEPTED":
+        from core.atomic_io import atomic_write_text
         out.parent.mkdir(parents=True, exist_ok=True)
-        tmp = out.with_suffix(".tmp")
-        tmp.write_text(json.dumps({"session": session, "fetched_at": now.isoformat(), "universe_quarter": uni["quarter"],
-                                   "universe_freeze_sha256": uni["freeze_sha256"], "finality_check": verify,
-                                   "missing": sorted(set(syms) - set(accepted)), "rows": accepted}, indent=0))
-        tmp.replace(out)
+        atomic_write_text(out, json.dumps({"session": session, "fetched_at": now.isoformat(),
+                                           "universe_quarter": uni["quarter"], "universe_freeze_sha256": uni["freeze_sha256"],
+                                           "finality_check": verify, "missing": sorted(set(syms) - set(accepted)),
+                                           "rows": accepted}, indent=0))
     return result
 
 
