@@ -149,6 +149,34 @@ def decision_id(
     ])
 
 
+def prediction_snapshot(row: Mapping[str, Any]) -> dict[str, Any]:
+    """What the desk SHOWED at decision time, recorded beside the frozen decision (18 Dec 2026).
+
+    Never an input to the decision and never part of its identity: it exists so calibration can later compare the
+    shown probability and expectancy with the settled outcome. Until now no decision recorded it (0 of 6,852
+    freezes), so the displayed probabilities could not be audited against what happened."""
+    card = row.get("card") if isinstance(row.get("card"), Mapping) else {}
+    src = {**card, **{k: v for k, v in row.items() if k != "card"}}
+    out: dict[str, Any] = {}
+    wp = src.get("win_probability")
+    if isinstance(wp, Mapping):
+        for k in ("p_win", "low_80", "high_80", "effective_n", "label"):
+            out[f"card_{k}"] = wp.get(k)
+    elif isinstance(wp, (int, float)):
+        out["card_p_win"] = float(wp)
+    q = src.get("quality") if isinstance(src.get("quality"), Mapping) else {}
+    for k in ("win_probability", "win_probability_source", "win_probability_lower_95", "shrunk_expectancy_R",
+              "lower_95_R", "reward_risk_R", "effective_n"):
+        if k in q:
+            out[f"thesis_{k}"] = q.get(k)
+    for k in ("edge_r", "edge_lower_r", "edge_source", "p_win", "expected_R", "ev_n_eff"):
+        if src.get(k) is not None:
+            out[k] = src.get(k)
+    out["available"] = any(v is not None for v in out.values())
+    out["recorded_at_decision"] = True
+    return out
+
+
 def freeze_observation(
     row: Mapping[str, Any],
     *,
@@ -228,6 +256,7 @@ def freeze_observation(
         "slippage_status": None,
         "liquidity_assumptions": None,
         "counterfactual_classification": None,
+        "prediction": dict(row["prediction"]) if isinstance(row.get("prediction"), Mapping) else prediction_snapshot(row),
         "pit_proof": {
             "as_of": str(as_of or "")[:10],
             "rules_hash": str(rules_hash or row.get("rules_hash") or ""),

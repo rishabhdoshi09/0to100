@@ -326,7 +326,10 @@ class AutopilotDecision:
     evolution_policy_fingerprint: str = ""
 
     def as_dict(self) -> dict[str, Any]:
+        from product.forward_evidence import prediction_snapshot
+        prediction = prediction_snapshot({"card": self.card})
         return {
+            "prediction": prediction,
             "symbol": self.symbol,
             "decision": self.decision,
             "reason_code": self.reason_code,
