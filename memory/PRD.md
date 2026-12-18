@@ -72,3 +72,4 @@ P0 (owner): Save to GitHub as integration branch; run `bash scripts/quantterm_re
 P1: observed forward evidence (scorecard needs 20 sessions); remote CI at the saved SHA; Champion/Challenger graded on host;
     register a forward test for the 1-month reversal lead (factor report); stock F&O paper (Phase 2)
 P2: SPAN margin from broker; equity intraday engine; exclude frontend/e2e from vitest glob; restore accepts parent backup dir
+- 18 Dec follow-up: full CI re-run after fixes = 655/656 (only load-sensitive test_host_supervisor_stop); restore accepts the parent backup folder; desk shows stock F&O as paper only when QT_FNO_PAPER_UNDERLYINGS="*".

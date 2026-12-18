@@ -75,7 +75,8 @@ def test_exploration_cap_is_a_cap_and_lanes_stay_separate():
     assert by["SHADOW"]["evidence"] == "TRACKED, NO CAPITAL" and by["SHADOW"]["turn_of_month"]["settled"] == 2
 
 
-def test_index_fno_needs_an_executable_quote_and_stock_fno_is_analysis_only():
+def test_index_fno_needs_an_executable_quote_and_stock_fno_is_analysis_only(monkeypatch):
+    monkeypatch.delenv("QT_FNO_PAPER_UNDERLYINGS", raising=False)
     def cand(sym, bid, ask, eligible=True):
         return {"symbol": sym, "decision": "PAPER_OPTION_CANDIDATE", "setup": {"expected_move": {"horizon": "INTRADAY"}},
                 "selected_contract": {"symbol": sym + "CE", "bid": bid, "ask": ask, "eligible": eligible, "lot_size": 75,
@@ -88,6 +89,9 @@ def test_index_fno_needs_an_executable_quote_and_stock_fno_is_analysis_only():
     assert view["stock_analysis_only"][0]["decision_state"] == "RESEARCH ONLY"
     assert all(r["probability"]["available"] is False for r in view["index"])
     assert "no F&O paper trade can open" in dd.fno_view({}, session_ready=False)["text"]
+    monkeypatch.setenv("QT_FNO_PAPER_UNDERLYINGS", "*")                      # the opt-in stock F&O paper lane
+    opted = dd.fno_view({"candidates": [cand("RELIANCE", 10, 11)]}, session_ready=True)
+    assert opted["index"][0]["decision_state"] == "ENTER NOW" and opted["stock_analysis_only"] == []
 
 
 def _frame(days, closes):

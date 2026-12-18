@@ -104,6 +104,13 @@ def _answers(api: str) -> bool:
 
 def restore(src: Path, yes: bool, api: str) -> int:
     from core.runtime_paths import logs_dir
+    if not (src / "manifest.json").exists():
+        inner = sorted(p for p in src.glob("release-*") if (p / "manifest.json").exists())
+        if not inner:
+            print(f"REFUSED: no backup manifest in {src}. Pass the release-... folder printed by the backup command.")
+            return 2
+        src = inner[-1]
+        print(f"using the newest backup in that folder: {src}")
     manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
     if _answers(api):
         print("REFUSED: the desk API is answering. Stop the desk first (bash scripts/quantterm_stop.sh).")

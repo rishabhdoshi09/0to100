@@ -256,6 +256,11 @@ def fno_view(directional: Mapping[str, Any] | None, *, session_ready: bool) -> d
     """Index F&O is paper-tradable; stock F&O is analysis only. No quote, no trade."""
     d = dict(directional or {})
     index_rows, stock_rows = [], []
+    try:                                       # stock F&O paper is opt-in (QT_FNO_PAPER_UNDERLYINGS="*")
+        from product.fo_paper_runtime import fno_paper_underlyings
+        stock_paper = fno_paper_underlyings() is None
+    except Exception:
+        stock_paper = False
     for c in d.get("candidates") or []:
         if not isinstance(c, Mapping):
             continue
@@ -275,7 +280,7 @@ def fno_view(directional: Mapping[str, Any] | None, *, session_ready: bool) -> d
                                 "effective_n": fe.get("n"), "quality": "FORWARD PAPER"}
                                if fe.get("probability_claim_available") else {"available": False, "text": INSUFFICIENT}),
                "lane": EXPLORATION}
-        if sym in INDEX_FNO:
+        if sym in INDEX_FNO or (sym and stock_paper):
             if not quote_ok:
                 row.update(decision_state="NO TRADE", state_reason="No executable bid and ask for this contract.")
             elif not contract.get("eligible") or c.get("decision") != "PAPER_OPTION_CANDIDATE":

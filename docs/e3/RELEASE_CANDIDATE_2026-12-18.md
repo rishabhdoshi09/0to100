@@ -40,7 +40,7 @@ Rollback point: tag `pre-integration-fd4588bf`.
 
 | Check | Result |
 | --- | --- |
-| Local CI emulation, 656 test files | 652 passed in the run; 3 failures fixed and re-run green; 1 (`test_host_supervisor_stop`) fails only under 12-shard load and passes alone |
+| Local CI emulation, 656 test files (full re-run after all fixes) | 655 passed; 1 (`test_host_supervisor_stop`, a timing test) fails only under 12-way parallel load and passes alone |
 | Frontend | tsc clean; vitest 39 files / 192 tests |
 | Daily cycle on synthetic fixture (2,000 symbols) | 13 of 13 checks |
 | Strategy lifecycle on fixtures (V4, V5, V6, turn of month, scanner, index F&O, Champion/Challenger, native loop) | 8 of 8 families function |
