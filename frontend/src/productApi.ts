@@ -816,6 +816,40 @@ export type LearningScorecardSummary = {
   live_trading?: string
 }
 
+export type DecisionFunnelCandidate = {
+  symbol: string
+  company?: string | null
+  price?: number | null
+  entry?: number | null
+  stop?: number | null
+  target?: number | null
+  reward_risk?: number | null
+  edge_r?: number | null
+  edge_lower_r?: number | null
+  edge_source?: string | null
+  signals?: string[]
+  why?: string | null
+  decision_status: string
+  fno_available?: boolean
+}
+
+export type DecisionFunnel = {
+  schema?: string
+  session?: string
+  scanned_at?: string
+  state: string
+  binding_constraint?: string | null
+  why?: string
+  what_would_change?: string
+  stages: Array<{ stage: string; label: string; count: number; detail?: Record<string, number> }>
+  statuses?: Record<string, number>
+  reconciled?: boolean
+  evidence?: { bar_edge_r?: number; best_edge_r?: number | null; best_symbol?: string | null; best_lower_r?: number | null }
+  eligible?: DecisionFunnelCandidate[]
+  research_only?: DecisionFunnelCandidate[]
+  matured_rejections?: { available?: boolean; n?: number; signal_days?: number; mean_gross_pct?: number; mean_net_pct?: number; share_positive?: number; cost_pct?: number }
+}
+
 export type HomeOperatingSystem = {
   schema_version?: number
   state: string
@@ -876,6 +910,7 @@ export type HomeOperatingSystem = {
     }
   }>
   buy_only?: BuyOnlySection | null
+  decision_funnel?: DecisionFunnel | null
   research_watchlist?: Array<{
     entry?: number | null
     stop?: number | null

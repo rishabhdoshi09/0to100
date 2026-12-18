@@ -1,0 +1,24 @@
+/* Today's decision funnel (18 Dec 2026): plain, scannable, theme tokens from design-tokens.css */
+.decision-funnel { display: grid; gap: 12px; padding: 16px; border: 1px solid var(--qt-border); border-radius: var(--qt-radius-lg); background: var(--qt-bg-surface); margin-bottom: 14px; }
+.decision-funnel-head { display: grid; gap: 6px; }
+.decision-funnel-eyebrow { font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--qt-text-muted); }
+.decision-funnel-state { font-size: 20px; font-weight: 700; }
+.state-no_trade .decision-funnel-state { color: var(--qt-warning); }
+.state-trades .decision-funnel-state { color: var(--qt-positive); }
+.state-data_stale .decision-funnel-state, .state-unavailable .decision-funnel-state { color: var(--qt-text-muted); }
+.decision-funnel-why, .decision-funnel-change, .decision-funnel-note { margin: 0; max-width: 78ch; line-height: 1.5; }
+.decision-funnel-note { font-size: 13px; color: var(--qt-text-muted); }
+.decision-funnel-stages { list-style: none; margin: 0; padding: 0; display: grid; gap: 5px; }
+.funnel-stage { display: grid; grid-template-columns: minmax(0, 15rem) minmax(0, 1fr) 4.5rem; gap: 10px; align-items: center; font-size: 13px; }
+.funnel-stage-bar { height: 8px; border-radius: 4px; background: var(--qt-border-accent); min-width: 2px; }
+.stage-eligible .funnel-stage-bar { background: var(--qt-positive); }
+.stage-evidence .funnel-stage-bar { background: var(--qt-warning); }
+.funnel-stage-count { text-align: right; font-variant-numeric: tabular-nums; font-weight: 600; }
+.decision-funnel-list ul { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 8px; }
+.funnel-candidate { display: grid; gap: 2px; padding: 8px 10px; border-radius: var(--qt-radius-md); border: 1px solid var(--qt-border); }
+.funnel-candidate small { color: var(--qt-text-muted); }
+.funnel-candidate-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.funnel-badge { font-size: 11px; padding: 1px 8px; border-radius: 999px; white-space: nowrap; }
+.badge-research { background: color-mix(in srgb, var(--qt-warning) 16%, transparent); color: var(--qt-warning); }
+.badge-eligible { background: color-mix(in srgb, var(--qt-positive) 16%, transparent); color: var(--qt-positive); }
+@media (max-width: 640px) { .funnel-stage { grid-template-columns: minmax(0, 1fr) 4rem; } .funnel-stage-bar { display: none; } }

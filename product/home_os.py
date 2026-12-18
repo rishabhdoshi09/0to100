@@ -327,9 +327,39 @@ def _scan_evidence_index() -> dict[str, Any]:
         "scanner_buys": buys,
         "session": str(provenance.get("market_session_date") or payload.get("as_of_session") or ""),
         "scanned_at": str(payload.get("scanned_at") or ""),
+        # the slice the decision funnel needs, kept with the cached parse so Home never re-reads the scan
+        "funnel_source": {k: payload.get(k) for k in ("coverage", "records", "provenance", "evidence_binding",
+                                                      "scanned_at", "as_of_session")},
     }
+    try:
+        from core.runtime_paths import logs_dir
+        from product.decision_funnel import matured_rejections
+        value["matured_rejections"] = matured_rejections(logs_dir() / "signal_outcomes.db")
+    except Exception:
+        value["matured_rejections"] = {"available": False}
     _SCAN_EVIDENCE_CACHE.update(key=key, value=value)
     return value
+
+
+def build_decision_funnel(*, history_current: bool, paper: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """The day's exact decision funnel for Home (product.decision_funnel); never raises."""
+    try:
+        from product.decision_funnel import build_funnel
+        try:
+            from scan.unified_scanner import _MIN_BUY_EDGE_R as bar
+        except Exception:
+            bar = 0.05
+        index = _scan_evidence_index()
+        src = dict(index.get("funnel_source") or {})
+        if not src.get("records") and not src.get("coverage"):
+            return {"schema": "decision-funnel/1", "state": "UNAVAILABLE", "why": "No saved market scan yet.",
+                    "stages": [], "statuses": {}}
+        why_d = _as_dict((paper or {}).get("why_no_trade"))
+        return build_funnel(src, paper={"rejections": why_d.get("rejections") or []}, min_edge_r=float(bar),
+                            history_current=history_current, rejected=index.get("matured_rejections"))
+    except Exception as exc:                                    # Home must render even if the funnel fails
+        return {"schema": "decision-funnel/1", "state": "UNAVAILABLE", "why": f"Funnel unavailable: {type(exc).__name__}",
+                "stages": [], "statuses": {}}
 
 
 def build_buy_only(best_rows: Sequence[Mapping[str, Any]], *, verified: bool, expected_session: str = "",
@@ -996,6 +1026,7 @@ def build_home_os(
         },
         "opportunities": opportunities[:8],
         "buy_only": buy_only,
+        "decision_funnel": build_decision_funnel(history_current=bool(history_current), paper=paper_d),
         "research_watchlist": research_watchlist[:5],
         "learning_impact": learning_impact,
         "learning_scorecard": _learning_scorecard_summary(),
