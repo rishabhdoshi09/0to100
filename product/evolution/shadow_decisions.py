@@ -15,8 +15,11 @@ pattern, reused here rather than re-invented.
 """
 from __future__ import annotations
 
+import fcntl
 import json
 import os
+import threading
+import time
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -75,6 +78,49 @@ def _write_ledger(path: Path, rows: list[dict[str, Any]]) -> None:
 # STRICTLY (a damaged line raises instead of reading as empty, which would let the write erase it).
 _BATCHES: dict[Path, dict[str, Any]] = {}
 
+# Every read-modify-write of the ledger holds an exclusive inter-process lock (flock on a sidecar file; the
+# OS releases it when the holder dies, so a killed child never leaves it held). Re-entrant per thread, so a
+# batch and the freezes inside it share one hold. Bounded wait: a writer that cannot get the lock raises
+# (the Champion PAPER path isolates Evolution failures and is never blocked by them).
+LOCK_TIMEOUT_SECONDS = float(os.environ.get("QT_EVOLUTION_SHADOW_LOCK_TIMEOUT_SECONDS") or 30.0)
+_HELD: dict[tuple[Path, int], int] = {}
+
+
+def lock_path(target: Path) -> Path:
+    return Path(str(target) + ".lock")
+
+
+@contextmanager
+def _ledger_lock(target: Path):
+    key = (target, threading.get_ident())
+    if _HELD.get(key):
+        _HELD[key] += 1
+        try:
+            yield
+        finally:
+            _HELD[key] -= 1
+        return
+    target.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(lock_path(target), os.O_RDWR | os.O_CREAT, 0o644)
+    try:
+        deadline = time.monotonic() + LOCK_TIMEOUT_SECONDS
+        while True:
+            try:
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+                break
+            except BlockingIOError:
+                if time.monotonic() >= deadline:
+                    raise TimeoutError(f"shadow ledger busy for {LOCK_TIMEOUT_SECONDS:.0f}s: {target}")
+                time.sleep(0.05)
+        _HELD[key] = 1
+        try:
+            yield
+        finally:
+            _HELD.pop(key, None)
+            fcntl.flock(fd, fcntl.LOCK_UN)
+    finally:
+        os.close(fd)
+
 
 def _read_ledger_strict(path: Path) -> list[dict[str, Any]]:
     if not path.exists():
@@ -99,15 +145,16 @@ def ledger_batch(path: str | Path | None = None):
     if target in _BATCHES:
         yield
         return
-    rows = _read_ledger_strict(target)
-    _BATCHES[target] = {"rows": rows, "ids": {str(r.get("shadow_id")) for r in rows}, "dirty": False}
-    try:
-        yield
-        state = _BATCHES[target]
-        if state["dirty"]:
-            _write_ledger(target, state["rows"])
-    finally:
-        _BATCHES.pop(target, None)
+    with _ledger_lock(target):
+        rows = _read_ledger_strict(target)
+        _BATCHES[target] = {"rows": rows, "ids": {str(r.get("shadow_id")) for r in rows}, "dirty": False}
+        try:
+            yield
+            state = _BATCHES[target]
+            if state["dirty"]:
+                _write_ledger(target, state["rows"])
+        finally:
+            _BATCHES.pop(target, None)
 
 
 def freeze_shadow_decision(
@@ -149,13 +196,19 @@ def freeze_shadow_decision(
     shadow_id = str(frozen["freeze_id"])
 
     target = ledger_path(path)
+    with _ledger_lock(target):
+        return _append_frozen_row(target, shadow_id, policy_id, snapshot_id, symbol, as_of, verdict, snapshot,
+                                  ctx, frozen)
+
+
+def _append_frozen_row(target, shadow_id, policy_id, snapshot_id, symbol, as_of, verdict, snapshot, ctx, frozen):
     batch = _BATCHES.get(target)
     if batch is not None:
         existing_rows = batch["rows"]
         if shadow_id in batch["ids"]:
             return next(r for r in existing_rows if str(r.get("shadow_id")) == shadow_id)
     else:
-        existing_rows = _read_ledger(target)
+        existing_rows = _read_ledger_strict(target)
         for row in existing_rows:
             if row.get("shadow_id") == shadow_id:
                 return row
@@ -234,15 +287,21 @@ def save_graded_decision(updated_row: Mapping[str, Any], *, path: str | Path | N
     Only the mutable grading fields change; shadow_id/decision/entry/stop/
     target are never rewritten here (they are immutable via the freeze)."""
     target = ledger_path(path)
-    rows = _read_ledger(target)
-    shadow_id = updated_row.get("shadow_id")
-    found = False
-    for i, row in enumerate(rows):
-        if row.get("shadow_id") == shadow_id:
-            rows[i] = dict(updated_row)
-            found = True
-            break
-    if not found:
-        rows.append(dict(updated_row))
-    _write_ledger(target, rows)
+    with _ledger_lock(target):
+        batch = _BATCHES.get(target)
+        rows = batch["rows"] if batch is not None else _read_ledger_strict(target)
+        shadow_id = updated_row.get("shadow_id")
+        found = False
+        for i, row in enumerate(rows):
+            if row.get("shadow_id") == shadow_id:
+                rows[i] = dict(updated_row)
+                found = True
+                break
+        if not found:
+            rows.append(dict(updated_row))
+        if batch is not None:
+            batch["ids"].add(str(shadow_id))
+            batch["dirty"] = True
+        else:
+            _write_ledger(target, rows)
     return dict(updated_row)
