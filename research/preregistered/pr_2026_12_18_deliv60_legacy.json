@@ -1,0 +1,97 @@
+{
+  "id": "PR-2026-12-18-DELIV60-LEGACY",
+  "kind": "CONFIRMATORY",
+  "frozen_before_any_data_of_the_window_was_downloaded": true,
+  "freeze": "this file's first commit is the freeze; its SHA-256 is recorded in the registry row before computation",
+  "owner_authorization": "18 Dec 2026: one-time historical delivery backfill, hard maximum 5,600 credits within the existing allowance; freeze universe, liquidity rules, data-quality requirements, hypotheses, tests, costs and acceptance criteria before downloading; outcomes sealed until preregistration and data-quality validation are complete",
+  "hypothesis": "Stocks whose delivery share is high relative to their own prior 60 sessions (delivery_z_60) earn higher executable 10-session returns than other liquid NSE cash stocks.",
+  "origin": "Native discovery cycle 1 lead (development 2019-10..2024-10, rank IC +0.035, se 0.005, LORD++ PROMISING). Its v5 forward lane N3 has no data and stays frozen; never pooled with this look.",
+  "signature": "primitive:delivery_z_60:h10",
+  "definition": {
+    "primitive": "delivery_z_60",
+    "definition_hash": "729bcb72ad6057ea",
+    "code_sha256": {
+      "research/native_discovery/primitives.py": "be889f080a1c2cfb4a49246dd0f765007cf31329adc995df40ec865427b8c520",
+      "research/factor_eval.py": "e6d8bbc1c52d4bbe469b4271f3267b25508d4f9030e284a08f8f786094ba29f4",
+      "research/overlap_inference.py": "016ca20bb00070ca21e65e2b6058756a1e109d8095e4fd15cf9cb33f44c46bac",
+      "research/native_discovery/panel_io.py": "d7edec98637db59d2da202f814e27e748c4d937d09f4791b6b7da4a7814bcadc",
+      "research/native_discovery/confirm.py": "4739d737e2aec9c636fb15771216b8cefde2de6b6a3d102573f16a87f9bc3cf1",
+      "research/delivery_backfill.py": "4ac410171dedd8a6b4a1d386450001a87e02fef43522dd2b272803307931c572",
+      "research/delivery_economics.py": "3c93daaf66e4be4f9288b0eaeb40e7bdb4f84e54d7dd0a6f6e61d41a03c7ea25",
+      "research/max_exclusion_study.py": "b9b6029c6d09090b965a2a4211eee0ca45ac27e208372489938e0ae949b9bd67",
+      "research/sources/dalalos_client.py": "767d00d88f985ad3f6eb5d6dc7eb936dd949f12ecb6816e459ea3893a8ee42be"
+    },
+    "sign": 1,
+    "universe": "point-in-time: 20-session median turnover >= 100 lacs and an OK return on the decision date (primitives.eligible, the discovery definition)",
+    "label": "executable 10-session forward return from the next open (research.factor_eval.forward_returns)",
+    "horizon": 10
+  },
+  "sample": {
+    "dataset": "legacy-cm-752d5067-2014-bridged-v2-deliv-dalalos-v1 = the survivorship-aware legacy panel (prices, returns, corporate actions, renames, terminal series) with DalalOS deliv_qty/deliv_pct merged for matched (date, symbol, EQ) rows",
+    "first_outcome_on_or_after": "2017-04-03",
+    "last_outcome_on_or_before": "2019-07-31",
+    "reserve_boundary": "2019-08-01",
+    "warm_up": "delivery history from 2016-12-19 (vendor start): >= 70 sessions before the first decision; delivery_z_60 needs 60 prior sessions",
+    "why_this_window": "before any delivery look by QuantTerm (discovery 2019-10+, Gauntlet 2024-08+); ends before the vendor's Aug-Sep 2019 delivery gap; the reserved holdout 2025-11..2026-11 is untouched"
+  },
+  "data_acquisition": {
+    "source": "DalalOS /v1/security-history/{symbol} (registry dalalos_api PERMITTED; private research; raw kept privately, never in the public repo)",
+    "window": [
+      "2016-12-19",
+      "2019-07-31"
+    ],
+    "fields": "trade_date,series,close,volume,deliv_qty,deliv_pct",
+    "universe_rule": "every symbol point-in-time eligible at the 25-lac floor (the broadest the budget supports) on any decision session 2017-03-01..2019-07-31, from the legacy panel's own prices and turnover; includes later-delisted names; the primary 100-lac universe (1,272 symbols) is a subset",
+    "universe_count": 1501,
+    "universe_sha256": "36406fb199fb2263649193396d2d114e181e22b89a1812fd0faf952ef218335a",
+    "query_rule": "one request per symbol over the whole window (all series); by the symbol's last ISIN in the window when the symbol returns no EQ row; resumable; no symbol requested twice after a stored parse",
+    "credit_cap": {
+      "lifetime": 5600,
+      "ledger": "/Users/apple/QuantTermResearch/dalalos-backfill-20261218",
+      "per_call_worst_case": 4,
+      "estimate": "about 4,100 (rows/250 per symbol, from the 18 Dec probes)"
+    },
+    "no_selection_on_future_liquidity": "the download set is a superset; each decision uses only names eligible on that date"
+  },
+  "data_quality": {
+    "gates": {
+      "D1_coverage": ">= 0.99",
+      "D2_identity": ">= 0.995 (|close diff| <= 0.011 and equal volume)",
+      "D3_delivery_available": ">= 0.99 outside market-wide gap sessions",
+      "D3_max_gap_sessions": "<= 10",
+      "D4_consistency": ">= 0.995 (|deliv_pct - 100*deliv_qty/volume| <= 0.02)",
+      "D4_qty_le_volume": ">= 0.999",
+      "D5_range": "1.0 (0..100)",
+      "D6_ca_date_identity": ">= 0.99 on split/bonus ex-dates (n/a if none)",
+      "D7_symbol_change_coverage": ">= 0.95 of multi-ISIN symbols with own coverage >= 0.98"
+    },
+    "rule": "any failed gate = BLOCKED: no panel is built, no outcome is computed, no gate is relaxed",
+    "publication_time": "NSE published security-wise delivery on the evening of the trade date; the decision at close t uses delivery of t and enters at the t+1 open (the discovery convention). The vendor backfill cannot prove historical publication times: disclosed assumption",
+    "corporate_actions": "delivery_z_60 uses deliv_pct (a ratio: split/bonus invariant); returns use the panel's adjusted series"
+  },
+  "primary_statistic": "mean daily cross-sectional rank IC, overlap-robust test (research.overlap_inference via factor_eval)",
+  "decision_rule": {
+    "alpha": 0.025,
+    "confirmed": "mean rank IC > 0 AND one-sided p (from the overlap-robust two-sided p, halved, sign-checked) < 0.025",
+    "not_confirmed": "otherwise; recorded REJECTED for this definition on this window",
+    "single_test": "one look, no parameter changes, no re-run on this window",
+    "family": "the delivery family on this window: this look (0.025) plus at most one automatic lifecycle look at an expression lead, at a LORD++ level <= 0.025 (family-wise <= 0.05)"
+  },
+  "secondary_reported_not_decisive": {
+    "economics": "research.delivery_economics: top fifth vs identical equal-weight basket and vs 12-1 momentum top fifth, every 10th session, 0.228% one way on drift-adjusted traded weight; mean net difference with stationary-bootstrap CI and p, per year, hit rate, relative drawdown, CAGR, max drawdown, volatility, Sharpe, turnover, cost drag; by year; by liquidity tercile; costs 0.15% and 0.50%",
+    "robustness": [
+      "rank IC on the 25-lac universe",
+      "rank IC by year"
+    ]
+  },
+  "power_before_data": "about 60 independent 10-session blocks; at the discovery IC (+0.035, se ~0.007 here) z ~ 5, power ~99% at 0.025; at half the effect ~70%",
+  "consumption_audit": {
+    "gate": "45 registry records: FRESH for 2017-04-03..2019-07-31 (overlap with 2019-08+ is CONSUMED)",
+    "results_ledger": "35 records; the only delivery record is FR-DELIVERY-3 (Gauntlet, 2024-08..2025-10)",
+    "preregistrations": "no prior preregistration uses delivery",
+    "documents": "desk DELIVERY_SPIKE walk-forward used the desk store (2019-08-23+); discovery cycle 1 used 2019-10+; XS8/E3/ML note delivery unavailable before 2019",
+    "literature": "catalogue S-INDIA-DELIVERY: one 2017 study of 13 bank stocks, no predictive power (disclosed; non-consuming under the gate)",
+    "other_ideas_on_overlapping_prices": "17-18 Dec legacy looks (reversal, overnight, MAX exclusion) read 2014-03..2017-12 price outcomes for OTHER ideas (allowed per idea; disclosed)"
+  },
+  "sealing": "outcomes are not computed until (1) this file is committed and (2) the data-quality report is PASS; the registry row is written before the look reads data"
+}
