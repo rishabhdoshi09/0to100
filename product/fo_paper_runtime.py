@@ -629,6 +629,18 @@ def _run_fo_paper_cycle_locked(
             symbol for symbol in book.open if not isinstance(raw_quotes.get(symbol), Mapping)
         )
         blockers = ["FNO_EXPIRED_POSITION_UNSETTLED"] if expired_unsettled else []
+        # Only assess exposure after exits. A legacy position is retained,
+        # may be marked and closed, and cannot create new risk capacity.
+        from product.book_risk import option_notional, future_notional
+        from product.fo_futures_paper import load_book as _load_futures_book
+        try:
+            for pos in book.open.values():
+                option_notional(pos)
+            for future in _load_futures_book()["open"]:
+                future_notional(future)
+        except Exception:
+            blockers.append("FNO_NOTIONAL_UNKNOWN")
+            allow_new_entries = False
         if premium_ledger_error:
             blockers.append("FNO_DAILY_PREMIUM_LEDGER_UNTRUSTED")
 
@@ -648,6 +660,9 @@ def _run_fo_paper_cycle_locked(
                  "reason": "EXPIRED_POSITION_UNSETTLED"}
                 for c in ranked_candidates
             )
+        elif "FNO_NOTIONAL_UNKNOWN" in blockers:
+            skipped.extend({"symbol": str(c.get("symbol") or "").upper(), "reason": "FNO_NOTIONAL_UNKNOWN"}
+                           for c in ranked_candidates)
         elif allow_new_entries and ranked_candidates:
             # The 5% open-risk ceiling is shared with both equity paper books.
             # Hold the account lock from this read until the new positions are
@@ -736,12 +751,11 @@ def _run_fo_paper_cycle_locked(
                 # Every option entry counts at full underlying value against the F&O notional caps
                 # (25% of capital per index, 50% gross with futures), checked before a slot is spent.
                 try:
-                    from product.book_risk import option_lots_allowed
-                    from product.fo_futures_paper import load_book as _load_futures_book
+                    from product.book_risk import option_lots_allowed, option_level
                     notional_lots, notional_reason = option_lots_allowed(
                         underlying,
-                        level=float(contract.get("strike") or 0.0)
-                        or float((setup.get("underlying_trade_plan") or {}).get("entry") or 0.0),
+                        level=option_level({"strike": contract.get("strike"),
+                                            "entry_underlying_spot": (setup.get("underlying_trade_plan") or {}).get("entry")}),
                         lot_size=lot_size, capital=float(getattr(book, "account_capital", 0.0) or capital),
                         option_positions=list(book.open.values()),
                         futures_positions=list(_load_futures_book()["open"]),

@@ -251,15 +251,15 @@ def test_walk_forward_is_purged_and_calibration_sits_inside_training():
     from research.replay import predict as PR
     days = pd.bdate_range("2017-02-01", "2025-10-16")
     df = pd.DataFrame({"date": np.repeat(days, 2), "symbol": ["A", "B"] * len(days)})
-    sessions = np.sort(df["date"].unique())
+    sessions = pd.DatetimeIndex(df["date"].unique()).sort_values()
     seen = 0
     for year, fit, cal, train, test in PR.splits(df):
         seen += 1
         first_test = df["date"][test].min()
-        gap = int(np.searchsorted(sessions, first_test) - np.searchsorted(sessions, df["date"][train].max()))
+        gap = int(sessions.searchsorted(first_test) - sessions.searchsorted(df["date"][train].max()))
         assert gap > PR.EMBARGO and not (train & test).any()
         assert not (fit & cal).any() and (fit | cal)[train].sum() <= train.sum() and not ((fit | cal) & ~train).any()
-        assert int(np.searchsorted(sessions, df["date"][cal].min()) - np.searchsorted(sessions, df["date"][fit].max())) > PR.EMBARGO
+        assert int(sessions.searchsorted(df["date"][cal].min()) - sessions.searchsorted(df["date"][fit].max())) > PR.EMBARGO
         assert set(pd.DatetimeIndex(df["date"][test]).year) == {year}
     assert seen == len(PR.YEARS)
 

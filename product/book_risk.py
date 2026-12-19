@@ -29,7 +29,7 @@ SECTOR_CAP, CORRELATION_CAP = "SECTOR_CAP", "CORRELATION_CAP"
 def _f(x: Any, default: float = 0.0) -> float:
     try:
         v = float(x)
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return default
     return v if math.isfinite(v) else default
 
@@ -105,28 +105,63 @@ def equity_concentration(positions: Iterable[Any], *, capital: float) -> dict:
 
 
 # ------------------------------------------------------------------- F&O notional --
+def _positive(value: Any) -> float:
+    n = _f(value)
+    if isinstance(value, bool) or n <= 0:
+        raise ValueError("FNO_NOTIONAL_UNKNOWN")
+    return n
+
+
+def _underlying(value: Any) -> str:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("FNO_NOTIONAL_UNKNOWN")
+    return value.strip().upper()
+
+
 def option_level(pos: Any) -> float:
-    return _f(_get(pos, "strike")) or _f(_get(pos, "entry_underlying_spot"))
+    strike = _get(pos, "strike")
+    if strike is None or (not isinstance(strike, bool) and strike in (0, "0", "0.0")):
+        return _positive(_get(pos, "entry_underlying_spot"))
+    return _positive(strike)
+
+
+def option_notional(pos: Any) -> float:
+    """Admission only. A legacy position must remain readable for exits."""
+    _underlying(_get(pos, "underlying"))
+    qty = _positive(_get(pos, "quantity"))
+    if not qty.is_integer():
+        raise ValueError("FNO_NOTIONAL_UNKNOWN")
+    return _positive(option_level(pos) * qty)
+
+
+def future_notional(pos: Any) -> float:
+    _underlying(_get(pos, "underlying"))
+    return _positive(_get(pos, "notional"))
 
 
 def option_lots_allowed(underlying: str, *, level: float, lot_size: int, capital: float, option_positions: Sequence[Any] = (),
                         futures_positions: Sequence[Mapping[str, Any]] = ()) -> tuple[int, str]:
     """Lots one new option entry may hold, each counted at full underlying value (``level`` x lot size)."""
-    per_lot = _f(level) * int(lot_size or 0)
-    if per_lot <= 0 or capital <= 0:
+    try:
+        und = _underlying(underlying)
+        capital = _positive(capital)
+        units = _positive(lot_size)
+        if not units.is_integer():
+            raise ValueError("FNO_NOTIONAL_UNKNOWN")
+        per_lot = _positive(_positive(level) * units)
+        name = gross = 0.0
+        for positions, measure in ((option_positions, option_notional), (futures_positions, future_notional)):
+            if not isinstance(positions, Sequence) or isinstance(positions, (str, bytes)):
+                raise ValueError("FNO_NOTIONAL_UNKNOWN")
+            for p in positions:
+                n = measure(p)
+                gross = _positive(gross + n)
+                if _underlying(_get(p, "underlying")) == und:
+                    name += n
+        if not math.isfinite(capital / per_lot):
+            raise ValueError("FNO_NOTIONAL_UNKNOWN")
+    except (TypeError, ValueError, ArithmeticError):
         return 0, "FNO_NOTIONAL_UNKNOWN"
-    und = str(underlying or "").upper()
-    name = gross = 0.0
-    for p in option_positions:
-        n = option_level(p) * _f(_get(p, "quantity"))
-        gross += n                                                # a legacy position recorded without a strike counts as zero
-        if str(_get(p, "underlying") or "").upper() == und:
-            name += n
-    for p in futures_positions:
-        n = _f(p.get("notional"))
-        gross += n
-        if str(p.get("underlying") or "").upper() == und:
-            name += n
     by_name = int((capital * FNO_UNDERLYING_NOTIONAL_PCT / 100.0 - name) // per_lot)
     by_gross = int((capital * FNO_GROSS_NOTIONAL_PCT / 100.0 - gross) // per_lot)
     if by_name < 1:
@@ -210,8 +245,15 @@ def fno_greeks(positions: Sequence[Any], *, capital: float, as_of: date | None =
         row = {"symbol": _get(p, "option_symbol"), "underlying": _get(p, "underlying"), "option_type": _get(p, "option_type"),
                "quantity": int(qty), "strike": strike, "expiry": _get(p, "expiry"), "days_to_expiry": days,
                "inputs": "LATEST QUOTE" if live else "ENTRY VALUES", "as_of": mark.get("at") if live else _get(p, "opened_at"),
-               "underlying_notional": round(option_level(p) * qty, 2)}
-        book["underlying_notional"] += row["underlying_notional"]
+               "underlying_notional": None}
+        try:
+            notional = option_notional(p)
+            row["underlying_notional"] = round(notional, 2)
+            if book["underlying_notional"] is not None:
+                book["underlying_notional"] += notional
+        except ValueError:
+            book["underlying_notional"] = None
+            warnings.append(f"{row['symbol']}: unknown exposure. Reconcile before new entries.")
         if g is None:
             row.update(available=False, text="Greeks unavailable: spot, strike, expiry or implied volatility is missing.")
             warnings.append(f"{row['symbol']}: Greeks unavailable.")
@@ -228,13 +270,14 @@ def fno_greeks(positions: Sequence[Any], *, capital: float, as_of: date | None =
             if not live:
                 warnings.append(f"{row['symbol']}: Greeks use entry-time spot and volatility; no later quote has been read.")
         rows.append(row)
-    book = {k: round(v, 2) for k, v in book.items()}
+    book = {k: round(v, 2) for k, v in book.items() if v is not None}
     if capital > 0 and rows:
         if abs(book["theta_rupees_per_day"]) > 0.0025 * capital:
             warnings.append(f"Time decay costs Rs {abs(book['theta_rupees_per_day']):,.0f} a day, more than 0.25% of capital.")
         if abs(book["delta_notional"]) > 0.25 * capital:
             warnings.append(f"Net delta exposure is {abs(book['delta_notional']) / capital:.0%} of capital.")
-        book["underlying_notional_pct"] = round(book["underlying_notional"] / capital * 100.0, 2)
+        if "underlying_notional" in book:
+            book["underlying_notional_pct"] = round(book["underlying_notional"] / capital * 100.0, 2)
     return {"available": bool(rows), "positions": rows, "book": book, "warnings": warnings,
             "limits": {"notional_per_underlying_pct": FNO_UNDERLYING_NOTIONAL_PCT, "gross_fno_notional_pct": FNO_GROSS_NOTIONAL_PCT},
             "text": ("Greeks are shown with warnings only; they trigger no action beyond the existing exits and caps. "

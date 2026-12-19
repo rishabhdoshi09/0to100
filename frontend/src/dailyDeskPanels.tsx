@@ -136,7 +136,7 @@ export function RiskPanel({ desk }: { desk: DailyDesk }) {
                     <td>{p.days_to_expiry ?? '—'}</td><td>{p.inputs}</td></tr>))}
                 <tr data-testid="greeks-book"><td><b>Book</b></td><td /><td /><td>{rupee(op.book?.delta_rupees_per_1pct)}</td>
                   <td>{rupee(op.book?.theta_rupees_per_day)}</td><td>{rupee(op.book?.vega_rupees_per_vol_point)}</td>
-                  <td colSpan={2}>{op.book?.underlying_notional_pct ?? 0}% of capital at underlying value</td></tr>
+                  <td colSpan={2}>{op.book?.underlying_notional_pct == null ? 'Unknown exposure · reconcile before entry' : String(op.book.underlying_notional_pct) + '% of capital at underlying value'}</td></tr>
               </tbody>
             </table>
             {(op.warnings || []).length ? <ul className="desk-plain">{(op.warnings || []).map((w) => <li key={w} className="proof-unproven">{w}</li>)}</ul> : null}

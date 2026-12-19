@@ -116,7 +116,8 @@ def load_book(path: Path | None = None) -> dict[str, Any]:
 def exposure(path: Path | None = None) -> dict[str, float]:
     """Capital-backed futures exposure: notional, margin in use and open mark-to-market loss. Shadow excluded."""
     opens = load_book(path)["open"]
-    return {"notional": sum(_f(p["notional"]) for p in opens),
+    from product.book_risk import future_notional
+    return {"notional": sum(future_notional(p) for p in opens),
             "margin": sum(_f(p.get("margin_current") or p["margin"]) for p in opens),
             "mtm_loss": sum(max(0.0, -_f(p.get("mtm_pnl"))) for p in opens)}
 
@@ -130,9 +131,13 @@ def _save(book: Mapping[str, Any], path: Path | None) -> None:
 
 def open_risk_rows(path: Path | None = None) -> list[dict[str, Any]]:
     """Open futures exposure in the account-risk row shape. A corrupt book raises (unknown is not zero)."""
+    from product.book_risk import future_notional
+    opens = load_book(path)["open"]
+    for p in opens:
+        future_notional(p)
     return [{"symbol": p["underlying"], "qty": int(p["quantity"]), "entry": _f(p["entry_price"]),
              "stop": _f(p["stop_price"]), "book": "FNO_FUTURES", "risk_rupees": _f(p["risk_rupees"])}
-            for p in load_book(path)["open"]]
+            for p in opens]
 
 
 def open_position(*, underlying: str, contract: Mapping[str, Any], quote: Mapping[str, Any] | None, side: str,
@@ -166,6 +171,16 @@ def open_position(*, underlying: str, contract: Mapping[str, Any], quote: Mappin
     shadow = margin_per_lot is None or not math.isfinite(margin_per_lot) or margin_per_lot <= 0
     book = load_book(path)
     opens = book["shadow_open"] if shadow else book["open"]
+    if not shadow:
+        from product.book_risk import future_notional
+        try:
+            if (isinstance(other_fno_notional, bool) or not math.isfinite(other_fno_notional)
+                    or other_fno_notional < 0 or not math.isfinite(capital) or capital <= 0):
+                raise ValueError("FNO_NOTIONAL_UNKNOWN")
+            for p in opens:
+                future_notional(p)
+        except (ValueError, TypeError, ArithmeticError):
+            return None, "FNO_NOTIONAL_UNKNOWN"
     if any(p["underlying"] == underlying for p in opens):
         return None, "UNDERLYING_ALREADY_OPEN"
     entry = q["ask"] if side == LONG else q["bid"]
@@ -279,14 +294,8 @@ def options_gross_notional() -> float:
         return 0.0
     with FoPaperStore(read_only=True) as store:
         positions = store.load_positions()
-    total = 0.0
-    for pos in positions:
-        level = _f(pos.get("strike")) or _f(pos.get("entry_underlying_spot"))
-        qty = int(pos.get("quantity") or 0)
-        if level <= 0 or qty <= 0:
-            raise ValueError(f"F&O paper position {pos.get('trade_id')} has no strike: gross notional unknown")
-        total += level * qty
-    return total
+    from product.book_risk import option_notional
+    return sum(option_notional(pos) for pos in positions)
 
 
 def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, allow_new_entries: bool,
@@ -294,7 +303,7 @@ def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, all
     """Manage open futures, then open index futures for index setups the options lane could not execute."""
     from data.nfo_market import nearest_future, read_nfo_instruments, read_nfo_quotes
     from product.fo_paper_runtime import _reserve_exploration_slot
-    from risk.portfolio_risk import _combined_open_rows, _row_risk, account_mutation_lock
+    from risk.portfolio_risk import AccountRiskUnreadable, _combined_open_rows, _row_risk, account_mutation_lock
 
     out: dict[str, Any] = {"opened": [], "shadow_opened": [], "closed": [], "skipped": [], "paper_only": True,
                            "live_execution_allowed": False}
@@ -336,7 +345,11 @@ def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, all
                 out["shadow_opened"].append(pos)
             continue
         with account_mutation_lock():
-            rows = _combined_open_rows()
+            try:
+                rows = _combined_open_rows()
+            except AccountRiskUnreadable:
+                out["skipped"].append({"symbol": und, "reason": "ACCOUNT_RISK_UNREADABLE"})
+                continue
             others = [r for r in rows if r.get("book") != "FNO_FUTURES"]
             if any(str(r.get("symbol") or "").upper() == und for r in rows):
                 out["skipped"].append({"symbol": und, "reason": "UNDERLYING_ALREADY_OPEN"})

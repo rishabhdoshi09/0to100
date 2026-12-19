@@ -102,7 +102,9 @@ def _fno_open_rows() -> list[dict]:
     with FoPaperStore(read_only=True) as store:
         positions = store.load_positions()
     rows = []
+    from product.book_risk import option_notional
     for pos in positions:
+        option_notional(pos)
         qty = int(pos.get("quantity") or 0)
         entry = float(pos.get("entry_price") or 0.0)
         stop = float(pos.get("stop_price") or 0.0)
