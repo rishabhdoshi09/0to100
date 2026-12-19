@@ -38,7 +38,11 @@ def _scan(store: dict):
     BF._bhav_ok = True
     rep = run_whole_market_scan(universe_provider=lambda: {s: s for s in store}, prefetch_fn=lambda symbols, progress=None: len(symbols),
                                 fno_provider=lambda: set(), save=False)
-    return dict(getattr(rep, "payload", {}) or {})
+    scan = dict(getattr(rep, "payload", {}) or {})
+    session = (scan.get("provenance") or {}).get("market_session_date")
+    if not session or session != str(last.date()):
+        raise RuntimeError("Synthetic scan session unavailable or mismatched. Check bhavcopy_runtime and the synthetic store.")
+    return scan
 
 
 def run_one(args: tuple) -> dict:
@@ -216,6 +220,9 @@ def run_one(args: tuple) -> dict:
     fwd = SV.Service(base).forward()
     rows = [json.loads(x) for x in (base / "forward.jsonl").read_text().splitlines()] if (base / "forward.jsonl").exists() else []
     check(len({r["session"] for r in rows}) == len(rows), "a session was settled twice")
+    check(bool(frozen_sessions), "no eligible session frozen")
+    if sessions >= 30:
+        check(bool(rows), "no outcomes settled")
     arm = lambda k: float(np.mean([r["arms"][k] for r in rows if r["arms"].get(k) is not None])) if rows else None   # noqa: E731
     closed = book.closed
     pnl = float(sum(t.pnl for t in closed)) if closed and hasattr(closed[0], "pnl") else float(book.realized_pnl)
@@ -256,6 +263,9 @@ def main() -> int:
         by[n] = {"note": rs[0]["note"], "unseen": rs[0]["unseen"], "runs": len(rs),
                  "violations": sum(len(r["violations"]) for r in rs),
                  "faults_injected": sum(len(r["faults"]) for r in faulty), "faults_handled": sum(sum(1 for f in r["faults"] if f["handled"]) for r in faulty),
+                 "frozen": sum(r["frozen"] for r in rs), "settled": sum(r["settled"] for r in rs),
+                 "clean_max_dd_pct": mean([r["max_drawdown_pct"] for r in clean]),
+                 "fault_max_dd_pct": mean([r["max_drawdown_pct"] for r in faulty]),
                  "entries": mean([r["entries"] for r in clean]), "refused_by_limits": mean([r["refused_by_limits"] for r in clean]),
                  "paper_pnl_pct": mean([r["paper_pnl_pct"] for r in clean]), "paper_pnl_pct_with_faults": mean([r["paper_pnl_pct"] for r in faulty]),
                  "max_drawdown_pct": max(r["max_drawdown_pct"] for r in rs),

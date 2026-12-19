@@ -5079,15 +5079,24 @@ class TestAccountOpenRiskSpansEveryPaperBook:
         monkeypatch.setattr("risk.portfolio_risk._max_positions", lambda: 5)
 
     @staticmethod
-    def _write_fno_position(tmp_path, *, underlying="RELIANCE", entry=50.0, stop=30.0, qty=100):
+    def _write_fno_position(tmp_path, *, underlying="RELIANCE", entry=50.0, stop=30.0, qty=100, strike=200.0):
         from product.fo_paper_store import FoPaperStore
         path = tmp_path / "logs" / "product" / "fo_paper.sqlite3"
         with FoPaperStore(path) as store:
             store.replace_positions([{
                 "trade_id": f"t-{underlying}", "option_symbol": f"{underlying}26OCTCE",
                 "underlying": underlying, "entry_price": entry, "stop_price": stop,
-                "quantity": qty, "lots": 1, "lot_size": qty,
+                "quantity": qty, "lots": 1, "lot_size": qty, "strike": strike,
             }])
+
+    def test_missing_fno_exposure_blocks_even_small_equity_entry(self, tmp_path, monkeypatch):
+        from risk.portfolio_risk import account_exposure_gate
+        self._isolate(tmp_path, monkeypatch)
+        self._write_fno_position(tmp_path, qty=10, strike=None)
+        gate = account_exposure_gate("TCS", qty=1, entry=100.0, stop=99.0)
+        assert gate["ok"] is False and gate["reason_code"] == "RISK_BOOK_UNREADABLE"
+        self._write_fno_position(tmp_path, qty=10, strike=200.0)
+        assert account_exposure_gate("TCS", qty=1, entry=100.0, stop=99.0)["ok"] is True
 
     def test_account_gate_counts_open_fno_paper_risk(self, tmp_path, monkeypatch):
         from risk.portfolio_risk import account_exposure_gate, portfolio_risk_report

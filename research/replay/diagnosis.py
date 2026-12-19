@@ -136,6 +136,7 @@ def portfolio(top: pd.DataFrame, *, max_open_risk_slots: int = 10, per_day: int 
     """The lane on the Rs 1 crore account: at most 10 open positions (5% open risk at 0.5% each), no second
     position in a name, at most `per_day` entries. Returns trades a year, rupees a year and what the caps skipped."""
     open_until: dict[str, pd.Timestamp] = {}
+    executions = []
     taken, skipped, why = [], [], {"name_already_open": [], "book_full": []}
     sessions = sorted(top["date"].unique())
     pos = {d: i for i, d in enumerate(sessions)}
@@ -152,16 +153,33 @@ def portfolio(top: pd.DataFrame, *, max_open_risk_slots: int = 10, per_day: int 
                 continue
             open_until[r.symbol] = i + int(r.bs_exit_off) + 1
             taken.append((day, r.bs_y, r.bs_capital))
+            # Evaluate only executed names, carrying the actual position cap.
+            gross = r.bs_capital * (r.bs_exit / r.bs_fill - 1) if hasattr(r, "bs_exit") else None
+            executions.append((gross, r.bs_capital * (1 + r.bs_exit / r.bs_fill) if gross is not None else None))
             n += 1
     if not taken:
         return {"trades": 0}
     t = pd.DataFrame(taken, columns=["date", "r", "capital"])
     years = (pd.Timestamp(sessions[-1]) - pd.Timestamp(sessions[0])).days / 365.25
     daily = t.groupby("date")["r"].sum().reindex(sessions, fill_value=0.0) * RISK_BUDGET
+    # Cluster overlapping trades by signal date. Zero-trade sessions count.
+    # Interval is for a historical annualised mean, not a future P&L forecast.
+    lag = min(10, len(daily) - 1)
+    x = (daily - daily.mean()).to_numpy()
+    var_sum = x @ x + 2 * sum((1 - k / (lag + 1)) * (x[k:] @ x[:-k]) for k in range(1, lag + 1))
+    annual = float(daily.sum() / years)
+    half = 1.96 * math.sqrt(max(float(var_sum), 0)) / years
+    executed = {"sessions": len(daily), "hac_lag": lag,
+                "annual_net_95pct_hac": [annual - half, annual + half] if len(daily) >= 30 else None,
+                "buys_rupees_per_year": float(t.capital.sum() / years)}
+    if all(g is not None and math.isfinite(g) and math.isfinite(v) for g, v in executions):
+        gross = sum(g for g, _ in executions) / years
+        executed.update(gross_rupees_per_year=gross, execution_drag_rupees_per_year=annual - gross,
+                        two_way_turnover_rupees_per_year=sum(v for _, v in executions) / years)
     curve = daily.cumsum()
-    dd = float((curve.cummax() - curve).max())
+    dd = float((curve.cummax().clip(lower=0) - curve).max())
     wins, losses = t.loc[t["r"] > 0, "r"].sum(), -t.loc[t["r"] < 0, "r"].sum()
-    return {"trades": int(len(t)), "years": round(years, 2), "trades_per_year": float(len(t) / years), "r_per_trade": float(t["r"].mean()),
+    return {"execution": executed, "trades": int(len(t)), "years": round(years, 2), "trades_per_year": float(len(t) / years), "r_per_trade": float(t["r"].mean()),
             "rupees_per_year": float(t["r"].sum() * RISK_BUDGET / years), "max_drawdown_rupees": dd,
             "profit_factor": float(wins / losses) if losses > 0 else None, "win_rate": float((t["r"] > 0).mean()),
             "mean_capital_per_trade": float(t["capital"].mean()),
@@ -171,8 +189,8 @@ def portfolio(top: pd.DataFrame, *, max_open_risk_slots: int = 10, per_day: int 
             "by_year": {str(y): {"trades": int(len(g)), "rupees": float(g["r"].sum() * RISK_BUDGET)} for y, g in t.groupby(t["date"].dt.year)}}
 
 
-def prepare(start: str = START) -> tuple[pd.DataFrame, pd.DataFrame]:
-    df = DS.build()
+def prepare(start: str = START, *, frame=None) -> tuple[pd.DataFrame, pd.DataFrame]:
+    df = DS.build() if frame is None else frame
     df = df[df["date"] >= pd.Timestamp(start)].copy()
     df["risk_frac_no"] = (df["no_fill"] - df["stop"]) / df["no_fill"]
     df["risk_frac_cl"] = (df["cl_fill"] - df["stop"]) / df["cl_fill"]
@@ -181,24 +199,35 @@ def prepare(start: str = START) -> tuple[pd.DataFrame, pd.DataFrame]:
     return df, top
 
 
-def run(out: str | Path | None = None) -> dict:
-    df, top = prepare()
+def run(out: str | Path | None = None, *, frame=None) -> dict:
+    df, top = prepare() if frame is None else prepare(frame=frame)
     wf = waterfall(df, top)
     pf = portfolio(top)
     per_year = pf.get("trades_per_year", 0.0)
     rupees = {k: round(v["mean"] * RISK_BUDGET * per_year) for k, v in wf["effects_r_per_slot"].items()}
+    # Bridge the fixed slot waterfall to actual fills without pretending that
+    # the per-slot effects explain the conditional result on executed trades.
     fill_rate = float(top["bs_filled"].mean())
+    filled = top.loc[top.bs_filled > 0, "bs_y"]
+    slot = wf["total_r_per_slot"]
+    bridge = {}
+    if len(filled) and pf.get("trades"):
+        levels = [slot, float(top.bs_y.mean()), float(filled.mean()), pf["r_per_trade"]]
+        bridge = dict(zip(("day_to_slot_weight", "condition_on_fill", "capacity_selection"),
+                          [float(v) for v in np.diff(levels)]))
+        if not math.isclose(slot + sum(bridge.values()), pf["r_per_trade"], abs_tol=1e-10):
+            raise ValueError("slot-to-trade bridge did not reconcile")
     rep = {"schema": "economic-diagnosis/1", "evidence_class": "HISTORICAL SIMULATION · survivorship-limited panel · NOT EVIDENCE OF AN EDGE",
            "run_utc": datetime.now(timezone.utc).isoformat(), "window": [str(df["date"].min())[:10], str(df["date"].max())[:10]],
            "sessions": int(df["date"].nunique()), "candidates": int(len(df)), "top_five_slots": int(len(top)),
-           "top_five_fill_rate": fill_rate, "waterfall": wf,
+           "slot_to_trade_bridge_r": bridge, "top_five_fill_rate": fill_rate, "waterfall": wf,
            "rupees_per_year_by_cause": dict(rupees, note=f"R per slot x Rs {RISK_BUDGET:,.0f} x {per_year:.0f} trades a year (portfolio replay)"),
            "portfolio": pf, "entry_timing": entry_timing(df, top), "exits": exits(top), "by_regime": by_regime(top),
            "ranking_information": {"desk_score_rank_ic": float(df.groupby("date").apply(
                lambda g: g["desk_score"].rank().corr(g["bs_y"].rank()) if len(g) > 20 else np.nan).mean()),
                "scanner_score_rank_ic": float(df.groupby("date").apply(
                    lambda g: g["score"].rank().corr(g["bs_y"].rank()) if len(g) > 20 else np.nan).mean())},
-           "unexplained": "The waterfall attributes the whole result by construction. What it cannot say is how much of the weak "
+           "unexplained": "The waterfall measures slots. Weighting, fills and capacity change the executed result. What it cannot say is how much of the weak "
                           "signal and ranking steps is information the system does not hold (delivery, derivatives positioning, "
                           "events): that share is unknown until those datasets pass their gates. See the prediction report for "
                           "how much better a model ranks the same candidates with the data held."}

@@ -1,12 +1,14 @@
 # QuantTerm Alpha Discovery release: results
 
+> This is the original replay report. See [the guarded checkpoint](GUARDED_CHECKPOINT.md) for corrections, missing state, independent synthetic measurements and release status. Do not install from the instructions below until the release gates pass.
+
 Built 19 Dec 2026 02:33 UTC from the result files in this folder. Live trading stays locked. Three kinds of evidence are kept apart: historical replay (a simulation, limited by survivorship), the synthetic laboratory (not market evidence) and forward sessions (none settled yet).
 
 ## 1. Verdict
 
 - **No strategy is validated.** The VALIDATED lane is empty; nothing here supports a claim of profitability.
 - The production exploration lane, replayed on 2018-01-01 to 2025-10-16 (1931 sessions, 2887 trades), lost -0.094R a trade after costs: about -Rs 17.4 lakh a year on Rs 1 crore of virtual capital.
-- A learned ranking of the same candidates beats the fixed rule (+0.036R a slot, t 2.65) but is not profitable after costs (+0.012R a slot, t 0.97).
+- A learned ranking of the same candidates beats the fixed rule (+0.036R a slot, t 2.65) but its after-cost estimate remains uncertain (+0.012R a slot, t 0.97).
 - One lead is registered for a forward test, with no capital: momentum-ranked scanner candidates with a wider stop (ALR-L1), +0.034R a slot in replay, t 2.87, negative in 2019 and 2025. It was found after looking at the data, so the replay figure is optimistic; only the forward test counts.
 - Profit probability is not shown anywhere: no model predicted profit better than the base rate. The desk shows a fill chance, labelled as a replay estimate that is not yet calibrated forward.
 
@@ -25,7 +27,7 @@ Built 19 Dec 2026 02:33 UTC from the result files in this folder. Live trading s
 
 R per slot x Rs 50,000 x 371 trades a year (portfolio replay). The per-slot waterfall and the portfolio replay differ because the portfolio applies the capital and risk caps and skips trades.
 
-**Unexplained.** The waterfall attributes the whole result by construction. What it cannot say is how much of the weak signal and ranking steps is information the system does not hold (delivery, derivatives positioning, events): that share is unknown until those datasets pass their gates. See the prediction report for how much better a model ranks the same candidates with the data held.
+**Unexplained.** The waterfall sums to the daily slot return. The executed-trade gap remains unresolved in this snapshot. What it cannot say is how much of the weak signal and ranking steps is information the system does not hold (delivery, derivatives positioning, events): that share is unknown until those datasets pass their gates. See the prediction report for how much better a model ranks the same candidates with the data held.
 
 ## 3. Limitations of the replay
 

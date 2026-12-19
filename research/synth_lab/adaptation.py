@@ -60,6 +60,7 @@ def run(sc: ST.Scenario, seed: int, cfg: Config | None = None, *, safety_stops: 
     arms = ("benchmark", "adaptive", "legacy", "told_regime", "best_fixed", "ideal")
     exp = {a: np.zeros(T) for a in arms}
     ic = {a: np.zeros(T) for a in ("benchmark", "adaptive", "legacy")}
+    observed = {a: np.zeros(T) for a in ic}
     influence, state = np.zeros(T), []
     queue: deque = deque()
     for t, X, y, label, signal, bench in data:
@@ -83,6 +84,7 @@ def run(sc: ST.Scenario, seed: int, cfg: Config | None = None, *, safety_stops: 
         for a in arms:
             exp[a][t] = _top(s[a], signal)
         for a in ic:
+            observed[a][t] = _top(s[a], y)
             ic[a][t] = _ic(s[a], y)
         influence[t] = out["influence"]
         state.append(out["state"])
@@ -97,6 +99,20 @@ def run(sc: ST.Scenario, seed: int, cfg: Config | None = None, *, safety_stops: 
         res[f"top5_{a}"] = float(exp[a].mean())
     for a in ic:
         res[f"ic_{a}"] = float(ic[a].mean())
+    # A realized equal-slot R curve, not account P&L. Score selection on the
+    # same sessions, removing the common shock via the full cohort mean.
+    universe = np.array([d[2].mean() for d in data])
+    for a, returns in observed.items():
+        curve = np.r_[0.0, returns.cumsum()]
+        res[f"max_dd_r_{a}"] = float((np.maximum.accumulate(curve) - curve).max())
+        if all(seg.ic == 0 for seg in sc.segments):
+            excess = returns - universe
+            centered = excess - excess.mean()
+            lag = min(sc.horizon, T - 1)
+            v = centered @ centered + 2 * sum(
+                (1 - i / (lag + 1)) * (centered[i:] @ centered[:-i]) for i in range(1, lag + 1))
+            # Single final one-sided 5% screening rule. Never a promotion test.
+            res[f"null_positive_{a}"] = int(v > 0 and excess.sum() > 1.64485362695 * np.sqrt(v))
     res["rolling_ic_improvement"] = float((ic["adaptive"] - ic["benchmark"]).mean())
     res["regret_vs_best_fixed"] = float((exp["best_fixed"] - exp["adaptive"]).sum())
     res["regret_vs_told_regime"] = float((exp["told_regime"] - exp["adaptive"]).sum())
@@ -104,6 +120,7 @@ def run(sc: ST.Scenario, seed: int, cfg: Config | None = None, *, safety_stops: 
     res["legacy_regret_vs_best_fixed"] = float((exp["best_fixed"] - exp["legacy"]).sum())
     if breaks:
         delays, trans, trans_b, trans_l, rec, rec_l, ten, ten_b, ten_l = [], [], [], [], [], [], [], [], []
+        rec_b = []
         for i, b in enumerate(breaks):
             end = breaks[i + 1] if i + 1 < len(breaks) else T
             hit = [d for d in detections if b <= d < end]
@@ -116,11 +133,12 @@ def run(sc: ST.Scenario, seed: int, cfg: Config | None = None, *, safety_stops: 
             ten_b.append(float(exp["benchmark"][b:b + 10].mean()))
             ten_l.append(float(exp["legacy"][b:b + 10].mean()))
             rec.append(_recovery(exp["adaptive"], exp["ideal"], b, end))
+            rec_b.append(_recovery(exp["benchmark"], exp["ideal"], b, end))
             rec_l.append(_recovery(exp["legacy"], exp["ideal"], b, end))
         res.update({"detection_delay": delays, "transition_loss": float(np.mean(trans)), "transition_loss_benchmark": float(np.mean(trans_b)),
                     "transition_loss_legacy": float(np.mean(trans_l)), "ten_session_adaptive": float(np.mean(ten)),
                     "ten_session_benchmark": float(np.mean(ten_b)), "ten_session_legacy": float(np.mean(ten_l)),
-                    "recovery_sessions": rec, "recovery_sessions_legacy": rec_l})
+                    "recovery_sessions_benchmark": rec_b, "recovery_sessions": rec, "recovery_sessions_legacy": rec_l})
     else:
         res["false_alarms_per_100"] = 100.0 * len(detections) / T
         res["false_rollbacks_per_100"] = 100.0 * (res["rollbacks"] + res["safety_stops"]) / T
@@ -142,7 +160,7 @@ def _agg(rows: list[dict]) -> dict:
     out = {"runs": len(rows)}
     for k in rows[0]:
         vals = [r[k] for r in rows]
-        if k in ("detection_delay", "recovery_sessions", "recovery_sessions_legacy"):
+        if k in ("recovery_sessions_benchmark", "detection_delay", "recovery_sessions", "recovery_sessions_legacy"):
             flat = [v for r in vals for v in r]
             got = [v for v in flat if v is not None]
             out[k] = {"detected_or_recovered": len(got), "of": len(flat), "median": float(np.median(got)) if got else None,

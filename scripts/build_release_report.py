@@ -60,11 +60,11 @@ def main() -> int:
           f"lost {_r(p['r_per_trade'])}R a trade after costs: about {_rs(p['rupees_per_year'])} a year on Rs 1 crore of virtual capital.")
     if top:
         w(f"- A learned ranking of the same candidates beats the fixed rule ({_r(pred['model_ladder']['ridge_over_production']['mean'])}R a slot, "
-          f"t {pred['model_ladder']['ridge_over_production']['t']:.2f}) but is not profitable after costs "
+          f"t {pred['model_ladder']['ridge_over_production']['t']:.2f}) but its absolute after-cost estimate remains uncertain "
           f"({_r(top['ridge']['mean'])}R a slot, t {top['ridge']['t']:.2f}).")
     if lead:
         m = lead["top_five_r_per_slot"]["momentum"]
-        w(f"- One lead is registered for a forward test, with no capital: momentum-ranked scanner candidates with a wider stop (ALR-L1), "
+        w(f"- One lead is designated for a forward test, with no capital: momentum-ranked scanner candidates with a wider stop (ALR-L1), "
           f"{_r(m['mean'])}R a slot in replay, t {m['t']:.2f}, negative in 2019 and 2025. It was found after looking at the data, so the replay figure is "
           "optimistic; only the forward test counts.")
     w("- Profit probability is not shown anywhere: no model predicted profit better than the base rate. The desk shows a fill chance, labelled as a "
@@ -85,6 +85,19 @@ def main() -> int:
         w("")
         w(f"{rup['note']}. The per-slot waterfall and the portfolio replay differ because the portfolio applies the capital and risk caps and skips trades.")
         w("")
+        port = diag["portfolio"]
+        bridge = diag.get("slot_to_trade_bridge_r") or {}
+        if bridge:
+            for key, value in bridge.items():
+                w(f"- {key.replace('_', ' ')} {_r(value)}R ({_rs(value * port['trades_per_year'] * 50000)} per year)")
+            w("")
+        ex = port.get("execution") or {}
+        if "gross_rupees_per_year" in ex:
+            w(f"Matched trades gross {_rs(ex['gross_rupees_per_year'])}, execution drag {_rs(ex['execution_drag_rupees_per_year'])}, "
+              f"net {_rs(port['rupees_per_year'])}, two-way turnover {_rs(ex['two_way_turnover_rupees_per_year'])} per year.")
+        if ex.get("annual_net_95pct_hac"):
+            lo, hi = ex["annual_net_95pct_hac"]
+            w(f"Approximate 95% interval for historical annual net {_rs(lo)} to {_rs(hi)} (HAC, {ex['hac_lag']} lags).")
         w(f"**Unexplained.** {diag['unexplained']}")
         w("")
     if lim:
