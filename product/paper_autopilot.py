@@ -174,8 +174,24 @@ _EXPLORABLE_REASONS = ("HISTORICAL_EVIDENCE_PENDING", "LOW_QUALITY_SETUP")
 _EXPLORABLE_HISTORY_STAGES = ("HISTORICAL_UNPROVEN", "HISTORICAL_BOOTSTRAP")
 
 
-def _exploration_pick(decisions, *, day: str, evaluate, path=None):
+def _adaptive_lane(payload) -> dict | None:
+    """The adaptive service's frozen order for the scan in hand, or None (the fixed order then applies)."""
+    try:
+        from product.adaptive import service as adaptive_service
+        scan = dict(payload or {})
+        session = str((scan.get("provenance") or {}).get("market_session_date") or scan.get("as_of_session") or "")[:10]
+        lane = adaptive_service.lane_for(session) if session else None
+        return lane if lane and lane.get("available") else None
+    except Exception:
+        return None
+
+
+def _exploration_pick(decisions, *, day: str, evaluate, path=None, lane=None):
     """Best research candidate re-run through every gate at half risk, or None.
+
+    ``lane`` (optional) is the adaptive exploration order: it only reorders candidates of equal standing, drops
+    those whose every setup is suspended, and yields nothing while the lane itself is suspended. It never adds
+    a candidate and never loosens a gate.
 
     Only technically ready names rejected for tier or unproven history are considered; the
     re-evaluation still applies entry-state, due-diligence, empirical,
@@ -187,10 +203,16 @@ def _exploration_pick(decisions, *, day: str, evaluate, path=None):
     if len(_exploration_taken(day, path=path)) >= exploration_max_per_day():
         return None
     risk_pct = exploration_risk_pct()
+    if lane and lane.get("lane_suspended"):
+        return None
+    order = {str(s).upper(): i for i, s in enumerate((lane or {}).get("order") or [])}
+    held_back = {str(s).upper() for s in ((lane or {}).get("blocked") or {})}
     pool = []
     for decision in decisions:
         card = dict(decision.card or {})
         if decision.reason_code not in _EXPLORABLE_REASONS:
+            continue
+        if str(decision.symbol or "").upper() in held_back:
             continue
         if decision.reason_code == HISTORICAL_EVIDENCE_PENDING and not any(
                 stage in str(decision.detail or "") for stage in _EXPLORABLE_HISTORY_STAGES):
@@ -211,10 +233,11 @@ def _exploration_pick(decisions, *, day: str, evaluate, path=None):
                 continue
             card = {**card, "entry_state": ENTRY_READY, "exploration_source": "EDGE_GATED"}
         priority = _EXPLORABLE_REASONS.index(decision.reason_code)
-        pool.append((priority, -float(_f(card.get("score")) or 0.0), decision.symbol, card))
-    pool.sort()
+        pool.append((priority, order.get(str(decision.symbol or "").upper(), len(order)),
+                     -float(_f(card.get("score")) or 0.0), decision.symbol, card))
+    pool.sort(key=lambda t: t[:4])
     from product.reco_ensemble import TIER_GOOD
-    for _priority, _score, _symbol, card in pool:
+    for _priority, _adaptive, _score, _symbol, card in pool:
         probe = {**card, "reco_tier": TIER_GOOD, "lane": EXPLORATION,
                  "exploration_risk_pct": risk_pct}
         candidate = evaluate(probe)
@@ -1334,7 +1357,7 @@ def _run_reco_paper_cycle(
     explorer = None
     if not ranked and entries_allowed and paper_enabled:
         explorer = _exploration_pick(
-            decisions, day=day,
+            decisions, day=day, lane=_adaptive_lane(payload),
             evaluate=lambda c: evaluate_selection_candidate(
                 c, book=book, workspace=payload or None, now=clock,
                 entries_allowed=entries_allowed, entry_block_reason=entry_block_reason,
@@ -1516,6 +1539,25 @@ def _run_reco_paper_cycle(
                 fail["decision"] = BLOCK
                 fail["reason_code"] = EVIDENCE_WITHDRAWN
                 fail["detail"] = "the current scan no longer certifies this BUY at execution time"
+                fail["group"] = "REJECTED"
+                rejections.append(fail)
+                continue
+            # Sector and correlated-pair concentration on the sized entry (product.book_risk), checked before the
+            # exploration slot is reserved so a refused trade never spends one.
+            try:
+                from product.book_risk import concentration_gate
+                conc = concentration_gate(
+                    decision.card or {}, list((getattr(book, "open", {}) or {}).values()),
+                    capital=float(book.risk_capital() if hasattr(book, "risk_capital") else getattr(book, "capital", 0.0) or 0.0),
+                    correlations=frozen_correlations,
+                )
+            except Exception as exc:
+                conc = {"ok": False, "reason_code": PORTFOLIO_GATE_ERROR, "detail": f"{type(exc).__name__}: {exc}"[:200]}
+            if not conc["ok"]:
+                fail = decision.as_dict()
+                fail["decision"] = PORTFOLIO_BLOCK
+                fail["reason_code"] = conc["reason_code"]
+                fail["detail"] = conc["detail"]
                 fail["group"] = "REJECTED"
                 rejections.append(fail)
                 continue

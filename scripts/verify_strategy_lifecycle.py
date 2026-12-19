@@ -28,6 +28,7 @@ STAGES = {
     "CHAMPION-CHALLENGER": ["tests/test_champion_challenger.py", "tests/test_challenger_learning.py",
                             "tests/test_evolution_shadow_batch.py"],
     "NATIVE-LEARNING-LOOP": ["tests/test_native_lifecycle_e2e.py", "tests/test_prospective_shadow_research.py"],
+    "ALR-L1": ["tests/test_adaptive_service_and_desk.py", "tests/test_alpha_discovery_release.py"],
 }
 
 

@@ -423,6 +423,7 @@ def _run_fo_paper_cycle_locked(
                 client=client,
             )
             iv_crush_symbols: set[str] = set()
+            greek_marks: dict[str, dict[str, Any]] = {}
             for symbol, pos in list(book.open.items()):
                 triggered, iv_reason, current_iv = _iv_crush_state(
                     pos=pos,
@@ -434,9 +435,16 @@ def _run_fo_paper_cycle_locked(
                     iv_crush_unavailable += 1
                 else:
                     iv_crush_evaluated += 1
+                    greek_marks[pos.trade_id] = {
+                        "spot": float((underlying_quotes.get(f"NSE:{pos.underlying}") or {}).get("last_price") or 0.0),
+                        "iv_pct": float(current_iv), "at": now_ist.isoformat(),
+                    }
                 if triggered:
                     iv_crush_triggered += 1
                     iv_crush_symbols.add(symbol)
+            if greek_marks:
+                from product.book_risk import record_marks
+                record_marks(greek_marks)             # display only: the desk's Greeks panel
             marks: dict[str, dict[str, float]] = {}
             settled = []
             for symbol, pos in list(book.open.items()):
@@ -725,6 +733,24 @@ def _run_fo_paper_cycle_locked(
                     )
                     skipped.append({"symbol": underlying, "reason": reason})
                     continue
+                # Every option entry counts at full underlying value against the F&O notional caps
+                # (25% of capital per index, 50% gross with futures), checked before a slot is spent.
+                try:
+                    from product.book_risk import option_lots_allowed
+                    from product.fo_futures_paper import load_book as _load_futures_book
+                    notional_lots, notional_reason = option_lots_allowed(
+                        underlying,
+                        level=float(contract.get("strike") or 0.0)
+                        or float((setup.get("underlying_trade_plan") or {}).get("entry") or 0.0),
+                        lot_size=lot_size, capital=float(getattr(book, "account_capital", 0.0) or capital),
+                        option_positions=list(book.open.values()),
+                        futures_positions=list(_load_futures_book()["open"]),
+                    )
+                except Exception:
+                    notional_lots, notional_reason = 0, "FNO_NOTIONAL_UNKNOWN"
+                if notional_lots < 1:
+                    skipped.append({"symbol": underlying, "reason": notional_reason})
+                    continue
                 # F&O entries are exploration-lane trades: they draw on the same
                 # daily exploration cap as equities (reserved under the account lock).
                 if not _reserve_exploration_slot(now_ist.date().isoformat(), f"FNO:{underlying}"):
@@ -740,6 +766,7 @@ def _run_fo_paper_cycle_locked(
                     lot_size=lot_size,
                     opened_at=now_ist.isoformat(),
                     max_holding_sessions=max(1, int(expected.get("holding_days") or 1)),
+                    requested_lots=notional_lots,
                     # context_key here is fo_evidence.py's legacy FOCTX_V1
                     # contract-level bucketing -- fo_snapshot_engine
                     # .evaluate_fo_snapshot sets this on every real candidate

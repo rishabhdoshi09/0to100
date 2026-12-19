@@ -132,7 +132,11 @@ def run(prereg_path, panel_dir, *, freeze_commit: str = "", n_boot: int = 500, _
                            "independent_sessions": ric.get("independent_sessions"),
                            "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
                            "mean_names_per_date": rep.get("mean_names_per_date"),
-                           "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
+                           # The preregistered IC test makes no execution-cost assumption.
+                           # Keep the numerical evaluation unchanged and only disclose gross.
+                           "top_minus_basket_gross_annualised": (rep.get("annualised") or {}).get("top_minus_basket_gross"),
+                           "top_minus_basket_net_annualised": None,
+                           "cost_basis": "unmodelled",
                            "gate": decision.code, "disclosures": decision.disclosures,
                            "sign": sign, "alpha": alpha, "mechanism": mechanism,
                            "attempt": 2 if resumed else 1, "interruption": resumed or None,

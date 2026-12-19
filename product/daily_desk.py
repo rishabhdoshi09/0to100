@@ -47,6 +47,11 @@ STRATEGY_REGISTER: tuple[dict[str, str], ...] = (
      "proof": "NOT PROVEN", "note": "Prospective lanes; N3 delivery records DATA_UNAVAILABLE."},
     {"id": "V6", "name": "Delivery and NSE momentum-score lanes (v6)", "lane": SHADOW,
      "proof": "NOT PROVEN", "note": "Prospective lanes frozen 18 Dec; no checkpoint reached."},
+    {"id": "ALR-L1", "name": "Momentum-ranked scanner candidates with a wide stop (Alpha Discovery lead)", "lane": SHADOW,
+     "proof": "NOT PROVEN", "software": "FORWARD TEST REGISTERED",
+     "note": "Lead from the historical replay (+0.034R a slot, t 2.9, 2025 negative). Forward test frozen; verdict at 60 and 120 sessions."},
+    {"id": "ALPHA-LAB-V1", "name": "Alpha lab v1: 1,039 daily and 46 intraday trials", "lane": "REJECTED", "proof": "FAILED",
+     "note": "Six daily candidates tested once on 2022-2024: none survived. No intraday candidate passed its design window."},
     {"id": "REV-1M", "name": "1-month reversal", "lane": "REJECTED", "proof": "FAILED",
      "software": "SCREENED, NOT REGISTERED",
      "note": "Not registered: negative after costs and rejected by the economic screen (18 Dec)."},
@@ -57,6 +62,8 @@ STRATEGY_REGISTER: tuple[dict[str, str], ...] = (
     {"id": "PR-REV5-LEGACY", "name": "5-day reversal on 2014-2017", "lane": "REJECTED", "proof": "FAILED",
      "note": "Not confirmed: one-sided p 0.035 against a 0.025 bar."},
 )
+
+RELEASE_REPORTS = Path(__file__).resolve().parents[1] / "docs" / "research" / "alpha_release_2026-12"
 
 LEARNING_ON_OFF = {
     "status": "FAIL", "on_minus_off_r": 0.011, "ci95": [-0.007, 0.029], "evidence": "HISTORICAL SIMULATION",
@@ -156,7 +163,16 @@ def _sizing(row: Mapping[str, Any], *, capital: float, risk_pct: float) -> dict[
             "risk_pct": risk_pct, "rule": "1% risk a trade at most, 10% of capital a name at most"}
 
 
-def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: float) -> dict[str, Any]:
+def fill_view(p: Any) -> dict[str, Any]:
+    """The chance the buy-stop fills within ten sessions: a historical-replay estimate, labelled as one."""
+    v = _f(p)
+    if v is None:
+        return {"available": False, "text": INSUFFICIENT}
+    return {"available": True, "p_fill": v, "text": f"{v:.0%}", "quality": "HISTORICAL REPLAY ESTIMATE · NOT FORWARD-CALIBRATED",
+            "note": "Chance the entry order fills within ten sessions. It says nothing about profit."}
+
+
+def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: float, fill_p: Any = None) -> dict[str, Any]:
     state, reason = _state(row)
     horizon, holding = _horizon(row)
     validated = lane == VALIDATED
@@ -167,7 +183,7 @@ def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: f
         "asset": "EQUITY", **_sizing(row, capital=capital, risk_pct=risk_pct),
         "probability": probability_view(row.get("win_probability") if validated else None),
         "expectancy": expectancy_view(row, validated=validated),
-        "fill_probability": {"available": False, "text": INSUFFICIENT},
+        "fill_probability": fill_view(fill_p),
         "rationale": str(row.get("why") or ""), "signals": list(row.get("signals") or [])[:5],
         "invalidation": f"Closes below the stop at ₹{_f(row.get('stop')):,.2f}." if _f(row.get("stop")) else "",
         "label": "VALIDATED" if validated else "EXPLORATION · experimental paper trade, not a validated signal",
@@ -177,9 +193,18 @@ def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: f
     return card
 
 
+ADAPTIVE_RULE = (
+    "Adaptive exploration ranking: the fixed exploration rule blended with the champion learner, which is trained on "
+    "settled outcomes and watched by a governor. It is not a probability and not an expected return."
+)
+
+
 def build_top_five(records: Sequence[Mapping[str, Any]], *, capital: float, exploration_risk_pct: float,
-                   top: int = 5) -> dict[str, Any]:
-    """Validated trades first; otherwise the labelled exploration ordering. Never mixes the two labels."""
+                   top: int = 5, lane: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Validated trades first; otherwise the labelled exploration ordering. Never mixes the two labels.
+
+    ``lane`` is the adaptive service's frozen decision for this session. Without one (or if anything in it is
+    unusable) the fixed exploration rule orders the lane, exactly as before."""
     from product.decision_funnel import status_of
     rows = list({str(r.get("symbol") or "").upper(): r for r in records if r.get("symbol")}.values())
     validated = [r for r in rows if VALIDATED_STRATEGIES and status_of(r) in ("ENTER NOW", "WAIT FOR TRIGGER")]
@@ -187,6 +212,12 @@ def build_top_five(records: Sequence[Mapping[str, Any]], *, capital: float, expl
     rejected: list[dict[str, Any]] = []
     explore = []
     chosen = {c["symbol"] for c in cards}
+    adaptive = bool(lane and lane.get("available") and lane.get("order"))
+    position = {str(sym): i for i, sym in enumerate(lane.get("order") or [])} if adaptive else {}
+    blocked = dict(lane.get("blocked") or {}) if adaptive else {}
+    suspended = bool(adaptive and lane.get("lane_suspended"))
+    fill_p = dict(lane.get("fill_p") or {}) if adaptive else {}
+    shadow: list[dict[str, Any]] = []
     for r in rows:
         if r.get("symbol") in chosen:
             continue
@@ -196,20 +227,33 @@ def build_top_five(records: Sequence[Mapping[str, Any]], *, capital: float, expl
             rejected.append({"symbol": r.get("symbol"), "decision_state": "AVOID" if state == "AVOID" else "NO TRADE",
                              "reason": rank.get("reason") or reason})
             continue
-        explore.append((-(1 if state in ("ENTER NOW", "RESEARCH ONLY") else 0), -rank["score"], str(r.get("symbol")), r))
-    explore.sort(key=lambda t: t[:3])
-    for _, _, _, r in explore[: max(0, top - len(cards))]:
-        cards.append(_candidate(r, lane=EXPLORATION, capital=capital, risk_pct=exploration_risk_pct))
+        sym = str(r.get("symbol") or "").upper()
+        if suspended or sym in blocked:
+            shadow.append({"symbol": r.get("symbol"), "decision_state": "NO TRADE", "lane": SHADOW,
+                           "reason": "The exploration lane is suspended after conclusive forward losses; tracked in shadow."
+                           if suspended else str(blocked[sym])})
+            continue
+        fixed = (-(1 if state in ("ENTER NOW", "RESEARCH ONLY") else 0), -rank["score"], str(r.get("symbol")))
+        explore.append(((0, position[sym]) if sym in position else (1, 0), *fixed, r))
+    explore.sort(key=lambda t: t[:4])
+    for *_, r in explore[: max(0, top - len(cards))]:
+        cards.append(_candidate(r, lane=EXPLORATION, capital=capital, risk_pct=exploration_risk_pct,
+                                fill_p=fill_p.get(str(r.get("symbol") or "").upper())))
     for i, c in enumerate(cards):
         c["rank"] = i + 1
     mode = "VALIDATED" if cards and all(c["lane"] == VALIDATED for c in cards) else "EXPLORATION" if cards else "NO TRADE"
-    return {"mode": mode, "cards": cards, "ranking_rule": EXPLORATION_RULE if mode != "VALIDATED" else
-            "Net expectancy after costs, execution and portfolio risk.", "rejected": rejected,
+    rule = "Net expectancy after costs, execution and portfolio risk." if mode == "VALIDATED" else ADAPTIVE_RULE if adaptive else EXPLORATION_RULE
+    return {"mode": mode, "cards": cards, "ranking_rule": rule, "rejected": rejected + shadow,
+            "ranking": "ADAPTIVE" if adaptive and mode == "EXPLORATION" else "FIXED RULE" if mode == "EXPLORATION" else mode,
+            "shadow_only": len(shadow), "lane_suspended": suspended,
             "eligible_for_ranking": len(explore) + len(validated),
             "text": {"VALIDATED": "Ranked by net expectancy after costs.",
-                     "EXPLORATION": "No strategy is validated. These are the best unproven candidates, ordered by a "
-                                    "fixed exploration rule. No probability or expectancy is shown because none is earned.",
-                     "NO TRADE": "Nothing qualifies today, not even for exploration."}[mode]}
+                     "EXPLORATION": "No strategy is validated. These are the best unproven candidates, ordered by "
+                                    + ("the adaptive exploration ranking" if adaptive else "a fixed exploration rule")
+                                    + ". No win probability or expectancy is shown because none is earned.",
+                     "NO TRADE": "The exploration lane is suspended after conclusive forward losses. Candidates are tracked in "
+                                 "shadow until fresh evidence restores it." if suspended else
+                                 "Nothing qualifies today, not even for exploration."}[mode]}
 
 
 def _stats(rs: Sequence[float], pnl: Sequence[float]) -> dict[str, Any]:
@@ -315,11 +359,15 @@ def build_daily_desk(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any
                      exploration_used: Sequence[str] = (), exploration_risk_pct: float = 0.5,
                      session_ready: bool = False, performance: Sequence[Mapping[str, Any]] = (),
                      scorecard: Mapping[str, Any] | None = None, lifecycle: Mapping[str, Any] | None = None,
-                     research: Mapping[str, Any] | None = None) -> dict[str, Any]:
+                     research: Mapping[str, Any] | None = None, lane: Mapping[str, Any] | None = None,
+                     adaptive: Mapping[str, Any] | None = None, intelligence: Mapping[str, Any] | None = None,
+                     book_risk: Mapping[str, Any] | None = None,
+                     sufficiency: Mapping[str, Any] | None = None, allocator: Mapping[str, Any] | None = None) -> dict[str, Any]:
     scan = dict(scan or {})
     records = [r for r in scan.get("records") or [] if isinstance(r, Mapping)]
     session = str((scan.get("provenance") or {}).get("market_session_date") or scan.get("as_of_session") or "")[:10]
-    top = build_top_five(records, capital=capital, exploration_risk_pct=exploration_risk_pct)
+    lane = lane if lane and str(lane.get("session") or "") == session else None      # never yesterday's order on today's scan
+    top = build_top_five(records, capital=capital, exploration_risk_pct=exploration_risk_pct, lane=lane)
     fno = fno_view(directional, session_ready=session_ready)
     cards = top["cards"]
     used = len(list(exploration_used))
@@ -353,13 +401,39 @@ def build_daily_desk(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any
         "strategies": [{**s, "software": s.get("software") or "RAN ITS REGISTERED TEST" if s["lane"] == "REJECTED" else
                         verified.get(s["id"], verified.get("default", "NOT VERIFIED HERE"))} for s in STRATEGY_REGISTER],
         "lifecycle_verification": {k: verified.get(k) for k in ("run_at", "passed", "failed", "source") if k in verified},
-        "learning_on_off": dict(LEARNING_ON_OFF),
+        "learning_on_off": learning_on_off(adaptive),
+        "book_risk": dict(book_risk or {"available": False}),
+        "adaptive": dict(adaptive or {"available": False, "text": "Adaptive lane not collected."}),
+        "intelligence_scorecard": dict(intelligence or {"available": False}),
+        "data_sufficiency": dict(sufficiency or {"available": False}),
+        "research_allocator": dict(allocator or {"available": False}),
         "overnight_research": dict(research or {"available": False, "text": "Not collected."}),
         "context_factors": context_factors(),
         "labels": {"states": list(STATES),
                    "probability": "Shown only with enough settled outcomes; scores and strategy agreement are never probabilities.",
                    "simulation": "Historical simulations are labelled HISTORICAL SIMULATION and never counted as observed paper trades."},
     }
+
+
+def learning_on_off(adaptive: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Learning ON minus OFF on identical inputs: the forward record once it exists, with the replay beside it, never merged."""
+    out = dict(LEARNING_ON_OFF)
+    replay = (_read_json(RELEASE_REPORTS / "integrated_replay_summary.json", {}) or {}).get("adaptive_minus_benchmark")
+    if replay:
+        lo, hi = replay["mean"] - 1.96 * replay["se"], replay["mean"] + 1.96 * replay["se"]
+        ok = lo > 0
+        out.update({"status": "PASS" if ok else "FAIL", "on_minus_off_r": round(replay["mean"], 4), "ci95": [round(lo, 4), round(hi, 4)],
+                    "evidence": "HISTORICAL SIMULATION", "source": "docs/research/alpha_release_2026-12/integrated_replay_summary.json",
+                    "text": f"Learning ON minus OFF on identical inputs, {replay['days']} replayed sessions: {replay['mean']:+.3f}R per slot, "
+                            f"95% range {lo:+.3f} to {hi:+.3f}. " + ("Learning improved the ranking in the replay." if ok else
+                            "Not distinguishable from zero, so learning has not been shown to improve decisions.")})
+    fwd = ((adaptive or {}).get("forward") or {}).get("adaptive_minus_benchmark") or {}
+    if fwd.get("n"):
+        out["forward"] = {"evidence": "FORWARD SHADOW", "sessions": fwd["n"], "on_minus_off_r": fwd.get("mean"),
+                          "lower_95": fwd.get("lower"), "upper_95": fwd.get("upper")}
+    else:
+        out["forward"] = {"evidence": "FORWARD SHADOW", "sessions": 0, "text": "No forward session has settled yet."}
+    return out
 
 
 def overnight_research(root: str | Path | None, *, limit: int = 12) -> dict[str, Any]:
@@ -402,6 +476,25 @@ def _read_json(path: Path, default: Any) -> Any:
         return json.loads(Path(path).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return default
+
+
+def _book_risk(book: Mapping[str, Any], capital: float) -> dict[str, Any]:
+    """Sector concentration of the equity paper book and the Greeks of open paper options. Display only."""
+    from product import book_risk as BR
+    out: dict[str, Any] = {"available": True}
+    opens = book.get("open") if isinstance(book, Mapping) else None
+    out["equity"] = BR.equity_concentration([p for p in (opens or []) if isinstance(p, Mapping)], capital=capital)
+    try:
+        from core.runtime_paths import logs_path
+        from product.fo_paper_store import FoPaperStore
+        positions: list[dict[str, Any]] = []
+        if logs_path("product", "fo_paper.sqlite3").exists():
+            with FoPaperStore(read_only=True) as store:
+                positions = list(store.load_positions())
+        out["options"] = BR.fno_greeks(positions, capital=capital, marks=BR.read_marks())
+    except Exception as exc:
+        out["options"] = {"available": False, "text": f"Option book unreadable ({type(exc).__name__}); Greeks not shown."}
+    return out
 
 
 def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None = None,
@@ -463,7 +556,32 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         session_ready = bool(os.environ.get("KITE_ACCESS_TOKEN", "").strip())
     except Exception:
         pass
+    session = str(((scan or {}).get("provenance") or {}).get("market_session_date") or (scan or {}).get("as_of_session") or "")[:10]
+    lane, adaptive, intelligence, sufficiency, allocator = None, None, None, None, None
+    try:
+        from product.adaptive import service as adaptive_service
+        lane = adaptive_service.lane_for(session) if session else None
+        adaptive = adaptive_service.desk_summary(session)
+    except Exception:
+        pass
+    try:
+        from product import intelligence_scorecard
+        intelligence = intelligence_scorecard.summary(adaptive=adaptive)
+    except Exception:
+        pass
+    try:
+        from data import sufficiency as data_sufficiency
+        sufficiency = data_sufficiency.desk_view()
+    except Exception:
+        pass
+    try:
+        from research import allocator as research_allocator
+        allocator = research_allocator.desk_view()
+    except Exception:
+        pass
     return build_daily_desk(
+        lane=lane, adaptive=adaptive, intelligence=intelligence, sufficiency=sufficiency, allocator=allocator,
+        book_risk=_book_risk(book, capital),
         scan=scan, funnel=funnel, directional=directional, capital=capital, exploration_cap=cap,
         exploration_used=used, exploration_risk_pct=risk, session_ready=session_ready,
         performance=lane_performance(equity_closed=[t for t in book.get("closed") or [] if isinstance(t, Mapping)],
@@ -477,6 +595,11 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
 def on_scan(scan: Mapping[str, Any] | None, *, notifier: Any = None) -> dict[str, Any]:
     """After a completed scan: freeze the session's baskets once and send the top-five alert once. Never raises."""
     out: dict[str, Any] = {}
+    try:
+        from product.adaptive import service as adaptive_service
+        out["adaptive"] = adaptive_service.on_scan(scan)            # ranks the cohort once; a failure leaves the fixed rule in control
+    except Exception as exc:
+        out["adaptive"] = {"frozen": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
     try:
         from product import selection_scorecard
         desk = collect(scan=scan)
@@ -493,6 +616,13 @@ def on_scan(scan: Mapping[str, Any] | None, *, notifier: Any = None) -> dict[str
 def on_close(*, notifier: Any = None, day_pnl: Mapping[str, Any] | None = None) -> dict[str, Any]:
     """After settlement: settle the scorecard from official closes and send the day's P&L once. Never raises."""
     out: dict[str, Any] = {}
+    try:
+        from product.adaptive import service as adaptive_service
+        out["adaptive"] = adaptive_service.on_close()               # settled cohorts teach the learners, in date order
+        from product import intelligence_scorecard
+        out["intelligence"] = intelligence_scorecard.record()
+    except Exception as exc:
+        out["adaptive"] = {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
     try:
         from product import selection_scorecard
         out["settle"] = selection_scorecard.settle_from_store()

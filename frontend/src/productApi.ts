@@ -2033,7 +2033,44 @@ export const fetchResearchLab = (): Promise<ResearchLab> =>
   request('/api/research-lab', { headers: { Accept: 'application/json' } })
 
 export type DeskProbability = { available?: boolean; text?: string; quality?: string; p_win?: number; effective_n?: number | null; calibrated?: boolean }
+export type DeskStat = { n?: number; mean?: number | null; se?: number | null; lower?: number | null; upper?: number | null }
+export type DeskMeasure = { text?: string; value?: number | null }
+export type DeskScoreSection = {
+  available?: boolean; evidence?: string; text?: string; sessions_settled?: number; sessions?: number; seeds?: number; scenarios?: number
+  window?: string[]
+} & Partial<Record<DeskMeasureKey, DeskMeasure>>
+export type DeskMeasureKey = 'prediction_accuracy' | 'calibration' | 'top_five_uplift' | 'net_expectancy' | 'adaptation_delay'
+  | 'false_discoveries' | 'drawdown' | 'learning_contribution' | 'data_quality'
+export type DeskAdaptive = {
+  available?: boolean; session?: string; state?: string; influence?: number; champion?: string; champion_text?: string; text?: string
+  cohorts_learned?: number; authority?: string
+  warm_start?: { window?: string[]; sessions?: number; evidence_class?: string; cohorts_learned?: number } | null
+  today?: { available?: boolean; session?: string; candidates?: number; lane?: string[]; benchmark?: string[]; regime?: string }
+  changed?: {
+    against_benchmark?: { added: string[]; dropped: string[] }
+    against_previous_session?: { previous: string; new: string[]; gone: string[] }
+  }
+  learned?: { session: string; action: string; why: string }[]
+  stopped_working?: { strategy: string; state: string; since?: string; days?: number; mean_r?: number | null }[]
+  strategy_events?: { session?: string; strategy?: string; action?: string; why?: string }[]
+  strategy_counts?: Record<string, number>
+  forward?: {
+    evidence?: string; sessions_settled?: number; text?: string
+    r_per_slot?: Record<string, DeskStat>; adaptive_minus_benchmark?: DeskStat; lane_minus_equal_weight?: DeskStat
+  }
+  lead?: { registered?: boolean; id?: string; name?: string; lane?: string; sessions_settled?: number; verdict?: string; text?: string; evidence?: string }
+  fill_model?: { text?: string; evidence_class?: string }
+}
+export type DeskDataset = {
+  dataset: string; what: string; state: string; coverage: string; needed_by: string[]; lawful_source: string
+  expected_value: string; worth_acquiring: string; why?: string; releases_research?: boolean; blocked_on?: string
+}
+export type DeskIdea = {
+  id: string; family: string; mechanism: string; status: string; waiting_for: string[]; score: number; score_if_released?: number
+  expected_value_rupees?: number; cost_hours?: number; credits?: number; p_survives: number; runs?: string; why?: string
+}
 export type DailyDeskCard = {
+  fill_probability?: { available?: boolean; text?: string; quality?: string; note?: string; p_fill?: number }
   symbol: string; company?: string; rank: number; lane: string; decision_state: string; state_reason?: string
   horizon: string; holding_period?: string; entry?: number | null; stop?: number | null; target?: number | null
   quantity?: number | null; capital?: number | null; rupee_risk?: number | null
@@ -2052,7 +2089,42 @@ export type DailyDeskHolding = {
 }
 export type DailyDesk = {
   schema: string; session: string; day_state: string; live_trading: string; capital: number; scan_available: boolean
-  top_five: { mode: string; text: string; ranking_rule?: string; cards: DailyDeskCard[]; rejected: { symbol: string; decision_state: string; reason: string }[] }
+  top_five: {
+    mode: string; text: string; ranking_rule?: string; ranking?: string; shadow_only?: number; lane_suspended?: boolean
+    cards: DailyDeskCard[]; rejected: { symbol: string; decision_state: string; reason: string; lane?: string }[]
+  }
+  adaptive?: DeskAdaptive
+  book_risk?: {
+    available?: boolean
+    equity?: {
+      available?: boolean; positions?: number; text?: string
+      sectors?: { sector: string; names: number; capital_pct: number; risk_pct: number; headroom: string }[]
+    }
+    options?: {
+      available?: boolean; text?: string; warnings?: string[]
+      positions?: {
+        symbol?: string; underlying?: string; quantity?: number; days_to_expiry?: number | null; inputs?: string; available?: boolean; text?: string
+        delta?: number; gamma?: number; theta_rupees_per_day?: number; vega_rupees_per_vol_point?: number; delta_rupees_per_1pct?: number
+        underlying_notional?: number
+      }[]
+      book?: {
+        delta_rupees_per_1pct?: number; gamma_rupees_per_1pct?: number; theta_rupees_per_day?: number; vega_rupees_per_vol_point?: number
+        underlying_notional?: number; underlying_notional_pct?: number
+      }
+    }
+  }
+  intelligence_scorecard?: {
+    available?: boolean; rule?: string; forward?: DeskScoreSection; replay?: DeskScoreSection; synthetic?: DeskScoreSection
+    history_days?: number; history?: Record<string, unknown>[]
+  }
+  data_sufficiency?: {
+    available?: boolean; matrix?: DeskDataset[]; counts?: Record<string, number>; acquisition_order?: string[]; rule?: string; recorded_utc?: string
+  }
+  research_allocator?: {
+    available?: boolean; ideas?: DeskIdea[]; rule?: string; experiments_remembered?: number
+    datasets?: { dataset: string; releases: string[]; value_per_credit?: number | null; credits?: number; obtainable?: boolean; blocked_on?: string; lawful_source?: string }[]
+    families?: Record<string, { leads: number; failed: number; trials: number; p_survives: number }>
+  }
   horizons: Record<string, { label: string; note?: string; cards: (DailyDeskCard | DailyDeskFnoRow)[] }>
   lanes: Record<string, { text?: string; strategies?: string[]; cap_per_day?: number; used_today?: number; remaining?: number }>
   fno: {
@@ -2062,7 +2134,7 @@ export type DailyDesk = {
   lane_performance: { lane: string; evidence: string; settled?: number; text?: string }[]
   scorecard: { available?: boolean; text?: string; definition?: string; frozen_sessions?: number; holdings?: DailyDeskHolding[] }
   strategies: { id: string; name: string; lane: string; proof: string; software: string; note: string }[]
-  learning_on_off: { status: string; text: string; evidence: string }
+  learning_on_off: { status: string; text: string; evidence: string; forward?: { evidence?: string; sessions?: number; text?: string } }
   overnight_research?: { available?: boolean; text?: string; events?: Record<string, unknown>[] }
   context_factors?: {
     available?: boolean; text?: string; evidence_class?: string; note?: string

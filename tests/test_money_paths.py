@@ -4950,7 +4950,7 @@ class TestFnoRankingSafety:
             "symbol": symbol,
             "direction": setup["direction"],
             "setup": setup,
-            "selected_contract": {"symbol": f"{symbol}CE", "score": option_score},
+            "selected_contract": {"strike": 100.0, "symbol": f"{symbol}CE", "score": option_score},
         }
 
     def test_ranking_never_inflates_a_score(self, tmp_path, monkeypatch):
@@ -5184,7 +5184,7 @@ class TestAccountOpenRiskSpansEveryPaperBook:
             "candidates": [{
                 "symbol": "RELIANCE", "direction": "LONG", "decision": "PAPER_OPTION_CANDIDATE",
                 "setup": {"score": 82.0, "expected_move": {"holding_days": 2}},
-                "selected_contract": {
+                "selected_contract": {"strike": 100.0, 
                     "symbol": "RELIANCE26OCTCE", "option_type": "CE", "eligible": True,
                     "lot_size": 10, "ask": 50.0, "score": 86.0, "context_key": "CTX",
                     "trade_plan": {"entry": 50.0, "stop": 40.0, "target": 70.0},
@@ -5424,7 +5424,7 @@ class TestFoExpiredPositionIsNeverSilentlyCarried:
         return {
             "symbol": underlying, "direction": "LONG", "decision": "PAPER_OPTION_CANDIDATE",
             "setup": {"score": 82.0, "expected_move": {"holding_days": 4}},
-            "selected_contract": {
+            "selected_contract": {"strike": 100.0, 
                 "symbol": option_symbol, "option_type": "CE", "eligible": True,
                 "lot_size": 10, "ask": 50.0, "score": 86.0, "expiry": expiry,
                 "context_key": "LONG|LONG_BUILDUP|CTX",

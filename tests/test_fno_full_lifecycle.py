@@ -81,7 +81,7 @@ def _candidate(symbol: str, *, setup: dict, option_score=86.0, instrument_token=
         "direction": setup["direction"],
         "decision": "PAPER_OPTION_CANDIDATE",
         "setup": setup,
-        "selected_contract": {
+        "selected_contract": {"strike": 100.0, 
             "symbol": f"{symbol}26OCTCE",
             "option_type": "CE",
             "eligible": True,
@@ -168,7 +168,7 @@ def test_full_fno_lifecycle_scan_to_future_ranking(tmp_path, monkeypatch):
             store=store,
             capital=200_000,
         )
-    assert opened["opened_count"] == 1
+    assert opened["opened_count"] == 1, opened.get("skipped")
     with FoPaperStore(fo_db) as store:
         positions = store.load_positions()
     assert len(positions) == 1
@@ -376,7 +376,7 @@ def test_real_candidate_shape_keeps_the_two_context_keys_separate(tmp_path, monk
     from tests.test_fo_snapshot_engine import _bars, _nfo, _option_quotes
 
     # Align simulated account authority with the lane capital for a realistic one-lot premium.
-    monkeypatch.setattr("risk.portfolio_risk._capital", lambda: 200_000.0)
+    monkeypatch.setattr("risk.portfolio_risk._capital", lambda: 10_000_000.0)
     evidence_path = tmp_path / "conditional_evidence.json"
     monkeypatch.setenv("QT_CONDITIONAL_EVIDENCE", str(evidence_path))
 
@@ -431,7 +431,7 @@ def test_real_candidate_shape_keeps_the_two_context_keys_separate(tmp_path, monk
             now_ist=opened_at,
             allow_new_entries=True,
             store=store,
-            capital=200_000,
+            capital=10_000_000,  # the notional cap needs room for one lot at full underlying value
         )
     assert opened["opened_count"] == 1
     with FoPaperStore(fo_db) as store:
@@ -458,7 +458,7 @@ def test_real_candidate_shape_keeps_the_two_context_keys_separate(tmp_path, monk
             now_ist=opened_at.replace(hour=10, minute=20),
             allow_new_entries=False,
             store=store,
-            capital=200_000,
+            capital=10_000_000,  # the notional cap needs room for one lot at full underlying value
             cost_model=lambda entry, exit, qty: 5.0,
             cost_model_name="TEST_COSTS",
         )
@@ -494,7 +494,7 @@ def test_contract_evidence_full_lifecycle_through_real_production_path(tmp_path,
     from tests.test_fo_snapshot_engine import _bars, _nfo, _option_quotes
 
     # Align simulated account authority with the lane capital for a realistic one-lot premium.
-    monkeypatch.setattr("risk.portfolio_risk._capital", lambda: 200_000.0)
+    monkeypatch.setattr("risk.portfolio_risk._capital", lambda: 10_000_000.0)
     evidence_path = tmp_path / "conditional_evidence.json"
     monkeypatch.setenv("QT_CONDITIONAL_EVIDENCE", str(evidence_path))
 
@@ -544,7 +544,7 @@ def test_contract_evidence_full_lifecycle_through_real_production_path(tmp_path,
             now_ist=opened_at,
             allow_new_entries=True,
             store=store,
-            capital=200_000,
+            capital=10_000_000,  # the notional cap needs room for one lot at full underlying value
         )
     assert opened["opened_count"] == 1
     with FoPaperStore(fo_db) as store:
@@ -575,7 +575,7 @@ def test_contract_evidence_full_lifecycle_through_real_production_path(tmp_path,
             now_ist=opened_at.replace(hour=10, minute=20),
             allow_new_entries=False,
             store=store,
-            capital=200_000,
+            capital=10_000_000,  # the notional cap needs room for one lot at full underlying value
             cost_model=lambda entry, exit, qty: 5.0,
             cost_model_name="TEST_COSTS",
         )

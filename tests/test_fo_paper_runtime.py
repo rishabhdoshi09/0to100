@@ -20,7 +20,7 @@ def _candidate():
             "score": 82.0,
             "expected_move": {"holding_days": 2},
         },
-        "selected_contract": {
+        "selected_contract": {"strike": 100.0, 
             "symbol": "RELIANCE26OCTCE",
             "option_type": "CE",
             "eligible": True,

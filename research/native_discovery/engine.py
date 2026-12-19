@@ -28,6 +28,7 @@ import json
 from pathlib import Path
 
 from research.native_discovery import catalogue as CAT
+from research.native_discovery.economics import COST, top_five
 from research.native_discovery import fdr as FDR
 from research.native_discovery import primitives as PR
 from research.native_discovery.learning import Learner
@@ -115,7 +116,7 @@ def run_cycle(panel_dir, root, *, budget: int = 3, n_boot: int = 500) -> dict:
                                            description=p.description, code_hash=_definition_hash(p))
         registry.start_discovery(hid)
         rep = evaluate_factor(PR.to_long(PR.compute(p.name, wide)), returns, HORIZON, eligible=elig,
-                              n_boot=n_boot, reserve_boundary=RESERVE, forward=fwd)
+                              n_boot=n_boot, reserve_boundary=RESERVE, forward=fwd, round_trip_cost=COST)
         ric = (rep.get("rank_ic_overlap_robust") or {})
         pval = ric.get("p_two_sided")
         if pval is None:
@@ -128,7 +129,11 @@ def run_cycle(panel_dir, root, *, budget: int = 3, n_boot: int = 500) -> dict:
                   "independent_sessions": ric.get("independent_sessions"),
                   "mean_names_per_date": rep.get("mean_names_per_date"),
                   "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
-                  "top_minus_basket_net_annualised": (rep.get("annualised") or {}).get("top_minus_basket_net"),
+                  "round_trip_cost": COST, "cost_basis": "top_quintile_turnover_vs_gross_basket",
+                  "top_turnover_per_rebalance": rep.get("top_turnover_per_rebalance"),
+                  "top_minus_basket_net_annualised": (
+                      (rep.get("annualised") or {}).get("top_minus_basket_net")
+                      if rep.get("top_turnover_per_rebalance") is not None else None),
                   "counts": rep.get("counts")}
         result = _finite(result)
         registry.record_discovery_result(hid, result)
@@ -174,7 +179,7 @@ def run_search(panel_dir, root, *, budget: int = 160, generations: int = 3, seed
     """One bounded search (part A) and ONE counted test of its winner (part B), under LORD++."""
     from research import registry
     from research import scientific_memory as SM
-    from research.factor_eval import evaluate_factor
+    from research.factor_eval import evaluate_factor, forward_returns
     from research.knowledge_ledger import gate as G
     from research.native_discovery import search as SR
 
@@ -200,7 +205,10 @@ def run_search(panel_dir, root, *, budget: int = 160, generations: int = 3, seed
         report["result"] = f"gate: {decision.code}"
         return report
     lord = FDR.load(root / "lord.json")
-    window = {"stage": "DISCOVERY", "programme": SEARCH_PROGRAMME, "expr": str(expr), "gate": proposal.as_dict(),
+    direction = int(win["part_a_mean_ic"] > 0) - int(win["part_a_mean_ic"] < 0)
+    window = {"stage": "DISCOVERY", "programme": SEARCH_PROGRAMME,
+              "diagnostic": {"top_k": 5, "direction_from_search": direction,
+                             "full_round_trip_cost": COST, "authority": "none"}, "expr": str(expr), "gate": proposal.as_dict(),
               "search": {"evaluated": found["evaluated"], "seed": seed, "budget": budget, "part_a_end": SR.A_END,
                          "top": found["top"]},
               "test_window": [SR.B_START, DEV_END], "fdr": f"LORD++ alpha {lord.alpha}",
@@ -212,8 +220,13 @@ def run_search(panel_dir, root, *, budget: int = 160, generations: int = 3, seed
     feat = SR.evaluate(expr, SR.grammar_inputs(wide))
     factor = PR.to_long(feat)
     factor = factor[factor["date"] >= SR.B_START]
-    rep = evaluate_factor(factor, returns, HORIZON, eligible=PR.eligible(wide), n_boot=n_boot,
-                          reserve_boundary=RESERVE)
+    elig = PR.eligible(wide)
+    fwd = forward_returns(returns, HORIZON)
+    rep = evaluate_factor(factor, returns, HORIZON, eligible=elig, n_boot=n_boot,
+                          reserve_boundary=RESERVE, forward=fwd, round_trip_cost=COST)
+    dates = wide["ret"].index
+    diag = top_five(factor, elig, fwd, dates[dates >= SR.B_START], HORIZON, direction) if direction else {
+        "status": "NO_SEARCH_DIRECTION", "authority": "diagnostic_only"}
     ric = rep.get("rank_ic_overlap_robust") or {}
     pval = ric.get("p_two_sided")
     if pval is None:
@@ -225,7 +238,8 @@ def run_search(panel_dir, root, *, budget: int = 160, generations: int = 3, seed
                       "rank_ic_mean": ric.get("mean"), "rank_ic_se": ric.get("se"),
                       "independent_sessions": ric.get("independent_sessions"),
                       "first_date": rep.get("first_date"), "last_date": rep.get("last_date"),
-                      "part_a_mean_ic": win["part_a_mean_ic"], "search_evaluated": found["evaluated"]})
+                      "part_a_mean_ic": win["part_a_mean_ic"], "search_evaluated": found["evaluated"],
+                      "top5_diagnostic": diag})
     registry.record_discovery_result(hid, result)
     SM.record_belief(f"Expression {expr} ranks executable {HORIZON}-session forward returns ({SR.B_START}..{DEV_END})",
                      f"expr:{expr.key()}:h{HORIZON}", status=SM.WATCH, confidence="LOW", hypothesis_id=hid,

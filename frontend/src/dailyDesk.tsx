@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import './dailyDesk.css'
 import { fetchDailyDesk, type DailyDesk, type DailyDeskCard, type DailyDeskFnoRow } from './productApi'
+import { AdaptivePanel, AllocatorPanel, DataPanel, RiskPanel, ScorecardPanel } from './dailyDeskPanels'
 
 // The daily desk (Dec 2026 release): top five with lane labels, five decision states, lanes and the
 // top-five-versus-universe scorecard. A number appears only with its evidence quality.
@@ -54,6 +55,10 @@ function Card({ c }: { c: DailyDeskCard }) {
         <div><dt>Holding</dt><dd>{c.holding_period}</dd></div>
         <div><dt>Win probability</dt><dd data-testid={`desk-prob-${c.symbol}`}>{probabilityText(c.probability)}</dd></div>
         <div><dt>Net expectancy</dt><dd data-testid={`desk-exp-${c.symbol}`}>{c.expectancy?.available ? c.expectancy.text : 'insufficient evidence'}</dd></div>
+        {c.fill_probability?.available ? (
+          <div title={c.fill_probability.note}><dt>Chance the order fills</dt>
+            <dd data-testid={`desk-fill-${c.symbol}`}>{c.fill_probability.text} <small className="desk-muted">{c.fill_probability.quality}</small></dd></div>
+        ) : null}
       </dl>
       <p className="desk-line"><b>Why:</b> {c.rationale || '—'} <span className="desk-muted">{c.state_reason}</span></p>
       {c.invalidation ? <p className="desk-line"><b>Invalid if:</b> {c.invalidation}</p> : null}
@@ -98,6 +103,11 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
         <span className="desk-eyebrow">DAILY DESK{desk.session ? ` · session ${desk.session}` : ''} · LIVE TRADING {desk.live_trading}</span>
         <strong className="desk-state" data-testid="daily-desk-state">{dayHeadline(desk)}</strong>
         <p className="desk-text" data-testid="daily-desk-text">{desk.top_five?.text}</p>
+        {desk.top_five?.ranking && (desk.top_five.cards || []).length ? (
+          <p className="desk-note" data-testid="daily-desk-ranking">
+            Ordering: <span className="desk-strong">{desk.top_five.ranking}</span>{desk.top_five.shadow_only ? ` · ${desk.top_five.shadow_only} tracked in shadow only` : ''} · {desk.top_five.ranking_rule}
+          </p>
+        ) : null}
       </header>
 
       <div className="desk-lanes" data-testid="daily-desk-lanes">
@@ -143,6 +153,9 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
         </p>
       ) : null}
 
+      <AdaptivePanel desk={desk} />
+      <RiskPanel desk={desk} />
+
       <div className="desk-two">
         <div className="desk-box" data-testid="daily-desk-scorecard">
           <span className="desk-eyebrow">TOP FIVE VERSUS THE UNIVERSE · OBSERVED, FORWARD ONLY</span>
@@ -168,6 +181,8 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
           <p className="desk-line desk-muted" data-testid="daily-desk-learning"><b>{desk.learning_on_off?.status}</b> · {desk.learning_on_off?.text}</p>
         </div>
       </div>
+
+      <ScorecardPanel desk={desk} />
 
       <div className="desk-box" data-testid="daily-desk-strategies">
         <span className="desk-eyebrow">STRATEGIES · SOFTWARE FUNCTIONING IS NOT STATISTICAL PROOF</span>
@@ -197,6 +212,9 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
         ) : <p className="desk-note">{desk.context_factors?.text}</p>}
         <small className="desk-muted">{desk.context_factors?.note}</small>
       </div>
+
+      <DataPanel desk={desk} />
+      <AllocatorPanel desk={desk} />
 
       <div className="desk-box" data-testid="daily-desk-research">
         <span className="desk-eyebrow">OVERNIGHT RESEARCH · LEARNED AND REJECTED</span>

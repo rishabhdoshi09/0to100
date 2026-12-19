@@ -26,7 +26,7 @@ def candidate(symbol, contract):
     return {
         "symbol": symbol, "decision": "PAPER_OPTION_CANDIDATE",
         "setup": {"score": 82.0, "expected_move": {"holding_days": 2}},
-        "selected_contract": {
+        "selected_contract": {"strike": 100.0, 
             "symbol": contract, "option_type": "CE", "eligible": True,
             "lot_size": 25, "ask": 50.0, "score": 85.0,
             "trade_plan": {"entry": 50.0, "stop": 40.0, "target": 70.0},
