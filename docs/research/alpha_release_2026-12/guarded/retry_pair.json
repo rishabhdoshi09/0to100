@@ -1,0 +1,167 @@
+[
+ {
+  "scenario": "bear",
+  "seed": 2,
+  "faults_injected": true,
+  "unseen": false,
+  "note": "falling market, planted signal on",
+  "sessions": 100,
+  "frozen": 99,
+  "settled": 89,
+  "entries": 37,
+  "refused_by_limits": 25,
+  "refusal_reasons": {
+   "already open for this strategy": 23,
+   "SECTOR_CAP": 2
+  },
+  "closed_trades": 37,
+  "open_at_end": 0,
+  "paper_pnl_pct": -4.996,
+  "max_drawdown_pct": 5.433,
+  "r_per_slot": {
+   "benchmark": -0.12063422941304923,
+   "adaptive": -0.09686213929466815,
+   "lane": -0.08935243979226466,
+   "equal_weight": -0.0910088126275909
+  },
+  "final_state": "REDUCE",
+  "stopped_working": 11,
+  "faults": [
+   {
+    "session": "2032-03-03",
+    "fault": "torn_state_file",
+    "handled": true,
+    "how": "state reloaded from the previous save; at most one session of learning repeated"
+   },
+   {
+    "session": "2032-03-17",
+    "fault": "duplicate_delivery",
+    "handled": true,
+    "how": "second freeze and second settlement were no-ops"
+   },
+   {
+    "session": "2032-03-31",
+    "fault": "hollow_scan",
+    "handled": true,
+    "state": "SAFETY_STOP",
+    "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+   },
+   {
+    "session": "2032-04-14",
+    "fault": "price_store_down",
+    "handled": true,
+    "state": "SAFETY_STOP",
+    "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+   },
+   {
+    "session": "2032-04-28",
+    "fault": "missed_session",
+    "handled": true,
+    "how": "no scan ran; no orders next day; later sessions unaffected"
+   },
+   {
+    "session": "2032-05-12",
+    "fault": "stale_scan_replayed",
+    "handled": true,
+    "how": "the earlier session stayed frozen; nothing was re-ranked"
+   },
+   {
+    "session": "2032-05-26",
+    "fault": "corrupt_bar_at_mark",
+    "handled": true,
+    "how": "no position was open; nothing to corrupt"
+   },
+   {
+    "session": "2032-06-09",
+    "fault": "process_restart",
+    "handled": true,
+    "how": "book restored from its snapshot with the same equity and open positions; learning state reloaded from disk"
+   }
+  ],
+  "violations": [],
+  "_pnl": -499610.4059856267
+ },
+ {
+  "scenario": "fake_breakouts",
+  "seed": 1,
+  "faults_injected": true,
+  "unseen": false,
+  "note": "breakouts on volume that reverse",
+  "sessions": 100,
+  "frozen": 99,
+  "settled": 89,
+  "entries": 75,
+  "refused_by_limits": 52,
+  "refusal_reasons": {
+   "already open for this strategy": 39,
+   "SECTOR_CAP": 10,
+   "total open risk cap (5%) reached": 3
+  },
+  "closed_trades": 75,
+  "open_at_end": 0,
+  "paper_pnl_pct": -7.182,
+  "max_drawdown_pct": 8.059,
+  "r_per_slot": {
+   "benchmark": -0.07339312347406501,
+   "adaptive": -0.09185582595528793,
+   "lane": -0.06318534593517235,
+   "equal_weight": -0.07277534213412162
+  },
+  "final_state": "REDUCE",
+  "stopped_working": 12,
+  "faults": [
+   {
+    "session": "2032-03-03",
+    "fault": "torn_state_file",
+    "handled": true,
+    "how": "state reloaded from the previous save; at most one session of learning repeated"
+   },
+   {
+    "session": "2032-03-17",
+    "fault": "duplicate_delivery",
+    "handled": true,
+    "how": "second freeze and second settlement were no-ops"
+   },
+   {
+    "session": "2032-03-31",
+    "fault": "hollow_scan",
+    "handled": true,
+    "state": "SAFETY_STOP",
+    "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+   },
+   {
+    "session": "2032-04-14",
+    "fault": "price_store_down",
+    "handled": true,
+    "state": "SAFETY_STOP",
+    "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+   },
+   {
+    "session": "2032-04-28",
+    "fault": "missed_session",
+    "handled": true,
+    "how": "no scan ran; no orders next day; later sessions unaffected"
+   },
+   {
+    "session": "2032-05-12",
+    "fault": "stale_scan_replayed",
+    "handled": true,
+    "how": "the earlier session stayed frozen; nothing was re-ranked"
+   },
+   {
+    "session": "2032-05-26",
+    "fault": "corrupt_bar_at_mark",
+    "handled": true,
+    "how": "no position was open; nothing to corrupt"
+   },
+   {
+    "session": "2032-06-09",
+    "fault": "process_restart",
+    "handled": true,
+    "how": "book restored from its snapshot with the same equity and open positions; learning state reloaded from disk"
+   }
+  ],
+  "violations": [],
+  "_pnl": -718213.9165398831
+ }
+]

@@ -113,6 +113,24 @@ def load_book(path: Path | None = None) -> dict[str, Any]:
     return book
 
 
+def checked_open_risk(pos: Mapping[str, Any]) -> float:
+    """Validate the capital-backed record only on admission, never on the exit path."""
+    from product.book_risk import future_notional, _positive
+    notional = future_notional(pos)
+    quantity = _positive(pos.get("quantity"))
+    price = _positive(pos.get("entry_price"))
+    if not quantity.is_integer() or not math.isclose(quantity * price, notional, abs_tol=.011):
+        raise ValueError("FNO_NOTIONAL_UNKNOWN")
+    if pos.get("margin_status") == "UNVERIFIED":
+        raise ValueError("FNO_MARGIN_UNKNOWN")
+    _positive(pos.get("margin_current", pos.get("margin")))
+    risk = _positive(pos.get("risk_rupees"))
+    stop = _positive(pos.get("stop_price"))
+    if risk + .011 < abs(price - stop) * quantity:
+        raise ValueError("FNO_RISK_UNKNOWN")
+    return risk
+
+
 def exposure(path: Path | None = None) -> dict[str, float]:
     """Capital-backed futures exposure: notional, margin in use and open mark-to-market loss. Shadow excluded."""
     opens = load_book(path)["open"]
@@ -131,10 +149,9 @@ def _save(book: Mapping[str, Any], path: Path | None) -> None:
 
 def open_risk_rows(path: Path | None = None) -> list[dict[str, Any]]:
     """Open futures exposure in the account-risk row shape. A corrupt book raises (unknown is not zero)."""
-    from product.book_risk import future_notional
     opens = load_book(path)["open"]
     for p in opens:
-        future_notional(p)
+        checked_open_risk(p)
     return [{"symbol": p["underlying"], "qty": int(p["quantity"]), "entry": _f(p["entry_price"]),
              "stop": _f(p["stop_price"]), "book": "FNO_FUTURES", "risk_rupees": _f(p["risk_rupees"])}
             for p in opens]
@@ -172,13 +189,14 @@ def open_position(*, underlying: str, contract: Mapping[str, Any], quote: Mappin
     book = load_book(path)
     opens = book["shadow_open"] if shadow else book["open"]
     if not shadow:
-        from product.book_risk import future_notional
         try:
             if (isinstance(other_fno_notional, bool) or not math.isfinite(other_fno_notional)
                     or other_fno_notional < 0 or not math.isfinite(capital) or capital <= 0):
                 raise ValueError("FNO_NOTIONAL_UNKNOWN")
+            if isinstance(other_open_risk, bool) or not math.isfinite(other_open_risk) or other_open_risk < 0:
+                return None, "FNO_RISK_UNKNOWN"
             for p in opens:
-                future_notional(p)
+                checked_open_risk(p)
         except (ValueError, TypeError, ArithmeticError):
             return None, "FNO_NOTIONAL_UNKNOWN"
     if any(p["underlying"] == underlying for p in opens):
@@ -273,9 +291,10 @@ def manage(quotes: Mapping[str, Mapping[str, Any]], *, now: datetime, eod_exit: 
             buy, sell = (pos["entry_price"] * qty, px * qty) if long else (px * qty, pos["entry_price"] * qty)
             costs = futures_costs(buy, sell)
             gross = sell - buy
+            basis = _f(pos.get("stop_risk_rupees")) or _f(pos.get("risk_rupees"))
             closed.append({**pos, "exit_price": px, "exit_reason": reason, "settled_at": now.isoformat(),
                            "gross_pnl": round(gross, 2), "costs": costs, "net_pnl": round(gross - costs, 2),
-                           "realized_R": round((gross - costs) / (pos.get("stop_risk_rupees") or pos["risk_rupees"]), 3),
+                           "realized_R": round((gross - costs) / basis, 3) if basis > 0 else None,
                            "gapped_through_stop": bool(hit_stop and (px < pos["stop_price"] if long else px > pos["stop_price"])),
                            "cost_schedule": COST_SCHEDULE, "settled": True})
         if closed:

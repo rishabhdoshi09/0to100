@@ -144,7 +144,14 @@ class AdaptiveRanker:
             w *= 0.5
         brank = _rank01(bench) if len(bench) > 1 else np.zeros(len(bench))
         final = brank if adaptive is None else (1 - w) * brank + w * _rank01(adaptive)
-        order = np.argsort(-final, kind="mergesort")
+        # Ascending ordinal ranks reverse equal scores when sorted descending.
+        # Zero influence must preserve the fixed rule including its tie order.
+        if w == 0:
+            order = np.argsort(-bench, kind="mergesort")
+            final = np.empty(len(order), dtype=float)
+            final[order] = np.linspace(1., 0., len(order)) if len(order) > 1 else 0.
+        else:
+            order = np.argsort(-final, kind="mergesort")
         crowded = False
         if clusters is not None and len(order) > self.cfg.top:
             order, crowded = _spread(order, clusters, self.cfg.top)

@@ -631,13 +631,13 @@ def _run_fo_paper_cycle_locked(
         blockers = ["FNO_EXPIRED_POSITION_UNSETTLED"] if expired_unsettled else []
         # Only assess exposure after exits. A legacy position is retained,
         # may be marked and closed, and cannot create new risk capacity.
-        from product.book_risk import option_notional, future_notional
-        from product.fo_futures_paper import load_book as _load_futures_book
+        from product.book_risk import option_notional
+        from product.fo_futures_paper import checked_open_risk, load_book as _load_futures_book
         try:
             for pos in book.open.values():
                 option_notional(pos)
             for future in _load_futures_book()["open"]:
-                future_notional(future)
+                checked_open_risk(future)
         except Exception:
             blockers.append("FNO_NOTIONAL_UNKNOWN")
             allow_new_entries = False
@@ -679,7 +679,14 @@ def _run_fo_paper_cycle_locked(
             account_lock.enter_context(account_mutation_lock())
             try:
                 equity_rows = equity_open_rows()
-                book.external_open_risk = sum(_row_risk(r) for r in equity_rows)
+                # equity_open_rows explicitly excludes futures. Use the same
+                # locked snapshot for the risk budget and both notional caps.
+                try:
+                    held_futures = list(_load_futures_book()["open"])
+                    futures_risk = sum(checked_open_risk(f) for f in held_futures)
+                except Exception as exc:
+                    raise AccountRiskUnreadable("Unresolved futures exposure") from exc
+                book.external_open_risk = sum(_row_risk(r) for r in equity_rows) + futures_risk
                 book.account_capital = _capital()
                 # Account-wide slots and underlyings (QT-B03), read under the lock.
                 book.external_positions = len(equity_rows)
@@ -758,12 +765,15 @@ def _run_fo_paper_cycle_locked(
                                             "entry_underlying_spot": (setup.get("underlying_trade_plan") or {}).get("entry")}),
                         lot_size=lot_size, capital=float(getattr(book, "account_capital", 0.0) or capital),
                         option_positions=list(book.open.values()),
-                        futures_positions=list(_load_futures_book()["open"]),
+                        futures_positions=held_futures,
                     )
                 except Exception:
                     notional_lots, notional_reason = 0, "FNO_NOTIONAL_UNKNOWN"
                 if notional_lots < 1:
                     skipped.append({"symbol": underlying, "reason": notional_reason})
+                    continue
+                if book.external_open_risk >= min(book.account_capital, capital) * book.max_total_risk_pct:
+                    skipped.append({"symbol": underlying, "reason": "ACCOUNT_OPEN_RISK_LIMIT"})
                     continue
                 # F&O entries are exploration-lane trades: they draw on the same
                 # daily exploration cap as equities (reserved under the account lock).

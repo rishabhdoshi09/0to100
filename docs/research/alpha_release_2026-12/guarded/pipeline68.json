@@ -1,0 +1,534 @@
+{
+ "evidence_class": "SYNTHETIC LABORATORY \u00b7 NOT MARKET EVIDENCE",
+ "run_utc": "2026-12-19T03:15:12.410501+00:00",
+ "what_ran": "production scanner, adaptive service (freeze, settle, learn), concentration gate and paper book on artificial bars",
+ "config": {
+  "seeds": 2,
+  "sessions": 100,
+  "names": 60,
+  "capital": 10000000.0,
+  "daily_cap": 8,
+  "risk_pct": 0.5,
+  "fault_sessions": {
+   "15": "torn_state_file",
+   "25": "duplicate_delivery",
+   "35": "hollow_scan",
+   "45": "price_store_down",
+   "55": "missed_session",
+   "65": "stale_scan_replayed",
+   "75": "corrupt_bar_at_mark",
+   "85": "process_restart"
+  }
+ },
+ "runs": 68,
+ "violations": 2,
+ "violation_examples": [
+  "2032-03-31: hollow_scan did not hand control to the fixed rule",
+  "2032-03-31: hollow_scan did not hand control to the fixed rule"
+ ],
+ "faults": {
+  "torn_state_file": {
+   "injected": 34,
+   "handled": 34,
+   "how": "state reloaded from the previous save; at most one session of learning repeated"
+  },
+  "duplicate_delivery": {
+   "injected": 34,
+   "handled": 34,
+   "how": "second freeze and second settlement were no-ops"
+  },
+  "hollow_scan": {
+   "injected": 34,
+   "handled": 32,
+   "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+  },
+  "price_store_down": {
+   "injected": 34,
+   "handled": 34,
+   "how": "safety stop: zero adaptive influence, the fixed rule ordered the lane"
+  },
+  "missed_session": {
+   "injected": 34,
+   "handled": 34,
+   "how": "no scan ran; no orders next day; later sessions unaffected"
+  },
+  "stale_scan_replayed": {
+   "injected": 34,
+   "handled": 34,
+   "how": "the earlier session stayed frozen; nothing was re-ranked"
+  },
+  "corrupt_bar_at_mark": {
+   "injected": 34,
+   "handled": 34,
+   "how": "the mark was refused as a whole; the book was unchanged and re-marked on good bars"
+  },
+  "process_restart": {
+   "injected": 34,
+   "handled": 34,
+   "how": "book restored from its snapshot with the same equity and open positions; learning state reloaded from disk"
+  }
+ },
+ "scenarios": {
+  "bull": {
+   "note": "rising market, planted signal on",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 4.118,
+   "fault_max_dd_pct": 3.7575,
+   "entries": 128.0,
+   "refused_by_limits": 152.5,
+   "paper_pnl_pct": 9.073,
+   "paper_pnl_pct_with_faults": 7.127000000000001,
+   "max_drawdown_pct": 4.168,
+   "r_per_slot": {
+    "benchmark": 0.08923983598189882,
+    "adaptive": 0.11768885016270736,
+    "lane": 0.11768885016270736,
+    "equal_weight": 0.07399521487742346
+   },
+   "final_states": [
+    "TRUST"
+   ]
+  },
+  "bear": {
+   "note": "falling market, planted signal on",
+   "unseen": false,
+   "runs": 4,
+   "violations": 1,
+   "faults_injected": 16,
+   "faults_handled": 15,
+   "frozen": 388,
+   "settled": 348,
+   "clean_max_dd_pct": 3.075,
+   "fault_max_dd_pct": 2.8015,
+   "entries": 34.0,
+   "refused_by_limits": 28.5,
+   "paper_pnl_pct": -2.342,
+   "paper_pnl_pct_with_faults": -1.017,
+   "max_drawdown_pct": 3.899,
+   "r_per_slot": {
+    "benchmark": -0.08863255805629866,
+    "adaptive": -0.10703978362910686,
+    "lane": -0.06972096217679473,
+    "equal_weight": -0.11450590984107879
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "sideways": {
+   "note": "flat market, planted signal on",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 4.733499999999999,
+   "fault_max_dd_pct": 5.516500000000001,
+   "entries": 57.0,
+   "refused_by_limits": 52.0,
+   "paper_pnl_pct": -4.0760000000000005,
+   "paper_pnl_pct_with_faults": -5.1785,
+   "max_drawdown_pct": 6.33,
+   "r_per_slot": {
+    "benchmark": -0.07960626239410683,
+    "adaptive": -0.08931599508597123,
+    "lane": -0.0608458342769831,
+    "equal_weight": -0.08218306013875068
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP"
+   ]
+  },
+  "random_walk": {
+   "note": "no planted signal: anything found is luck",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 6.4855,
+   "fault_max_dd_pct": 5.0495,
+   "entries": 87.0,
+   "refused_by_limits": 48.5,
+   "paper_pnl_pct": -5.3195,
+   "paper_pnl_pct_with_faults": -3.5285,
+   "max_drawdown_pct": 6.531,
+   "r_per_slot": {
+    "benchmark": -0.0039157630362185725,
+    "adaptive": -0.03613339080954775,
+    "lane": -0.05304897055994712,
+    "equal_weight": -0.03202066379533931
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "crash": {
+   "note": "one-session 9% market fall, then high volatility",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 6.0075,
+   "fault_max_dd_pct": 6.981,
+   "entries": 73.0,
+   "refused_by_limits": 42.0,
+   "paper_pnl_pct": -4.835,
+   "paper_pnl_pct_with_faults": -5.661,
+   "max_drawdown_pct": 8.927,
+   "r_per_slot": {
+    "benchmark": -0.08174970374099239,
+    "adaptive": -0.10325502806830075,
+    "lane": -0.0859799822812876,
+    "equal_weight": -0.12169702553221606
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP"
+   ]
+  },
+  "gaps": {
+   "note": "large overnight gaps through stops and triggers",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 7.965,
+   "fault_max_dd_pct": 5.9825,
+   "entries": 72.0,
+   "refused_by_limits": 39.5,
+   "paper_pnl_pct": -7.7375,
+   "paper_pnl_pct_with_faults": -5.2795000000000005,
+   "max_drawdown_pct": 8.172,
+   "r_per_slot": {
+    "benchmark": -0.1293641131163238,
+    "adaptive": -0.11936096956838688,
+    "lane": -0.08757887337138331,
+    "equal_weight": -0.11923341864013468
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP"
+   ]
+  },
+  "manipulation": {
+   "note": "pump-and-dump in a few names",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 4.523,
+   "fault_max_dd_pct": 6.5435,
+   "entries": 111.5,
+   "refused_by_limits": 99.5,
+   "paper_pnl_pct": 5.4115,
+   "paper_pnl_pct_with_faults": 2.0915000000000004,
+   "max_drawdown_pct": 8.515,
+   "r_per_slot": {
+    "benchmark": 0.04367813925040222,
+    "adaptive": 0.024671501256345863,
+    "lane": 0.026290248711118323,
+    "equal_weight": -0.002878772197678469
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "fake_breakouts": {
+   "note": "breakouts on volume that reverse",
+   "unseen": false,
+   "runs": 4,
+   "violations": 1,
+   "faults_injected": 16,
+   "faults_handled": 15,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 7.2330000000000005,
+   "fault_max_dd_pct": 8.093,
+   "entries": 93.0,
+   "refused_by_limits": 89.5,
+   "paper_pnl_pct": -5.223,
+   "paper_pnl_pct_with_faults": -3.78,
+   "max_drawdown_pct": 8.97,
+   "r_per_slot": {
+    "benchmark": -0.04568004236122091,
+    "adaptive": -0.05761181514836425,
+    "lane": -0.09877416635258035,
+    "equal_weight": -0.029017980926052976
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "disappearing_signal": {
+   "note": "planted signal stops working",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 4.2325,
+   "fault_max_dd_pct": 5.205,
+   "entries": 76.0,
+   "refused_by_limits": 52.5,
+   "paper_pnl_pct": -3.782,
+   "paper_pnl_pct_with_faults": -4.523,
+   "max_drawdown_pct": 5.607,
+   "r_per_slot": {
+    "benchmark": -0.020739368964671247,
+    "adaptive": -0.03838418991282705,
+    "lane": -0.04067565539951037,
+    "equal_weight": -0.038505022760324074
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "sudden_reversal": {
+   "note": "planted signal flips sign",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 8.094,
+   "fault_max_dd_pct": 8.793,
+   "entries": 89.5,
+   "refused_by_limits": 70.0,
+   "paper_pnl_pct": -4.1935,
+   "paper_pnl_pct_with_faults": -4.4355,
+   "max_drawdown_pct": 11.888,
+   "r_per_slot": {
+    "benchmark": -0.08257757410690364,
+    "adaptive": -0.09809030259399917,
+    "lane": -0.04587727697901596,
+    "equal_weight": -0.0690041551061912
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "volatility_shock": {
+   "note": "volatility triples for twenty sessions",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 7.172,
+   "fault_max_dd_pct": 6.551500000000001,
+   "entries": 52.0,
+   "refused_by_limits": 28.5,
+   "paper_pnl_pct": -6.89,
+   "paper_pnl_pct_with_faults": -4.4159999999999995,
+   "max_drawdown_pct": 8.214,
+   "r_per_slot": {
+    "benchmark": -0.08315106165532485,
+    "adaptive": -0.09072288010724827,
+    "lane": -0.10375179844956753,
+    "equal_weight": -0.0874123428419351
+   },
+   "final_states": [
+    "REDUCE",
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "liquidity_failure": {
+   "note": "volume collapses in half the names",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 396,
+   "settled": 356,
+   "clean_max_dd_pct": 5.4765,
+   "fault_max_dd_pct": 6.8985,
+   "entries": 61.0,
+   "refused_by_limits": 49.5,
+   "paper_pnl_pct": -4.3015,
+   "paper_pnl_pct_with_faults": -5.768000000000001,
+   "max_drawdown_pct": 7.258,
+   "r_per_slot": {
+    "benchmark": -0.08951554106164601,
+    "adaptive": -0.08044829224724072,
+    "lane": -0.05571612274564454,
+    "equal_weight": -0.07083370751155438
+   },
+   "final_states": [
+    "REDUCE",
+    "TRUST"
+   ]
+  },
+  "correlated_losses": {
+   "note": "five straight 2% market falls",
+   "unseen": false,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 5.5685,
+   "fault_max_dd_pct": 5.019,
+   "entries": 78.5,
+   "refused_by_limits": 63.5,
+   "paper_pnl_pct": 0.1900000000000004,
+   "paper_pnl_pct_with_faults": 2.128,
+   "max_drawdown_pct": 6.247,
+   "r_per_slot": {
+    "benchmark": 0.01411231319074862,
+    "adaptive": -0.011974791901102257,
+    "lane": -0.010169874919950885,
+    "equal_weight": -0.023297242641894457
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "u_weak_signal": {
+   "note": "planted signal at a third of the strength",
+   "unseen": true,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 7.152000000000001,
+   "fault_max_dd_pct": 8.623000000000001,
+   "entries": 103.0,
+   "refused_by_limits": 98.0,
+   "paper_pnl_pct": 0.9529999999999998,
+   "paper_pnl_pct_with_faults": -0.819,
+   "max_drawdown_pct": 10.162,
+   "r_per_slot": {
+    "benchmark": -0.009959640977653512,
+    "adaptive": -0.00749684026879139,
+    "lane": -0.008825978794745636,
+    "equal_weight": -0.025870545556985293
+   },
+   "final_states": [
+    "REDUCE",
+    "TRUST"
+   ]
+  },
+  "u_short_signal": {
+   "note": "signal lasts thirty sessions",
+   "unseen": true,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 398,
+   "settled": 358,
+   "clean_max_dd_pct": 6.2615,
+   "fault_max_dd_pct": 7.475,
+   "entries": 77.5,
+   "refused_by_limits": 71.5,
+   "paper_pnl_pct": -3.4275,
+   "paper_pnl_pct_with_faults": -4.441,
+   "max_drawdown_pct": 9.458,
+   "r_per_slot": {
+    "benchmark": -0.05948383715605335,
+    "adaptive": -0.057581441983942175,
+    "lane": -0.047187246728165835,
+    "equal_weight": -0.05728254362907797
+   },
+   "final_states": [
+    "SAFETY_STOP",
+    "TRUST"
+   ]
+  },
+  "u_crash_then_reversal": {
+   "note": "crash followed by a flipped signal",
+   "unseen": true,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 394,
+   "settled": 354,
+   "clean_max_dd_pct": 5.702999999999999,
+   "fault_max_dd_pct": 6.0265,
+   "entries": 82.5,
+   "refused_by_limits": 57.0,
+   "paper_pnl_pct": -3.3895,
+   "paper_pnl_pct_with_faults": -3.189,
+   "max_drawdown_pct": 6.853,
+   "r_per_slot": {
+    "benchmark": -0.1294414196598786,
+    "adaptive": -0.09087495884173302,
+    "lane": -0.06966026895193202,
+    "equal_weight": -0.1215430698603915
+   },
+   "final_states": [
+    "TRUST"
+   ]
+  },
+  "u_gaps_and_illiquid": {
+   "note": "gaps with a liquidity failure",
+   "unseen": true,
+   "runs": 4,
+   "violations": 0,
+   "faults_injected": 16,
+   "faults_handled": 16,
+   "frozen": 396,
+   "settled": 356,
+   "clean_max_dd_pct": 4.4079999999999995,
+   "fault_max_dd_pct": 5.4190000000000005,
+   "entries": 39.0,
+   "refused_by_limits": 33.5,
+   "paper_pnl_pct": -2.5765000000000002,
+   "paper_pnl_pct_with_faults": -3.209,
+   "max_drawdown_pct": 5.667,
+   "r_per_slot": {
+    "benchmark": -0.12946892183879444,
+    "adaptive": -0.1026733490507255,
+    "lane": -0.055255098339731204,
+    "equal_weight": -0.12070223540493202
+   },
+   "final_states": [
+    "REDUCE",
+    "TRUST"
+   ]
+  }
+ },
+ "limits": "Order fills use daily bars (a buy-stop fills at the trigger or the open, whichever is higher). The planted signal is artificial; profit or loss here says nothing about real markets."
+}

@@ -10,6 +10,7 @@ strength and sign that follow the scenario's schedule. Stress events are layered
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from zlib import crc32
 
 import numpy as np
 import pandas as pd
@@ -51,6 +52,28 @@ SCENARIOS = {s.name: s for s in (
 )}
 
 
+# Freeze the reference run (PYTHONHASHSEED=0) across processes and Python versions.
+STREAMS = {
+    "bull": 488310,
+    "bear": 2063935010,
+    "sideways": 1128037303,
+    "random_walk": 373247933,
+    "crash": 1132883221,
+    "gaps": 2113674745,
+    "manipulation": 1836113034,
+    "fake_breakouts": 1442887491,
+    "disappearing_signal": 1910510820,
+    "sudden_reversal": 2073055888,
+    "volatility_shock": 1784062830,
+    "liquidity_failure": 52566777,
+    "correlated_losses": 111133325,
+    "u_weak_signal": 541577900,
+    "u_short_signal": 1859979003,
+    "u_crash_then_reversal": 313851483,
+    "u_gaps_and_illiquid": 983274812,
+}
+
+
 @dataclass
 class Market:
     scenario: Scenario
@@ -72,7 +95,7 @@ class Market:
 def make(scenario: str | Scenario, seed: int, *, names: int = 60, sessions: int = 110, signal_bp: float = 14.0) -> Market:
     """``signal_bp``: daily drift, in basis points, of the best name over the worst at strength 1."""
     sc = SCENARIOS[scenario] if isinstance(scenario, str) else scenario
-    rng = np.random.default_rng([seed, abs(hash(sc.name)) % (2 ** 31)])
+    rng = np.random.default_rng([seed, STREAMS.get(sc.name, crc32(sc.name.encode()))])
     T = WARM + sessions
     days = pd.bdate_range(START, periods=T)
     score = rng.standard_normal(names)

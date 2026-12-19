@@ -49,7 +49,7 @@ The original builder describes momentum 12–1, a 1.5× stop distance and a ten-
 
 Recovery requires 20-session expected top-five performance to reach half the planted ideal within the segment. The adaptive arm detected 184 of 570 changes explicitly. It detected all 30 sudden reversals at median 22 sessions and recovered at median 37 sessions, p90 57. Its first ten sessions after those reversals still averaged −0.167R per slot. Transition loss compares up to 60 sessions with a learner given the true break. Null tests use one terminal one-sided 5% HAC screen versus the cohort. This is a false-positive frequency for a screen, not a discovery rate across the alpha search. Drawdown actually worsened on the two random markets from 18.79R to 19.84R. No production claim follows.
 
-Reproduce only when needed with `OPENBLAS_NUM_THREADS=1 python3 -c 'from research.synth_lab.adaptation import measure; import json; print(json.dumps(measure(seeds=range(400,430),workers=3),indent=1))'`. The separate 68-run scanner integration batch is in progress. The discarded initial run lacked scanner dates. A guard now rejects undated and empty runs.
+Reproduce only when needed with `OPENBLAS_NUM_THREADS=1 python3 -c 'from research.synth_lab.adaptation import measure; import json; print(json.dumps(measure(seeds=range(400,430),workers=3),indent=1))'`. The separate scanner batch finished. See the results below. The discarded initial run lacked scanner dates. A guard now rejects undated and empty runs.
 
 ## Data and release handoff
 
@@ -62,3 +62,18 @@ The Git snapshot omits seed_state.json, fill_model.json, lead_ALR-L1.json and th
 5. Check EQ delivery against volume and dated references, FII/DII cash against buys less sells, and participant OI by client and session. Participant data is market-wide. Contract-level OI still requires a separate approved source. Validate completeness, point-in-time availability, publication lags, identity and revisions before releasing any quarantined dataset. No automatic strategy activation. Keep the reserved window excluded.
 
 Remote real-data acceptance was blocked by the source permission gate. Preserve it. Broker, physical Mac, Telegram and Emergent runtime remain unverified here.
+
+## Completed scanner batch and corrected fallback
+
+The [original 68 simulations](guarded/pipeline68.json) used 17 scenarios, two seeds, with and without faults, 100 sessions each. Of 6,800 scheduled sessions, 34 were deliberately missed, 6,766 scanned, 6,748 froze and 6,068 settled. The mean of run maximum percentage drawdowns was 5.78% clean and 6.16% under faults. The harness reported 270/272 handled events, including possible no-op corrupt bars when no position was open. This measures the scanner, adaptive service and paper book on artificial daily bars in a cold start. No broker, live Telegram or physical storage outage was tested.
+
+Two hollow scans correctly stopped the learner but reversed ties when converting ascending ordinal ranks to descending scores. Fake breakouts reversed fourth and fifth. Bear switched the fifth name. The [preserved score vectors](guarded/tie_recheck.json) reproduce both. Across all 3,421 frozen zero-influence decisions, there were 93 full-order mismatches including 15 top-five ordering errors. The corrected ranker matched all 3,421 stored benchmark orders in an isolated zero-weight recheck. Trade-page suspensions and other limits remain separate.
+
+The [two additional 100-session runs](guarded/retry_pair.json) covered bear seed 2 and fake breakouts seed 1 with fault injection. Each settled 89 cohorts and passed 8/8 checks. These paths differ from the originals because the original generator salted scenario names per interpreter. The reference stream numbers from the retries are now fixed in market.py. The entire initial batch was not repeated. No result was pooled with market evidence.
+
+## Release gates and resume point
+
+- Unknown option or futures notional blocks new exposure. Futures planned loss is included in the locked option budget. Missing margin, inconsistent size and invalid loss estimates block admissions. Closing and reconciliation remain available. No limits were relaxed.
+- 72 focused checks passed. The wider local subset had 261 passes and five failures, four missing-artifact failures and one missing Streamlit import. The two later order and stream regression tests passed independently. Counts overlap.
+- GitHub at 32fb2c01 passed 11/12 canonical groups, including the full money path and broker files. Product acceptance, UI, host migration, advisory and FinTel passed. The missing private originals failed four adaptive tests and the real-data source gate refused access. This precedes the final mixed-book and tie corrections. Check GitHub Actions on the final commit before release.
+- Resume from the original private workspace with the model and report archive plus the offline aggregate reconciliation above. Do not recreate the registration, repeat the search, substitute synthetic training state or access the holdout. Rerun affected checks after restoring the originals, verify source permission independently, then complete Mac, broker and messaging verification before deployment. The existing live lock remains in force.

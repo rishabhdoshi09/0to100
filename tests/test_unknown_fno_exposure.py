@@ -74,3 +74,30 @@ def test_malformed_future_cannot_finance_another_entry_but_can_exit(tmp_path):
     assert _open(tmp_path, underlying="BANKNIFTY") == (None, "FNO_NOTIONAL_UNKNOWN")
     assert futures.manage({pos["symbol"]: _quote(pos["stop_price"] - 1, pos["stop_price"] + .5)}, now=NOW, path=path)
     assert not futures.load_book(path)["open"]
+
+
+@pytest.mark.parametrize("field", ["risk_rupees", "margin_current", "notional"])
+def test_incomplete_futures_risk_rejects_entries_preserving_exit(tmp_path, field):
+    pos, _ = _open(tmp_path)
+    path = tmp_path / "fut.json"
+    book = futures.load_book(path)
+    book["open"][0][field] = None
+    futures._save(book, path)
+    with pytest.raises(ValueError):
+        futures.open_risk_rows(path)
+    assert _open(tmp_path, underlying="BANKNIFTY")[0] is None
+    assert futures.manage({pos["symbol"]: _quote(pos["stop_price"] - 1, pos["stop_price"] + .5)}, now=NOW, path=path)
+
+
+def test_future_risk_consumes_options_budget(tmp_path, monkeypatch):
+    from risk import portfolio_risk as pr
+    pos, _ = _open(tmp_path)
+    monkeypatch.setattr(pr, "_capital", lambda: 10_000_000)
+    monkeypatch.setattr(pr, "equity_open_rows", lambda: [{"symbol": "X", "qty": 10000, "entry": 100., "stop": 51.}])
+    monkeypatch.setattr(futures, "load_book", lambda: {"open": [pos]})
+    monkeypatch.setattr("product.fo_paper_runtime._reserve_exploration_slot", lambda *a: pytest.fail("slot spent"))
+    with FoPaperStore(tmp_path / "book.db") as store:
+        result = run_fo_paper_cycle({"available": True, "candidates": [candidate("BANKNIFTY","BANKNIFTYCE")]},
+                                    client=Quotes(), now_ist=NOW, allow_new_entries=True, store=store, capital=10_000_000)
+        assert result["opened_count"] == 0
+        assert "ACCOUNT_OPEN_RISK_LIMIT" in str(result)
