@@ -171,6 +171,34 @@ def detect_macro_themes(articles: list[dict]) -> list[dict]:
     return sorted(out, key=lambda x: x["count"], reverse=True)
 
 
+def usable_articles(articles: list[dict] | None, *, now=None, max_age_hours: float = 24.0) -> list[dict]:
+    """Timestamp-validated, de-duplicated articles (20 Dec 2026).
+
+    An article counts only with a parseable ``published_at`` that is neither in the future (beyond 10 minutes of
+    clock skew) nor older than ``max_age_hours``; syndicated copies (same normalised headline) count once, so one
+    story cannot corroborate itself into a market driver."""
+    from datetime import datetime, timedelta, timezone
+    import re
+    now = now or datetime.now(timezone.utc)
+    seen, out = set(), []
+    for a in articles or []:
+        try:
+            ts = datetime.fromisoformat(str(a.get("published_at") or "").replace("Z", "+00:00"))
+        except ValueError:
+            continue
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        if ts > now + timedelta(minutes=10) or ts < now - timedelta(hours=max_age_hours):
+            continue
+        key = re.sub(r"[^a-z0-9 ]", "", str(a.get("headline") or "").lower())
+        key = " ".join(key.split())
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(a)
+    return out
+
+
 def macro_pulse(articles: list[dict]) -> dict:
     """One market-mood read from the news stream.
 
@@ -180,10 +208,16 @@ def macro_pulse(articles: list[dict]) -> dict:
       risk_off— True when the Brain should lean careful (demote-only caution)
       themes  — the corroborated drivers (from detect_macro_themes)
       note    — plain-English one-liner for the Pulse / Brain hero."""
-    themes = detect_macro_themes(articles)
+    usable = usable_articles(articles)
+    if not usable:
+        # Missing news is UNAVAILABLE, never a neutral read (owner directive 20 Dec 2026): news_web stays
+        # refused until its permission is verified, so an empty stream means "we cannot see", not "calm".
+        return {"mood": "UNAVAILABLE", "heat": None, "risk_off": False, "available": False, "themes": [],
+                "note": "News UNAVAILABLE: no permitted, timestamped articles. This is not a neutral read."}
+    themes = detect_macro_themes(usable)
     if not themes:
-        return {"mood": "NEUTRAL", "heat": 0, "risk_off": False,
-                "themes": [], "note": "News-driven macro risk abhi shaant."}
+        return {"mood": "NEUTRAL", "heat": 0, "risk_off": False, "available": True, "articles": len(usable),
+                "themes": [], "note": f"News-driven macro risk abhi shaant ({len(usable)} khabrein, koi driver nahi)."}
     bear = sum(t["count"] for t in themes if t["direction"] == "bearish")
     bull = sum(t["count"] for t in themes if t["direction"] == "bullish")
     total = sum(t["count"] for t in themes)
@@ -203,5 +237,5 @@ def macro_pulse(articles: list[dict]) -> dict:
                 "mixed": "⚪ mixed"}[lead["direction"]]
     note = (f"{lead['label']} {dir_word} ({lead['count']} khabrein)"
             + (f" +{len(themes) - 1} aur theme" if len(themes) > 1 else ""))
-    return {"mood": mood, "heat": heat, "risk_off": risk_off,
+    return {"mood": mood, "heat": heat, "risk_off": risk_off, "available": True, "articles": len(usable),
             "themes": themes, "note": note}

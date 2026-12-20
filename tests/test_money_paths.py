@@ -1690,7 +1690,7 @@ class TestMacroPulse:
             {"headline": "Brent crude surges past $90 as OPEC cuts supply", "summary": ""},
             {"headline": "Crude oil jumps, OMCs under pressure", "summary": ""},
         ]
-        p = macro_pulse(news)
+        p = macro_pulse(_fresh_news(news))
         assert p["mood"] == "RISK_OFF" and p["risk_off"] is True
         names = {t["name"] for t in p["themes"]}
         assert "TARIFF" in names and "CRUDE" in names
@@ -1709,18 +1709,18 @@ class TestMacroPulse:
         # crude FALLING is bullish for India (import bill eases)
         soft = [{"headline": "Brent crude falls below $70 as demand eases", "summary": "oil drops"},
                 {"headline": "Crude oil slumps on margin relief", "summary": "oil price plunge"}]
-        assert macro_pulse(soft)["themes"][0]["direction"] == "bullish"
+        assert macro_pulse(_fresh_news(soft))["themes"][0]["direction"] == "bullish"
         # a trade DEAL (de-escalation) must not read bearish
         deal = [{"headline": "India US reach trade deal, tariff rollback agreed", "summary": "truce"},
                 {"headline": "Tariff truce lifts export stocks", "summary": "agreement resolved"}]
-        d = macro_pulse(deal)
+        d = macro_pulse(_fresh_news(deal))
         assert d["themes"][0]["direction"] == "bullish" and d["risk_off"] is False
 
     def test_calm_tape_is_neutral(self):
         from core.macro_pulse import macro_pulse
         calm = [{"headline": "TCS wins large deal", "summary": ""},
                 {"headline": "HDFC Bank Q2 profit up 18%", "summary": ""}]
-        p = macro_pulse(calm)
+        p = macro_pulse(_fresh_news(calm))
         assert p["mood"] == "NEUTRAL" and p["risk_off"] is False and p["heat"] == 0
 
 
@@ -6230,3 +6230,28 @@ class TestCroreAccountPaperCapital:
         assert PA.exploration_risk_pct() == PA.EXPLORATION_RISK_PCT
         monkeypatch.setenv("QT_PAPER_EXPLORATION_RISK_PCT", "1.0")
         assert PA._risk_pct_for({"exploration_risk_pct": PA.exploration_risk_pct()}) <= 1.0
+
+
+def _fresh_news(items):
+    """Real articles always carry published_at (news.fetcher); macro_pulse counts only timestamped ones (20 Dec)."""
+    from datetime import datetime, timezone
+    now = datetime.now(timezone.utc).isoformat()
+    return [dict(a, published_at=a.get("published_at", now)) for a in items]
+
+
+def test_macro_news_missing_stale_or_duplicated_is_never_neutral():
+    """Owner directive 20 Dec 2026: missing news is UNAVAILABLE, never a neutral read."""
+    from datetime import datetime, timedelta, timezone
+    from core.macro_pulse import macro_pulse
+    for empty in ([], None, [{"headline": "Crude surges", "summary": ""}]):          # nothing timestamped
+        p = macro_pulse(empty)
+        assert p["mood"] == "UNAVAILABLE" and p["available"] is False and p["heat"] is None and not p["risk_off"]
+        assert "not a neutral read" in p["note"]
+    now = datetime.now(timezone.utc)
+    stale = [{"headline": "Tariff war fears", "summary": "", "published_at": (now - timedelta(days=3)).isoformat()},
+             {"headline": "Future dated", "summary": "", "published_at": (now + timedelta(hours=2)).isoformat()}]
+    assert macro_pulse(stale)["mood"] == "UNAVAILABLE"
+    dup = [{"headline": "US slaps fresh tariffs, trade war fears", "summary": "", "published_at": now.isoformat()}] * 3
+    assert macro_pulse(dup)["themes"] == []                                           # one story cannot corroborate itself
+    calm = _fresh_news([{"headline": "Reliance Q2 profit up 18%", "summary": "earnings"}])
+    assert macro_pulse(calm)["mood"] == "NEUTRAL" and macro_pulse(calm)["available"] is True

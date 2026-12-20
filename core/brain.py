@@ -376,7 +376,9 @@ def _probe_macro(market: str) -> dict:
         arts = [a.to_dict() for a in NewsFetcher().fetch_all(max_age_hours=12)]
         data = macro_pulse(arts)
     except Exception:
-        data = {}
+        # A failed fetch is UNAVAILABLE, never neutral (owner directive 20 Dec 2026)
+        data = {"mood": "UNAVAILABLE", "heat": None, "risk_off": False, "available": False, "themes": [],
+                "note": "News UNAVAILABLE: the news stream could not be read. This is not a neutral read."}
     _macro_cache.update(ts=_t.time(), data=data)
     return data
 
@@ -655,7 +657,8 @@ def assess(market: str = "IN", capital: float = 100_000.0) -> dict:
         "flows_note": (flows.get("fii_dii") or {}).get("note", ""),
         "bulk_buys": flows.get("bulk_buys") or [],
         "macro_mood": macro.get("mood", ""),
-        "macro_heat": macro.get("heat", 0),
+        "macro_heat": macro.get("heat"),
+        "macro_available": macro.get("available", bool(macro)),
         "macro_note": macro.get("note", ""),
         "macro_themes": macro.get("themes", []),
         "drift_directives": drift,
