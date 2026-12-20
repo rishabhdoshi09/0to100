@@ -109,10 +109,9 @@ class DualLLMService:
         use_r1: bool = False,
     ) -> tuple[str, str, str]:
         """Returns (text, decision_maker, detail). detail always ""."""
-        t0 = time.perf_counter()
-        text, dm = self._chat.ask(prompt, context, max_tokens, use_r1=use_r1)
-        _log.info("dual_ask dm=%s elapsed=%.2fs", dm, time.perf_counter() - t0)
-        return text, dm, ""
+        # Zero external LLM calls (owner directive 20 Dec 2026): a deterministic answer from QuantTerm's own data.
+        from ai.native_answer import answer
+        return answer(prompt, context), "native", ""
 
     # ── Structured signal ─────────────────────────────────────────────────────
 

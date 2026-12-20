@@ -4690,15 +4690,15 @@ class TestMorningBrief:
 
 class TestLLMHealth:
     def test_balance_error_long_cooldown(self, monkeypatch):
+        """Zero external LLM calls (owner directive 20 Dec 2026): never available, whatever the failure history."""
         import ai.llm_health as h
         monkeypatch.setattr(h, "_down_until", 0.0, raising=False)
-        assert h.available() is True
+        assert h.available() is False
         h.note_failure("Error code: 402 - Insufficient Balance")
-        assert h.available() is False                 # backed off
         st = h.status()
-        assert st["available"] is False and st["cooldown_min"] > 60  # hard
+        assert st["available"] is False and st["cooldown_min"] > 60  # the cooldown is still recorded
         h.note_success()
-        assert h.available() is True
+        assert h.available() is False and h.status()["available"] is False
 
     def test_transient_error_short_cooldown(self, monkeypatch):
         import ai.llm_health as h

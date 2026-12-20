@@ -18,9 +18,9 @@ from __future__ import annotations
 import os
 from typing import Generator, Iterator
 
-from openai import OpenAI
+from core.llm_policy import DisabledLLMClient  # zero external LLM calls (owner directive 20 Dec 2026)
 
-_DS_BASE  = os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com")
+_DS_BASE  = os.getenv("DEEPSEEK_BASE_URL", "")   # unused: zero external LLM calls (owner directive 20 Dec 2026)
 _V3_MODEL = "deepseek-chat"
 _R1_MODEL = "deepseek-reasoner"
 
@@ -49,7 +49,7 @@ def _v3_stream(messages: list[dict]) -> Iterator[str]:
     if not key:
         return
     try:
-        client = OpenAI(api_key=key, base_url=_DS_BASE)
+        client = DisabledLLMClient("DeepSeek chat")
         with client.chat.completions.create(
             model=_V3_MODEL,
             messages=messages,
@@ -71,7 +71,7 @@ def _v3_sync(messages: list[dict], max_tokens: int = 700) -> str | None:
     if not key:
         return None
     try:
-        client = OpenAI(api_key=key, base_url=_DS_BASE)
+        client = DisabledLLMClient("DeepSeek chat")
         resp = client.chat.completions.create(
             model=_V3_MODEL,
             messages=messages,
@@ -89,7 +89,7 @@ def _r1_sync(messages: list[dict], max_tokens: int = 2000) -> str | None:
     if not key:
         return None
     try:
-        client = OpenAI(api_key=key, base_url=_DS_BASE)
+        client = DisabledLLMClient("DeepSeek chat")
         resp = client.chat.completions.create(
             model=_R1_MODEL,
             messages=messages,

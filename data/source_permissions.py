@@ -7,9 +7,10 @@ with the evidence file the status rests on
 
 Automated requests are allowed only to sources whose status is PERMITTED or
 INVITED_AUTOMATION. UNRESOLVED and PROHIBITED sources are refused, and so is
-any host this registry does not know. The only way through is an explicit,
-deploy-time owner override: ``QT_SOURCE_ALLOW=<source_id>,...``, visible in the
-service definition. A refusal names the source and its status, so a caller can
+any host this registry does not know. The only way through for an UNRESOLVED
+source is an explicit, deploy-time owner override: ``QT_SOURCE_ALLOW=<source_id>,...``,
+visible in the service definition. PROHIBITED (every external language model,
+20 Dec 2026) is never overridable. A refusal names the source and its status, so a caller can
 record the precise blocked-source condition rather than a network error.
 
 This module only decides; it does not fetch.
@@ -158,15 +159,27 @@ SOURCES: tuple[SourceProfile, ...] = (
     SourceProfile(
         "telegram_bot", ("api.telegram.org",), PERMITTED, ("message_delivery",),
         retention="n/a", use="owner's own bot", cost="free", evidence="owner's bot token; not a data source"),
-    SourceProfile(
-        # P6 (owner directive 13 Dec 2026): no LLM inside QuantTerm's intelligence. This entry exists only for
-        # optional owner-facing features; tests/test_no_llm_native_path.py proves the canonical stack never
-        # imports an LLM client.
-        "deepseek_api", ("api.deepseek.com",), PERMITTED, ("language_model",),
-        retention="n/a",
-        use="optional owner-facing chat and coach polish only (JARVIS, trade coach); never part of QuantTerm's "
-            "native intelligence (scan, evidence gate, risk, research, paper decisions)",
-        cost="metered", evidence="owner's API key; not a data source"),
+    # Zero external LLM calls in QuantTerm (owner directive 20 Dec 2026, core/llm_policy.py). Every language-model
+    # provider is PROHIBITED with its registrable domains, and PROHIBITED is never overridable (decision()).
+    *(SourceProfile(
+        sid, hosts, PROHIBITED, ("language_model",), retention="n/a",
+        use="none: QuantTerm makes no external language-model calls (desk, JARVIS, coach, reports, legacy, jobs)",
+        cost="n/a", evidence="owner directive 20 Dec 2026: zero external LLM calls inside QuantTerm",
+        domain_suffixes=suffixes)
+      for sid, hosts, suffixes in (
+        ("deepseek_api", ("api.deepseek.com",), ("deepseek.com",)),
+        ("anthropic_api", ("api.anthropic.com",), ("anthropic.com", "claude.ai")),
+        ("openai_api", ("api.openai.com",), ("openai.com", "chatgpt.com")),
+        ("google_ai_api", ("generativelanguage.googleapis.com", "aiplatform.googleapis.com"), ()),
+        ("groq_api", ("api.groq.com",), ("groq.com",)),
+        ("mistral_api", ("api.mistral.ai",), ("mistral.ai",)),
+        ("openrouter_api", ("openrouter.ai",), ("openrouter.ai",)),
+        ("together_api", ("api.together.xyz",), ("together.xyz", "together.ai")),
+        ("cohere_api", ("api.cohere.ai", "api.cohere.com"), ("cohere.ai", "cohere.com")),
+        ("perplexity_api", ("api.perplexity.ai",), ("perplexity.ai",)),
+        ("xai_api", ("api.x.ai",), ("x.ai",)),
+        ("huggingface_api", ("api-inference.huggingface.co", "router.huggingface.co"), ("huggingface.co", "hf.co")),
+      )),
 )
 
 
@@ -198,6 +211,9 @@ def decision(url: str, *, allow: frozenset[str] | None = None) -> tuple[bool, st
         return False, "unknown", UNRESOLVED, "host not in the source registry (fail closed)"
     if p.status in ALLOWED_STATUSES:
         return True, p.source_id, p.status, p.evidence
+    if p.status == PROHIBITED:
+        # PROHIBITED is final: no owner override re-enables it (every external LLM provider, 20 Dec 2026).
+        return False, p.source_id, p.status, p.evidence
     if strength < 1:
         # matched only by domain suffix: refused even under an owner override, which covers the registered
         # hosts only (review 13 Dec: an override must not widen to every *.yahoo.com / *.nseindia.com host)

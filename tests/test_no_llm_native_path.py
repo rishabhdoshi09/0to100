@@ -211,10 +211,12 @@ def test_trading_signal_is_plain_data_and_still_reexported():
     assert not [m for m in _imports(ROOT / "core" / "trading_signal.py", "core.trading_signal") if _is_llm(m)]
 
 
-def test_deepseek_registry_entry_is_scoped_to_optional_features():
+def test_deepseek_registry_entry_is_prohibited_and_never_overridable():
+    """Owner directive 20 Dec 2026 supersedes the 13 Dec optional-feature allowance: zero external LLM calls."""
     from data import source_permissions as SP
     (p,) = [p for p in SP.SOURCES if p.source_id == "deepseek_api"]
-    assert "optional" in p.use.lower() and "never" in p.use.lower() and "native" in p.use.lower()
+    assert p.status == SP.PROHIBITED and p.use.lower().startswith("none")
     assert p.capabilities == ("language_model",)
-    # no data capability may be served by a language model
-    assert all("language_model" not in q.capabilities for q in SP.SOURCES if q.source_id != "deepseek_api")
+    assert not SP.decision("https://api.deepseek.com/v1/chat/completions", allow=frozenset({"deepseek_api"}))[0]
+    # no data capability may be served by a language model, and every language-model source is prohibited
+    assert all(q.status == SP.PROHIBITED for q in SP.SOURCES if "language_model" in q.capabilities)

@@ -16,6 +16,7 @@ Safety constraints:
   - Permanent saves require an extra explicit confirmation
 """
 from __future__ import annotations
+from data import egress_guard as _egress_guard  # noqa: F401  (installs the egress guard on import)
 
 import io
 import json
@@ -132,6 +133,8 @@ def diagnose_query(query: str, context: str) -> dict:
     import re
     try:
         prompt = _DIAGNOSE_PROMPT.format(query=query, context=context[:2000])
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("jarvis_coder DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
@@ -165,6 +168,8 @@ def generate_code(query: str, plan: dict, context: str) -> str:
             estimated_output=plan.get("estimated_output", ""),
             context=context[:1500],
         )
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("jarvis_coder DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

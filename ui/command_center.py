@@ -437,11 +437,8 @@ def _gen_brief(regime_json: str) -> str:
     except Exception:
         pass
     try:
-        from openai import OpenAI
-        client = OpenAI(
-            api_key=api_key,
-            base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-        )
+        from core.llm_policy import DisabledLLMClient  # zero external LLM calls (owner directive 20 Dec 2026, core/llm_policy.py)
+        client = DisabledLLMClient("morning brief")
         cues = _brief_cues()
         news = _top_market_news(3)
         prompt = (

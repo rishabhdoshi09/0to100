@@ -2,6 +2,7 @@
 Persistent cross-session SQLite memory for JARVIS.
 Database stored at logs/jarvis_memory.db.
 """
+from data import egress_guard as _egress_guard  # noqa: F401  (installs the egress guard on import)
 
 import os
 import sqlite3
@@ -210,7 +211,9 @@ class JarvisMemory:
                     "max_tokens": 200,
                     "temperature": 0.3,
                 }
-                resp = requests.post(
+                from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026, core/llm_policy.py)
+                refuse("JARVIS memory summary")
+                resp = requests.post(  # pragma: no cover - unreachable
                     "https://api.deepseek.com/v1/chat/completions",
                     headers={
                         "Authorization": f"Bearer {api_key}",

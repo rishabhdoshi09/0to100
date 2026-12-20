@@ -411,6 +411,8 @@ def call_deepseek(prompt, system="You are a financial analyst."):
     if not key:
         return None
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("legacy_app DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={
@@ -734,6 +736,8 @@ def generate_auto_pulse():
         "Write Daily Street Pulse as bullet points: Market Overview, Top Gainers/Losers, Global Cues, Technical Outlook."
     )
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("legacy_app DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

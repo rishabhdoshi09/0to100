@@ -47,20 +47,9 @@ class SemanticNewsIndex:
             log.warning("qdrant_init_failed: %s", exc)
             return
 
-        try:
-            from openai import OpenAI
-            from config import settings
-            api_key = settings.openai_api_key if hasattr(settings, "openai_api_key") else ""
-            if not api_key:
-                api_key = os.getenv("OPENAI_API_KEY", "")
-            if not api_key:
-                log.warning("semantic_index: OPENAI_API_KEY not set; falling back to keyword search")
-                return
-            self._oai = OpenAI(api_key=api_key)
-        except Exception as exc:
-            log.warning("openai_init_failed: %s", exc)
-            return
-
+        # External embeddings are disabled (zero external LLM calls, owner directive 20 Dec 2026): keyword search.
+        log.info("semantic_index: external embeddings disabled; keyword search")
+        return
         self._ready = True
 
     # ── Public API ─────────────────────────────────────────────────────────

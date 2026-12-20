@@ -227,7 +227,7 @@ def cmd_backtest(args) -> None:
 
     from_date: str = args.from_date
     to_date: str = args.to_date
-    use_llm: bool = not args.no_llm
+    use_llm: bool = False   # zero external LLM calls (owner directive 20 Dec 2026); --no-llm kept for compatibility
 
     log.info(
         "starting_backtest",
@@ -889,8 +889,6 @@ def _assert_credentials() -> None:
         missing.append("KITE_API_SECRET")
     if not settings.kite_access_token:
         missing.append("KITE_ACCESS_TOKEN (run: python main.py login)")
-    if not settings.deepseek_api_key:
-        missing.append("DEEPSEEK_API_KEY")
     if missing:
         print(f"Missing credentials in .env: {', '.join(missing)}")
         sys.exit(1)

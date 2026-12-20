@@ -13,6 +13,7 @@ Output format mirrors a prop-desk morning brief:
   - AI-enhanced narrative (DeepSeek, optional, cached)
 """
 from __future__ import annotations
+from data import egress_guard as _egress_guard  # noqa: F401  (installs the egress guard on import)
 
 import streamlit as st
 
@@ -422,6 +423,8 @@ def _generate_brief(regime_dict, bh_dict) -> str:
     )
 
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("market_narrative DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

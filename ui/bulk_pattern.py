@@ -180,6 +180,8 @@ def _deepseek_brief(symbol: str, price: float, rsi: float, atr: float,
         "In 4 bullet points: trade bias, entry zone, stop loss, target."
     )
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("bulk_pattern DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

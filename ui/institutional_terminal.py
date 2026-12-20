@@ -234,6 +234,8 @@ def _deepseek_analyse(symbol: str, setup: dict | None, regime: dict) -> str:
     )
 
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("institutional_terminal DeepSeek call")
         resp = requests.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},

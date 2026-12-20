@@ -150,13 +150,21 @@ def _get_ema_position(ticker: str) -> str:
 
 
 def _deepseek_analysis(prompt: str, max_tokens: int = 200) -> str:
-    """Quick V3 analysis — returns plain text, empty string on failure."""
-    try:
-        from ai.dual_llm_service import get_service
-        text, _, _ = get_service().ask(prompt, max_tokens=max_tokens)
-        return text.strip()
-    except Exception:
-        return ""
+    """Always "": QuantTerm makes no external LLM calls (owner directive 20 Dec 2026). Callers use native text."""
+    return ""
+
+
+def _native_stock_note(ms) -> str:
+    """Deterministic focus note from the scanner's own numbers (no language model)."""
+    def num(name, fmt):
+        value = getattr(ms, name, None)
+        try:
+            return fmt.format(float(value))
+        except (TypeError, ValueError):
+            return "UNAVAILABLE"
+    return (f"• {num('change_pct', '{:+.1f}')}% today at ₹{num('price', '{:,.0f}')}, RSI {num('rsi', '{:.0f}')}, "
+            f"volume {num('volume_ratio', '{:.1f}')}× its average\n"
+            f"• Scanner signal: {getattr(ms, 'signal', None) or 'UNAVAILABLE'}")
 
 
 def build_report_data() -> dict:
@@ -215,7 +223,7 @@ def build_report_data() -> dict:
             "Write 2 bullet points on why this stock is in focus today. "
             "Be specific: mention price levels, pattern, volume. No fluff.",
             max_tokens=120,
-        )
+        ) or _native_stock_note(ms)
         stock_analyses.append({
             "symbol": ms.symbol,
             "price": ms.price,

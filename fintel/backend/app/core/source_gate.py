@@ -69,7 +69,19 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str, tuple[str, ...], tuple[str, ...]
     ("iima_factor_library", ("faculty.iima.ac.in", "web.iima.ac.in"), UNRESOLVED, ("/iffm/", "/~iffm/"), ()),
     ("french_data_library", ("mba.tuck.dartmouth.edu",), UNRESOLVED, ("/pages/faculty/ken.french/",), ()),
     ("telegram_bot", ("api.telegram.org",), PERMITTED, (), ()),
-    ("deepseek_api", ("api.deepseek.com",), PERMITTED, (), ()),
+    # zero external LLM calls (owner directive 20 Dec 2026): every provider PROHIBITED, never overridable
+    ('deepseek_api', ('api.deepseek.com',), PROHIBITED, (), ('deepseek.com',)),
+    ('anthropic_api', ('api.anthropic.com',), PROHIBITED, (), ('anthropic.com', 'claude.ai')),
+    ('openai_api', ('api.openai.com',), PROHIBITED, (), ('openai.com', 'chatgpt.com')),
+    ('google_ai_api', ('generativelanguage.googleapis.com', 'aiplatform.googleapis.com'), PROHIBITED, (), ()),
+    ('groq_api', ('api.groq.com',), PROHIBITED, (), ('groq.com',)),
+    ('mistral_api', ('api.mistral.ai',), PROHIBITED, (), ('mistral.ai',)),
+    ('openrouter_api', ('openrouter.ai',), PROHIBITED, (), ('openrouter.ai',)),
+    ('together_api', ('api.together.xyz',), PROHIBITED, (), ('together.xyz', 'together.ai')),
+    ('cohere_api', ('api.cohere.ai', 'api.cohere.com'), PROHIBITED, (), ('cohere.ai', 'cohere.com')),
+    ('perplexity_api', ('api.perplexity.ai',), PROHIBITED, (), ('perplexity.ai',)),
+    ('xai_api', ('api.x.ai',), PROHIBITED, (), ('x.ai',)),
+    ('huggingface_api', ('api-inference.huggingface.co', 'router.huggingface.co'), PROHIBITED, (), ('huggingface.co', 'hf.co')),
 )
 
 #: browser exemptions from the final catch-all (FinTel's own local services only)
@@ -135,7 +147,7 @@ def _local(host: str) -> bool:
 
 def _allowed_profile(profile, env=None) -> bool:
     sid, _hosts, status, _prefixes, _suffixes = profile
-    return status in ALLOWED_STATUSES or sid in owner_overrides(env)
+    return status in ALLOWED_STATUSES or (status != PROHIBITED and sid in owner_overrides(env))
 
 
 def decision(url: str, *, env=None, sources=None) -> tuple[bool, str, str, str]:
@@ -150,6 +162,9 @@ def decision(url: str, *, env=None, sources=None) -> tuple[bool, str, str, str]:
     sid, hosts, status, _prefixes, _suffixes = profile
     if status in ALLOWED_STATUSES:
         return True, sid, status, status
+    if status == PROHIBITED:
+        # PROHIBITED is final: no override re-enables it (every external LLM provider, 20 Dec 2026)
+        return False, sid, status, "prohibited: never overridable"
     if host not in hosts:
         # matched by domain suffix only: refused even under an override (overrides cover listed hosts only)
         return False, sid, status, "unregistered host in the source's domain (overrides cover listed hosts only)"

@@ -124,12 +124,9 @@ def score_thesis_at_exit(trade_id: str, exit_price: float, pnl_r: float) -> None
             # Use the underlying client if available, else fall back to raw call
             raw = svc._call_deepseek(prompt) if hasattr(svc, "_call_deepseek") else None
             if raw is None:
-                import openai
+                from core.llm_policy import DisabledLLMClient  # zero external LLM calls (owner directive 20 Dec 2026, core/llm_policy.py)
 
-                client = openai.OpenAI(
-                    api_key=_get_deepseek_key(),
-                    base_url="https://api.deepseek.com/v1",
-                )
+                client = DisabledLLMClient("thesis review")
                 response = client.chat.completions.create(
                     model="deepseek-chat",
                     messages=[{"role": "user", "content": prompt}],

@@ -117,42 +117,9 @@ def gather_stats(days: int = 28) -> dict:
 
 
 def build_coach_review(days: int = 28) -> str:
-    """Weekly coaching note — DeepSeek-polished if available, else rule-based."""
+    """Weekly coaching note from the rule-based review (no language model: owner directive 20 Dec 2026)."""
     stats = gather_stats(days)
     bullets = "\n".join(f"• {i}" for i in stats["insights"])
     header = (f"🧠 Coach ki Raay — pichhle {days} din, "
               f"{stats['n_trades']} trades\n\n")
-
-    try:
-        import os
-        api_key = os.getenv("DEEPSEEK_API_KEY", "")
-        try:
-            from ai.llm_health import available
-            _llm_ok = available()
-        except Exception:
-            _llm_ok = True
-        if api_key and _llm_ok and stats["n_trades"] >= 3:
-            from openai import OpenAI
-            client = OpenAI(api_key=api_key,
-                            base_url=os.getenv("DEEPSEEK_BASE_URL",
-                                               "https://api.deepseek.com"))
-            resp = client.chat.completions.create(
-                model="deepseek-chat", max_tokens=400, temperature=0.4, timeout=15,
-                messages=[{"role": "user", "content":
-                    "You are a strict but supportive trading coach. Based on "
-                    "these observations about the trader's last month, write "
-                    "exactly 4 short coaching bullets in Hinglish (Hindi in "
-                    "Latin script), direct tone, each ≤25 words. "
-                    f"Observations:\n{bullets}"}])
-            if resp and resp.choices:
-                text = (resp.choices[0].message.content or "").strip()
-                if text:
-                    return header + text
-    except Exception as exc:
-        try:
-            from ai.llm_health import note_failure
-            note_failure(str(exc))
-        except Exception:
-            pass
-        log.debug("coach_llm_skip", error=str(exc))
     return header + bullets

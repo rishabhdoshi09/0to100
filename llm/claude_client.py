@@ -49,10 +49,9 @@ Rules:
 
     def __init__(self) -> None:
         self._key = settings.anthropic_api_key
-        self._client: Any = None
-        if self._key and _ANTHROPIC_AVAILABLE:
-            self._client = _anthropic_sdk.Anthropic(api_key=self._key)
-            log.info("claude_client_ready", model=self._MODEL)
+        self._client: Any = None                    # never constructed  # zero external LLM calls (owner directive 20 Dec 2026, core/llm_policy.py)
+        if False:  # pragma: no cover - external LLMs are disabled in QuantTerm
+            pass
         else:
             log.warning(
                 "claude_client_disabled",

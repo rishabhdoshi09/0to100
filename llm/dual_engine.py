@@ -18,7 +18,7 @@ import os
 import re
 from typing import Any, Dict, Optional
 
-from openai import OpenAI
+from core.llm_policy import DisabledLLMClient  # zero external LLM calls (owner directive 20 Dec 2026)
 
 from llm.deepseek_client import DeepSeekClient
 from llm.signal_validator import SignalValidator, TradingSignal
@@ -56,10 +56,7 @@ class DualLLMEngine:
     def __init__(self) -> None:
         self._v3 = DeepSeekClient()
         self._validator = SignalValidator()
-        self._r1_client = OpenAI(
-            api_key=os.getenv("DEEPSEEK_API_KEY", ""),
-            base_url=os.getenv("DEEPSEEK_BASE_URL", "https://api.deepseek.com"),
-        )
+        self._r1_client = DisabledLLMClient("DeepSeek R1")
 
     def get_signal(self, context_prompt: str, symbol: str) -> TradingSignal:
         """Run the full dual pipeline. Never raises — returns HOLD on failure."""

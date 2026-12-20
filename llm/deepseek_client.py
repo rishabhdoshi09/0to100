@@ -14,7 +14,7 @@ import json
 import re
 from typing import Any, Dict, Optional
 
-from openai import OpenAI
+from core.llm_policy import DisabledLLMClient  # zero external LLM calls (owner directive 20 Dec 2026)
 
 from config import settings
 from logger import get_logger
@@ -30,10 +30,7 @@ class DeepSeekDual:
 
     def __init__(self, api_key: str | None = None) -> None:
         import os
-        self._client = OpenAI(
-            api_key=api_key or settings.deepseek_api_key,
-            base_url=settings.deepseek_base_url,
-        )
+        self._client = DisabledLLMClient("DeepSeek V3/R1")
         self.model_fast = "deepseek-chat"        # V3
         self.model_reason = "deepseek-reasoner"  # R1
 
@@ -111,10 +108,7 @@ CRITICAL RULES:
 
 class DeepSeekClient:
     def __init__(self) -> None:
-        self._client = OpenAI(
-            api_key=settings.deepseek_api_key,
-            base_url=settings.deepseek_base_url,
-        )
+        self._client = DisabledLLMClient("DeepSeek signal")
         self._model = settings.deepseek_model
         self._is_reasoner = "reasoner" in self._model.lower()
         log.info("deepseek_client_init", model=self._model, reasoner=self._is_reasoner)

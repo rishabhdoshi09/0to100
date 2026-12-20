@@ -46,12 +46,12 @@ def note_success() -> None:
 
 
 def available() -> bool:
-    with _lock:
-        return time.time() >= _down_until
+    """Always False: QuantTerm makes no external LLM calls (owner directive 20 Dec 2026, core/llm_policy.py)."""
+    return False
 
 
 def status() -> dict:
     with _lock:
         secs = max(0.0, _down_until - time.time())
-    return {"available": secs <= 0, "cooldown_min": round(secs / 60, 1),
-            "reason": _reason}
+    return {"available": False, "cooldown_min": round(secs / 60, 1),
+            "reason": "external LLMs are disabled in QuantTerm (owner directive 20 Dec 2026)"}

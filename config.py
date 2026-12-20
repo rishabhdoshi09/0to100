@@ -34,7 +34,7 @@ class Settings(BaseSettings):
 
     # ── DeepSeek ──────────────────────────────────────────────────────────────
     deepseek_api_key: str = Field(default="")
-    deepseek_base_url: str = Field(default="https://api.deepseek.com")
+    deepseek_base_url: str = Field(default="")  # unused: zero external LLM calls (owner directive 20 Dec 2026)
     deepseek_model: str = Field(default="deepseek-chat")
 
     # ── News ──────────────────────────────────────────────────────────────────

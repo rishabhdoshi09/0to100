@@ -9,6 +9,7 @@ Answers three questions instantly:
 No jargon. Plain language. Cached 30 minutes.
 """
 from __future__ import annotations
+from data import egress_guard as _egress_guard  # noqa: F401  (installs the egress guard on import)
 
 import os
 from datetime import datetime
@@ -63,6 +64,8 @@ def _generate_brief(regime: str, vix: float, nifty: float, nifty_chg: float,
         f'"market_in_words": "describe the market in one casual sentence (20 words max)"}}'
     )
     try:
+        from core.llm_policy import refuse  # zero external LLM calls (owner directive 20 Dec 2026)
+        refuse("today_card DeepSeek call")
         resp = _req.post(
             "https://api.deepseek.com/v1/chat/completions",
             headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json"},
