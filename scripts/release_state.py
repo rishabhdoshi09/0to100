@@ -73,6 +73,9 @@ def _snapshot(src, out):
         raise ValueError("State exceeds backup size limit, review before release")
     if src.suffix in SQLITE_SUFFIXES:
         with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as con:
+            # Read the source through mmap so the backup's in-order page walk gets kernel read-ahead: on the
+            # Mac's USB HDD runtime one 4 KB pread per page ran at ~0.3 MB/s, mmap at ~0.9 MB/s (20 Dec drill).
+            con.execute("PRAGMA mmap_size=268435456")
             with closing(sqlite3.connect(out)) as bak:
                 con.backup(bak)
                 bak.execute("PRAGMA journal_mode=DELETE")
