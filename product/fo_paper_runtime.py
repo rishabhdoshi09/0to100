@@ -276,8 +276,6 @@ def fno_paper_underlying_allowed(underlying: str) -> bool:
 
 def _reserve_exploration_slot(day: str, key: str) -> bool:
     """One slot of the shared daily exploration cap; False when the cap is reached or cannot be recorded."""
-    if os.environ.get("QT_FNO_SHARED_EXPLORATION_CAP", "1") == "0":
-        return True
     from product.paper_autopilot import _exploration_taken, _record_exploration, exploration_max_per_day
 
     if len(_exploration_taken(day)) >= exploration_max_per_day():

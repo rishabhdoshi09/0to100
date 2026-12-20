@@ -77,17 +77,31 @@ def _append(path: Path, row: dict) -> None:
         os.fsync(fh.fileno())
 
 
-def _rows(path: Path) -> list[dict]:
-    out = []
+def _forward_sessions(path: Path):
+    """One settled cohort per signal session. Never skip a damaged checkpoint."""
+    seen = {}
     try:
-        for line in path.read_text(encoding="utf-8").splitlines():
-            try:
-                out.append(json.loads(line))
-            except ValueError:
-                continue                                   # a torn last line is ignored
-    except OSError:
-        pass
-    return out
+        lines = path.read_text(encoding="utf-8").splitlines()
+    except FileNotFoundError:
+        return [], None
+    except (OSError, UnicodeError):
+        return [], "UNREADABLE_LEDGER"
+    for line in lines:
+        if not line.strip():
+            continue
+        try:
+            row = json.loads(line)
+            session, arms = row["session"], row["arms"]
+            if not isinstance(session, str) or not session.strip() or not isinstance(arms, dict):
+                raise ValueError
+            if any(v is not None and (type(v) not in (int, float) or not math.isfinite(v)) for v in arms.values()):
+                raise ValueError
+        except (ValueError, TypeError, KeyError, OverflowError):
+            return [], "INVALID_FORWARD_ROW"
+        if session in seen and seen[session] != row:
+            return [], "CONFLICTING_SESSION"
+        seen[session] = row
+    return list(seen.values()), None
 
 
 def eff_r(fill: float, exit_px: float, stop: float, cost_pct: float) -> float:
@@ -321,7 +335,10 @@ class Service:
                 "candidates": len(sym)}
 
     def forward(self) -> dict:
-        rows = _rows(self.base / "forward.jsonl")
+        rows, error = _forward_sessions(self.base / "forward.jsonl")
+        if error:
+            return {"evidence": FORWARD, "sessions_settled": 0, "available": False, "error": error,
+                    "text": "Forward evidence needs reconciliation. Statistics withheld."}
         out = {"evidence": FORWARD, "sessions_settled": len(rows)}
         if not rows:
             out["text"] = "No forward session has settled yet: each needs ten sessions after its scan."
@@ -342,7 +359,11 @@ class Service:
         spec = _read(LEAD)
         if not spec:
             return {"registered": False}
-        x = [r["arms"]["lead"] for r in _rows(self.base / "forward.jsonl") if r["arms"].get("lead") is not None]
+        rows, error = _forward_sessions(self.base / "forward.jsonl")
+        if error:
+            return {"registered": True, "id": spec["id"], "lane": "SHADOW", "verdict": "BLOCKED",
+                    "error": error, "evidence": FORWARD, "sessions_settled": 0}
+        x = [r["arms"]["lead"] for r in rows if r["arms"].get("lead") is not None]
         ev = evidence(x, HORIZON)
         t = ev["mean"] / ev["se"] if ev.get("se") else None
         out = {"registered": True, "id": spec["id"], "name": spec["name"], "lane": "SHADOW", "sha256": spec.get("sha256"),

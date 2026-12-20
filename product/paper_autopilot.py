@@ -79,7 +79,7 @@ EXPLORATION_RISK_PCT = 0.5
 EXPLORATION_MAX_PER_DAY = 1
 #: Hard ceiling on the configurable daily quota. Account slots (5) and the 5%
 #: open-risk ceiling bind long before this; it only stops a typo (e.g. 500).
-EXPLORATION_MAX_PER_DAY_CEILING = 20
+EXPLORATION_MAX_PER_DAY_CEILING = 8
 
 
 def exploration_risk_pct() -> float:
@@ -101,7 +101,7 @@ def exploration_risk_pct() -> float:
 def exploration_max_per_day() -> int:
     """Learning-lane entries per IST day (QT_PAPER_EXPLORATION_MAX_PER_DAY).
 
-    Integers 0..EXPLORATION_MAX_PER_DAY_CEILING; anything else falls back to
+    Legacy settings up to 20 are capped at eight. Invalid settings fall back to
     EXPLORATION_MAX_PER_DAY. Every other gate (slots, 1%/10%/5%) still applies.
     """
     import os
@@ -110,7 +110,7 @@ def exploration_max_per_day() -> int:
         value = int(raw)
     except (TypeError, ValueError):
         return EXPLORATION_MAX_PER_DAY
-    return value if 0 <= value <= EXPLORATION_MAX_PER_DAY_CEILING else EXPLORATION_MAX_PER_DAY
+    return min(value, EXPLORATION_MAX_PER_DAY_CEILING) if 0 <= value <= 20 else EXPLORATION_MAX_PER_DAY
 
 
 def _exploration_path():
@@ -122,19 +122,28 @@ def _exploration_path():
 _QUOTA_UNREADABLE = ["<quota unreadable>"] * 99
 
 
-def _exploration_taken(day: str, *, path=None) -> list[str]:
-    """Exploration slots used on ``day``. An unreadable quota fails closed (full)."""
+def _quota_data(target):
     import json
-    target = path or _exploration_path()
-    if not target.exists():
-        return []
     try:
-        data = json.loads(target.read_text(encoding="utf-8") or "{}")
-        if not isinstance(data, dict):
-            raise ValueError("quota is not a mapping")
-    except Exception:
+        data = json.loads(target.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        if target.is_symlink():
+            raise
+        return {}
+    if not isinstance(data, dict) or any(
+        not isinstance(entries, list) or any(not isinstance(s, str) or not s.strip() for s in entries)
+        for entries in data.values()
+    ):
+        raise ValueError("Invalid exploration ledger")
+    return data
+
+
+def _exploration_taken(day: str, *, path=None) -> list[str]:
+    """An unreadable quota fails closed across equity, option and futures entries."""
+    try:
+        return list(_quota_data(path or _exploration_path()).get(str(day), []))
+    except (ValueError, OSError):
         return list(_QUOTA_UNREADABLE)
-    return [str(s) for s in (data.get(str(day)) or [])]
 
 
 def _record_exploration(day: str, symbol: str, *, path=None) -> bool:
@@ -148,10 +157,10 @@ def _record_exploration(day: str, symbol: str, *, path=None) -> bool:
     import json
     target = path or _exploration_path()
     try:
-        data = json.loads(target.read_text(encoding="utf-8") or "{}") if target.exists() else {}
-        if not isinstance(data, dict):
-            return False
-    except Exception:
+        data = _quota_data(target)
+    except (ValueError, OSError):
+        return False
+    if not str(symbol or "").strip() or len(data.get(str(day), [])) >= exploration_max_per_day():
         return False
     data = {k: v for k, v in data.items() if str(k) >= str(day)[:7]}   # keep this month
     data.setdefault(str(day), []).append(str(symbol).upper())
@@ -1561,18 +1570,6 @@ def _run_reco_paper_cycle(
                 fail["group"] = "REJECTED"
                 rejections.append(fail)
                 continue
-            if str((decision.card or {}).get("lane") or "") == EXPLORATION:
-                # Re-check and reserve the day's exploration slot under the lock,
-                # before the fill: the quota can neither be raced nor lost.
-                if (len(_exploration_taken(day)) >= exploration_max_per_day()
-                        or not _record_exploration(day, decision.symbol)):
-                    fail = decision.as_dict()
-                    fail["decision"] = BLOCK
-                    fail["reason_code"] = "EXPLORATION_QUOTA_UNAVAILABLE"
-                    fail["detail"] = "exploration slot already used today, or the quota could not be recorded"
-                    fail["group"] = "REJECTED"
-                    rejections.append(fail)
-                    continue
             try:
                 book_capital = float(book.risk_capital()) if hasattr(book, "risk_capital") else None
             except Exception:
@@ -1592,6 +1589,18 @@ def _run_reco_paper_cycle(
                 fail["group"] = "REJECTED"
                 rejections.append(fail)
                 continue
+            if str((decision.card or {}).get("lane") or "") == EXPLORATION:
+                # Re-check and reserve the day's exploration slot under the lock,
+                # before the fill: the quota can neither be raced nor lost.
+                if (len(_exploration_taken(day)) >= exploration_max_per_day()
+                        or not _record_exploration(day, decision.symbol)):
+                    fail = decision.as_dict()
+                    fail["decision"] = BLOCK
+                    fail["reason_code"] = "EXPLORATION_QUOTA_UNAVAILABLE"
+                    fail["detail"] = "exploration slot already used today, or the quota could not be recorded"
+                    fail["group"] = "REJECTED"
+                    rejections.append(fail)
+                    continue
             try:
                 pos = _execute(decision, book=book, as_of=day, snapshot_id=snapshot_id)
             except Exception as exc:

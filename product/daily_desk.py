@@ -85,7 +85,7 @@ def exploration_rank(row: Mapping[str, Any]) -> dict[str, Any]:
     """The deterministic exploration ordering, with every component shown."""
     entry, stop, target = _f(row.get("entry")), _f(row.get("stop")), _f(row.get("target"))
     price, rsi = _f(row.get("price")), _f(row.get("rsi")) or 0.0
-    if not (entry and stop and target and stop < entry < target):
+    if not (entry and stop and target and 0 < stop < entry < target):
         return {"eligible": False, "reason": "No complete plan (entry, stop and target)."}
     if row.get("chase_risk"):
         return {"eligible": False, "reason": "Extended beyond its entry; chasing is not allowed."}
@@ -156,7 +156,8 @@ def _horizon(row: Mapping[str, Any]) -> tuple[str, str]:
 
 def _sizing(row: Mapping[str, Any], *, capital: float, risk_pct: float) -> dict[str, Any]:
     entry, stop = _f(row.get("entry")), _f(row.get("stop"))
-    if not entry or not stop or stop >= entry:
+    if (not entry or not stop or not 0 < stop < entry or not _f(capital) or capital <= 0
+            or not _f(risk_pct) or not 0 < risk_pct <= 1):
         return {"quantity": None, "capital": None, "rupee_risk": None}
     qty = int(min(capital * risk_pct / 100.0 / (entry - stop), capital * 0.10 / entry))
     return {"quantity": qty, "capital": round(qty * entry, 2), "rupee_risk": round(qty * (entry - stop), 2),
@@ -188,6 +189,8 @@ def _candidate(row: Mapping[str, Any], *, lane: str, capital: float, risk_pct: f
         "invalidation": f"Closes below the stop at ₹{_f(row.get('stop')):,.2f}." if _f(row.get("stop")) else "",
         "label": "VALIDATED" if validated else "EXPLORATION · experimental paper trade, not a validated signal",
     })
+    if not card["quantity"] and state == "ENTER NOW":
+        card.update(decision_state="NO TRADE", state_reason="No whole share fits the verified sizing limits.")
     if not validated:
         card["exploration_rank"] = exploration_rank(row)
     return card
@@ -322,19 +325,24 @@ def fno_view(directional: Mapping[str, Any] | None, *, session_ready: bool) -> d
         fe = dict(c.get("forward_evidence") or {})
         bid, ask = _f(contract.get("bid")), _f(contract.get("ask"))
         quote_ok = bool(bid and ask and ask >= bid > 0)
+        win = _f(fe.get("win_probability_pct"))
+        claim = (fe.get("probability_claim_available") is True and win is not None and 0 <= win <= 100
+                 and type(fe.get("n")) is int and fe["n"] > 0 and type(fe.get("win_probability_pct")) is not bool)
         row = {"symbol": sym, "contract": contract.get("symbol"), "option_type": contract.get("option_type"),
                "expiry": contract.get("expiry"), "lot_size": contract.get("lot_size"), "bid": bid, "ask": ask,
                "spread_pct": contract.get("spread_pct"), "oi": contract.get("oi"), "volume": contract.get("volume"),
                "entry": plan.get("entry"), "stop": plan.get("stop"), "target": plan.get("target"),
                "horizon": (setup.get("expected_move") or {}).get("horizon"), "asset": "INDEX F&O" if sym in INDEX_FNO else "STOCK F&O",
-               "probability": ({"available": True, "p_win": (_f(fe.get("win_probability_pct")) or 0.0) / 100.0,
+               "probability": ({"available": True, "p_win": win / 100.0,
                                 "effective_n": fe.get("n"), "quality": "FORWARD PAPER"}
-                               if fe.get("probability_claim_available") else {"available": False, "text": INSUFFICIENT}),
+                               if claim else {"available": False, "text": INSUFFICIENT}),
                "lane": EXPLORATION}
         if sym in INDEX_FNO or (sym and stock_paper):
-            if not quote_ok:
+            if session_ready is not True:
+                row.update(decision_state="NO TRADE", state_reason="Zerodha session and snapshot are unverified.")
+            elif not quote_ok:
                 row.update(decision_state="NO TRADE", state_reason="No executable bid and ask for this contract.")
-            elif not contract.get("eligible") or c.get("decision") != "PAPER_OPTION_CANDIDATE":
+            elif contract.get("eligible") is not True or c.get("decision") != "PAPER_OPTION_CANDIDATE":
                 row.update(decision_state="RESEARCH ONLY",
                            state_reason=str(contract.get("reject_reason") or c.get("reason") or "Contract failed the liquidity or plan check."))
             else:
@@ -552,8 +560,10 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         pass
     session_ready = False
     try:
-        import os
-        session_ready = bool(os.environ.get("KITE_ACCESS_TOKEN", "").strip())
+        from product.operator_health import _broker_lane
+        broker = _broker_lane()
+        session_ready = (broker.get("auth_status") == "SESSION_VALID"
+                         and broker.get("live_data_ready") is True and bool(broker.get("snapshot_id")))
     except Exception:
         pass
     session = str(((scan or {}).get("provenance") or {}).get("market_session_date") or (scan or {}).get("as_of_session") or "")[:10]

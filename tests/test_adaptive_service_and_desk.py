@@ -131,6 +131,10 @@ def test_lead_verdict_only_at_registered_checkpoints(tmp_path):
     assert svc.lead_status()["verdict"] == "PENDING" and "59 of 60" in svc.lead_status()["text"]
     with (tmp_path / "forward.jsonl").open("a") as fh:
         fh.write(json.dumps(rows[0]) + "\n")
+    assert svc.lead_status()["verdict"] == "PENDING"
+    assert svc.forward()["sessions_settled"] == 59
+    with (tmp_path / "forward.jsonl").open("a") as fh:
+        fh.write(json.dumps(dict(rows[0], session="d59")) + "\n")
     st = svc.lead_status()
     assert st["verdict"].startswith("PASSED") and st["reached"][0]["sessions"] == 60
     bad = [{"session": f"d{i}", "arms": {"lead": -0.1 if i % 2 else 0.08}} for i in range(120)]

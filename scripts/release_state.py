@@ -22,6 +22,10 @@ import sqlite3
 import subprocess
 import sys
 import urllib.request
+import urllib.error
+import errno
+import tempfile
+from contextlib import closing
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -50,43 +54,62 @@ def _git_sha() -> str:
 
 
 def _state_files(logs: Path):
-    for path in sorted(logs.rglob("*")):
-        if not path.is_file() or any(part in SKIP_DIRS for part in path.relative_to(logs).parts):
-            continue
-        if path.suffix in SQLITE_SUFFIXES | TEXT_SUFFIXES and path.stat().st_size <= MAX_BYTES:
-            yield path
+    def fail(error):
+        raise error
+    for folder, dirs, names in os.walk(logs, onerror=fail):
+        dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS)
+        if any((Path(folder) / d).is_symlink() for d in dirs):
+            raise ValueError("Linked state directory requires explicit backup review")
+        for name in sorted(names):
+            path = Path(folder) / name
+            if path.suffix in SQLITE_SUFFIXES | TEXT_SUFFIXES:
+                yield path
+
+
+def _snapshot(src, out):
+    if src.is_symlink() or not src.is_file():
+        raise ValueError("Expected regular state file")
+    if src.stat().st_size > MAX_BYTES:
+        raise ValueError("State exceeds backup size limit, review before release")
+    if src.suffix in SQLITE_SUFFIXES:
+        with closing(sqlite3.connect(src.resolve().as_uri() + "?mode=ro", uri=True, timeout=30)) as con:
+            with closing(sqlite3.connect(out)) as bak:
+                con.backup(bak)
+                bak.execute("PRAGMA journal_mode=DELETE")
+                if bak.execute("PRAGMA integrity_check").fetchone()[0] != "ok":
+                    raise ValueError("SQLite integrity check failed")
+    else:
+        shutil.copy2(src, out)
+        if _sha(src) != _sha(out):
+            raise ValueError("Source changed during backup")
 
 
 def backup(to: Path | None) -> int:
     from core.runtime_paths import logs_dir, runtime_root
-    logs = logs_dir()
-    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
-    dest = (to or runtime_root() / "backups") / f"release-{stamp}"
-    dest.mkdir(parents=True, exist_ok=False)
+    from core.atomic_io import atomic_write_text
+    logs = logs_dir().resolve(strict=True)
+    if (logs / ".qt-restore-pending").exists():
+        raise ValueError("Pending restore, backup refused")
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S-%f")
+    dest = ((to or runtime_root() / "backups") / f"release-{stamp}").resolve()
+    if logs in dest.parents or dest == logs:
+        raise ValueError("Choose a destination outside logs")
+    dest.mkdir(mode=0o700, parents=True, exist_ok=False)
     files, failed = [], []
     for src in _state_files(logs):
         rel = src.relative_to(logs)
         out = dest / "logs" / rel
         out.parent.mkdir(parents=True, exist_ok=True)
         try:
-            if src.suffix in SQLITE_SUFFIXES:
-                con = sqlite3.connect(f"file:{src}?mode=ro", uri=True, timeout=30)
-                bak = sqlite3.connect(out)
-                with bak:
-                    con.backup(bak)
-                check = bak.execute("PRAGMA integrity_check").fetchone()[0]
-                bak.close()
-                con.close()
-                if check != "ok":
-                    raise RuntimeError(f"integrity_check: {check}")
-            else:
-                shutil.copy2(src, out)
+            _snapshot(src, out)
             files.append({"path": str(rel), "sha256": _sha(out), "bytes": out.stat().st_size})
         except Exception as exc:
             failed.append({"path": str(rel), "error": f"{type(exc).__name__}: {exc}"[:200]})
+    if not files:
+        failed.append({"path": ".", "error": "Empty backup cannot protect a release"})
     manifest = {"schema": "quantterm-release-backup/1", "created_utc": stamp, "git_sha": _git_sha(),
                 "runtime_logs": str(logs), "files": files, "failed": failed}
-    (dest / "manifest.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
+    atomic_write_text(dest / "manifest.json", json.dumps(manifest, indent=1), durable=True)
     print(f"BACKUP {'OK' if not failed else 'INCOMPLETE'} files={len(files)} failed={len(failed)} dir={dest}")
     print(f"rollback: bash scripts/quantterm_release.sh rollback {dest}")
     for f in failed:
@@ -96,41 +119,82 @@ def backup(to: Path | None) -> int:
 
 def _answers(api: str) -> bool:
     try:
-        urllib.request.urlopen(f"{api}/api/health", timeout=3)
-        return True
+        with urllib.request.urlopen(f"{api}/api/health", timeout=3):
+            return True
+    except urllib.error.URLError as exc:
+        return getattr(exc.reason, "errno", None) != errno.ECONNREFUSED
     except Exception:
-        return False
+        return True
+
+
+def backup_dir(src):
+    if not (src / "manifest.json").is_file():
+        inner = sorted(p for p in src.glob("release-*") if (p / "manifest.json").is_file())
+        if not inner:
+            raise ValueError("No release manifest")
+        src = inner[-1]
+    return src.resolve(strict=True)
+
+
+def _validate(src, logs):
+    manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
+    if (manifest.get("schema") != "quantterm-release-backup/1" or manifest.get("failed") != []
+            or not isinstance(manifest.get("git_sha"), str) or not manifest.get("files") or Path(manifest["runtime_logs"]).resolve() != logs):
+        raise ValueError("Incomplete backup or wrong runtime")
+    seen = set()
+    for entry in manifest["files"]:
+        name = entry["path"]
+        rel = Path(name)
+        if (name != str(rel) or rel.is_absolute() or ".." in rel.parts or name.casefold() in seen
+                or rel.suffix not in SQLITE_SUFFIXES | TEXT_SUFFIXES):
+            raise ValueError("Invalid or duplicate path")
+        seen.add(name.casefold())
+        source, target = src / "logs" / rel, logs / rel
+        if (source.resolve(strict=True) != source or target.resolve() != target
+                or (target.exists() and not target.is_file()) or source.stat().st_size != entry["bytes"]
+                or _sha(source) != entry["sha256"]):
+            raise ValueError("State path or checksum mismatch")
+    return manifest
 
 
 def restore(src: Path, yes: bool, api: str) -> int:
     from core.runtime_paths import logs_dir
-    if not (src / "manifest.json").exists():
-        inner = sorted(p for p in src.glob("release-*") if (p / "manifest.json").exists())
-        if not inner:
-            print(f"REFUSED: no backup manifest in {src}. Pass the release-... folder printed by the backup command.")
-            return 2
-        src = inner[-1]
-        print(f"using the newest backup in that folder: {src}")
-    manifest = json.loads((src / "manifest.json").read_text(encoding="utf-8"))
-    if _answers(api):
-        print("REFUSED: the desk API is answering. Stop the desk first (bash scripts/quantterm_stop.sh).")
+    try:
+        src = backup_dir(src)
+        logs = logs_dir().resolve(strict=True)
+        manifest = _validate(src, logs)
+        if not yes:
+            print(f"Verified {len(manifest['files'])} files. Restore requires --yes and stopped services.")
+            return 0
+        if _answers(api):
+            raise ValueError("Cannot confirm stopped API")
+        # Stage every replacement before touching any existing database or its sidecars.
+        with tempfile.TemporaryDirectory(dir=logs, prefix=".qt-stage-") as tmp:
+            for entry in manifest["files"]:
+                rel = entry["path"]
+                staged = Path(tmp) / rel
+                staged.parent.mkdir(parents=True, exist_ok=True)
+                shutil.copy2(src / "logs" / rel, staged)
+                if _sha(staged) != entry["sha256"]:
+                    raise ValueError("Staged checksum mismatch")
+            if _answers(api) or logs_dir().resolve(strict=True) != logs:
+                raise ValueError("Desk restarted or runtime changed")
+            marker = logs / ".qt-restore-pending"
+            if marker.exists() and marker.read_text() != str(src):
+                raise ValueError("Resume the previous interrupted restore first")
+            from core.atomic_io import atomic_write_text
+            atomic_write_text(marker, str(src), durable=True)
+            for entry in manifest["files"]:
+                target = logs / entry["path"]
+                target.parent.mkdir(parents=True, exist_ok=True)
+                if target.suffix in SQLITE_SUFFIXES:
+                    for suffix in ("-wal", "-shm", "-journal"):
+                        Path(str(target) + suffix).unlink(missing_ok=True)
+                os.replace(Path(tmp) / entry["path"], target)
+            marker.unlink()
+    except (OSError, ValueError, TypeError, KeyError, AttributeError, RuntimeError) as exc:
+        print(f"REFUSED restore: {exc}")
         return 2
-    bad = [f["path"] for f in manifest["files"] if _sha(src / "logs" / f["path"]) != f["sha256"]]
-    if bad or manifest.get("failed"):
-        print(f"REFUSED: backup is not intact (mismatched={len(bad)} failed_at_backup={len(manifest.get('failed') or [])}).")
-        return 2
-    if not yes:
-        print(f"Would restore {len(manifest['files'])} files from commit {manifest['git_sha'][:12]}. Re-run with --yes.")
-        return 0
-    logs = logs_dir()
-    for f in manifest["files"]:
-        target = logs / f["path"]
-        target.parent.mkdir(parents=True, exist_ok=True)
-        staged = target.with_name(f"{target.name}.restore-{os.getpid()}")
-        shutil.copy2(src / "logs" / f["path"], staged)
-        for suffix in ("-wal", "-shm"):
-            Path(str(target) + suffix).unlink(missing_ok=True)
-        os.replace(staged, target)
     print(f"RESTORED files={len(manifest['files'])} git_sha={manifest['git_sha']}")
     return 0
 
@@ -152,7 +216,31 @@ def _load_host_env() -> None:
         pass
 
 
-def verify(api: str, telegram_test: bool) -> int:
+def _locked(payload):
+    return (payload.get("live_lock_verified") is True and payload.get("live_locked") is True
+            and payload.get("live_execution_authorized") is False)
+
+
+def _current_scan(desk, health, data):
+    history = health.get("history") or {}
+    session = desk.get("session")
+    return bool(session and desk.get("scan_available") is True
+                and desk.get("day_state") in ("NO TRADE", "EXPLORATION", "VALIDATED")
+                and health.get("lifecycle") == "READY" and history.get("provenance") == "OFFICIAL"
+                and history.get("current") is True and data.get("history_current") is True
+                and data.get("operations_running") is True and data.get("scan_saved") is True
+                and session == history.get("expected_session") == history.get("available_session")
+                == data["bhavcopy"]["expected_latest_completed_session"] == data["bhavcopy"]["available_session"])
+
+
+def _quota(desk):
+    lane = desk["lanes"]["EXPLORATION"]
+    cap, used, left = (lane[k] for k in ("cap_per_day", "used_today", "remaining"))
+    return (all(type(v) is int for v in (cap, used, left)) and 0 <= used <= cap <= 8
+            and left == cap - used), f"used={used} cap={cap} remaining={left}"
+
+
+def verify(api: str, telegram_test: bool, *, startup=False) -> int:
     _load_host_env()
     checks: list[tuple[str, bool, str]] = []
 
@@ -160,10 +248,18 @@ def verify(api: str, telegram_test: bool) -> int:
         try:
             ok, detail = fn()
         except Exception as exc:
-            ok, detail = False, f"{type(exc).__name__}: {exc}"[:160]
+            ok, detail = False, type(exc).__name__
         checks.append((name, bool(ok), str(detail)))
 
-    check("API health", lambda: (True, str(_get(api, "/api/health").get("status", "ok"))))
+    health = {}
+    def api_health():
+        health.update(_get(api, "/api/health"))
+        return (health.get("service") == "quantterm-terminal-api" and health.get("ok") is True
+                and health.get("lifecycle") in ("READY", "DEGRADED") and health.get("operational_ready") is True
+                and _locked(health)), f"lifecycle={health.get('lifecycle')} verified_lock={_locked(health)}"
+    check("API health", api_health)
+    check("Paper execution interlock", lambda: (_locked(_get(api, "/api/paper-autopilot")),
+                                                 "broker boundary must be verified and locked"))
     desk: dict = {}
 
     def _desk():
@@ -173,8 +269,12 @@ def verify(api: str, telegram_test: bool) -> int:
     check("Live trading locked", lambda: (desk.get("live_trading") == "LOCKED", desk.get("live_trading")))
     check("Validated lane holds only registered strategies",
           lambda: (desk["lanes"]["VALIDATED"]["strategies"] == [], "empty: nothing has passed its test"))
-    check("Exploration cap", lambda: (0 <= int(desk["lanes"]["EXPLORATION"]["cap_per_day"]) <= 8,
-                                      f"{desk['lanes']['EXPLORATION']['cap_per_day']} a day"))
+    check("Paper account", lambda: (desk.get("capital") == 10_000_000,
+                                     f"configured={desk.get('capital')} expected=10000000"))
+    check("Exploration cap", lambda: _quota(desk))
+    if not startup:
+        check("Current official session", lambda: (_current_scan(desk, health, _get(api, "/api/data-readiness")),
+                                                    f"scan={desk.get('session')} expected={(health.get('history') or {}).get('expected_session')}"))
     check("No probability without evidence on exploration cards",
           lambda: (all(not c["probability"]["available"] and not c["expectancy"]["available"]
                        for c in desk["top_five"]["cards"] if c["lane"] == "EXPLORATION"),
@@ -188,14 +288,14 @@ def verify(api: str, telegram_test: bool) -> int:
         if not engine.is_configured():
             return False, "TELEGRAM_BOT_TOKEN / TELEGRAM_CHAT_ID not set on this host"
         if telegram_test:
-            return bool(engine.send_test()), "one test message sent"
+            sent = bool(engine.send_test())
+            return sent, "one test message sent" if sent else "test delivery failed"
         return True, "configured (run with --telegram-test to send one test message)"
     check("Telegram", _telegram)
 
-    def _zerodha():
-        token = bool(os.environ.get("KITE_ACCESS_TOKEN", "").strip())
-        return True, "session token present" if token else "no session today: log in from the desk (paper entries and F&O quotes wait for it)"
-    check("Zerodha session", _zerodha)
+    if not startup:
+        check("Zerodha auth and snapshot", lambda: (desk["fno"]["session_ready"] is True,
+                                                    "requires current auth check and a broker snapshot"))
 
     def _futures():
         lim = desk["fno"]["futures_limits"]
@@ -207,16 +307,18 @@ def verify(api: str, telegram_test: bool) -> int:
         root = os.environ.get("QT_NATIVE_LIFECYCLE_ROOT", "").strip()
         journal = Path(root) / "actions.jsonl" if root else None
         if not journal or not journal.exists():
-            return True, "NOTE: research journal not found (set QT_NATIVE_LIFECYCLE_ROOT); overnight research not confirmed"
+            return False, "Research journal missing. Check QT_NATIVE_LIFECYCLE_ROOT."
         age_h = (datetime.now(timezone.utc).timestamp() - journal.stat().st_mtime) / 3600.0
-        return True, f"last research action {age_h:.0f}h ago" + ("" if age_h < 80 else " — NOTE: stale, check the research supervisor")
-    check("Overnight research journal", _research)
+        return 0 <= age_h < 80 and journal.stat().st_size > 0, f"last research action {age_h:.0f}h ago" + ("" if age_h < 80 else " — NOTE: stale, check the research supervisor")
+    if not startup:
+        check("Overnight research journal", _research)
 
     width = max(len(n) for n, _, _ in checks)
     for name, ok, detail in checks:
         print(f"{'PASS' if ok else 'FAIL'}  {name.ljust(width)}  {detail}")
     failed = [n for n, ok, _ in checks if not ok]
-    print(f"VERIFY {'OK' if not failed else 'FAILED'} passed={len(checks) - len(failed)} failed={len(failed)} git_sha={_git_sha()[:12]}")
+    mode = "STARTUP ONLY" if startup else "DAILY PAPER CHECK"
+    print(f"{mode} VERIFY {'OK' if not failed else 'FAILED'} passed={len(checks) - len(failed)} failed={len(failed)} git_sha={_git_sha()[:12]}")
     return 0 if not failed else 1
 
 
@@ -231,13 +333,15 @@ def main(argv=None) -> int:
     r.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8765"))
     v = sub.add_parser("verify")
     v.add_argument("--api", default=os.environ.get("QT_API_URL", "http://127.0.0.1:8765"))
+    v.add_argument("--startup", action="store_true")
     v.add_argument("--telegram-test", action="store_true")
     args = ap.parse_args(argv)
+    _load_host_env()
     if args.cmd == "backup":
         return backup(args.to)
     if args.cmd == "restore":
         return restore(args.src, args.yes, args.api)
-    return verify(args.api.rstrip("/"), args.telegram_test)
+    return verify(args.api.rstrip("/"), args.telegram_test, startup=args.startup)
 
 
 if __name__ == "__main__":

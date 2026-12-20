@@ -139,7 +139,7 @@ def _auth_evidence_is_current(job: dict[str, Any], now: datetime | None = None) 
     rollover = current.replace(hour=6, minute=0, second=0, microsecond=0)
     if current < rollover:
         rollover -= timedelta(days=1)
-    return finished >= rollover.timestamp()
+    return rollover.timestamp() <= finished <= current.timestamp()
 
 
 def _broker_lane() -> dict[str, Any]:
@@ -156,11 +156,8 @@ def _broker_lane() -> dict[str, Any]:
     except Exception:
         snapshot = ""
 
-    passed = status == "SUCCEEDED" and (
-        "AUTH_READY" in result or "SESSION_VALID" in result or result == "READY"
-    )
+    passed = status == "SUCCEEDED" and result.strip() in {"AUTH_READY", "SESSION_VALID", "READY"}
     stale_auth = passed and not _auth_evidence_is_current(job)
-    auth_ready = passed and not stale_auth
     token_problem = (
         "TOKEN" in error_code
         or "SESSION_EXPIRED" in error_code
@@ -173,6 +170,7 @@ def _broker_lane() -> dict[str, Any]:
         for marker in ("TIMEOUT", "CONNECTION", "NETWORK", "PROVIDER_UNAVAILABLE")
     )
 
+    auth_ready = passed and not stale_auth and not token_problem and not provider_problem and not error_code
     if stale_auth:
         state = "CHECKING"
         detail = ("The last Zerodha auth check passed before the most recent 06:00 IST token rollover; "

@@ -227,7 +227,10 @@ def isolate_mutable_runtime_state(tmp_path_factory, monkeypatch, request):
         # The legacy F&O suites exercise the book with stock underlyings and many same-day entries; the
         # release defaults (index only, shared exploration cap) are tested in test_fno_index_paper_policy.
         monkeypatch.setenv("QT_FNO_PAPER_UNDERLYINGS", "*")
-        monkeypatch.setenv("QT_FNO_SHARED_EXPLORATION_CAP", "0")
+        # Use real reservations against an isolated account for legacy F&O fixtures.
+        if request.module.__name__.rsplit(".", 1)[-1].startswith(("test_fo_", "test_fno_", "test_unknown_fno", "test_money_paths")):
+            quota = tmp_path_factory.mktemp("paper_quota") / "quota.json"
+            monkeypatch.setattr("product.paper_autopilot._exploration_path", lambda: quota)
     paper_mem = tmp_path_factory.mktemp("paper_memory") / "paper_memory.json"
     monkeypatch.setenv("QT_PAPER_MEMORY", str(paper_mem))
     auto_journal = tmp_path_factory.mktemp("autopilot_journal") / "journal.json"
