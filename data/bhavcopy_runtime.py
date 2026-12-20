@@ -80,6 +80,16 @@ def _snapshot(store) -> dict[str, Any]:
         sessions = int(store._store_sessions or 0)
         latest = store._store_last_day
     dates = store._dates_on_disk()
+    # Accepted permitted-source sessions (data.eod_failover, host setting QT_EOD_VENDOR_FAILOVER=1) are history
+    # too, each with its own level; official archives always win for their own session.
+    vendor: dict = {}
+    try:
+        from data import eod_failover as EF
+        if EF.vendor_enabled():
+            vendor = EF.accepted_vendor_sessions(store._BHAV_DIR.parent)
+    except Exception:
+        vendor = {}
+    all_dates = sorted(set(dates) | set(vendor))
     # Existing processes may hold a poisoned pickle in memory. Cross-check
     # its advertised last session with *validated* CSV dates, rather than
     # marking stale/holiday data as READY until a restart.
@@ -88,8 +98,8 @@ def _snapshot(store) -> dict[str, Any]:
         from research.intelligence.data.nse_calendar import is_session, load_holidays
         invalid_session = (
             not is_session(latest, load_holidays())
-            or not dates
-            or latest > dates[-1]
+            or not all_dates
+            or latest > all_dates[-1]
         )
     from data import fixture_provenance
     prov = fixture_provenance.state()
@@ -108,6 +118,10 @@ def _snapshot(store) -> dict[str, Any]:
         "latest_date": latest.isoformat() if isinstance(latest, date) else str(latest or ""),
         "csv_files": len(dates),
         "csv_latest_date": dates[-1].isoformat() if dates else "",
+        "vendor_latest_date": max(vendor).isoformat() if vendor else "",
+        "vendor_sessions": {d.isoformat(): lvl for d, lvl in sorted(vendor.items())},
+        "latest_level": (vendor.get(latest, "OFFICIAL") if isinstance(latest, date) else "MISSING"),
+        "confirmed": (vendor.get(latest, "OFFICIAL") in ("OFFICIAL", "VENDOR_FINAL")) if isinstance(latest, date) else False,
         "cache_exists": bool(store._PKL.exists()),
         "cache_path": str(store._PKL),
         "bhavcopy_dir": str(store._BHAV_DIR),
@@ -207,6 +221,9 @@ def official_history_freshness(
         csv_raw = str(current.get("csv_latest_date") or "")[:10]
         if csv_raw > latest_raw:
             latest_raw = csv_raw
+        vendor_raw = str(current.get("vendor_latest_date") or "")[:10]
+        if vendor_raw > latest_raw:
+            latest_raw = vendor_raw
     try:
         latest = date.fromisoformat(latest_raw) if latest_raw else None
     except ValueError:
@@ -263,6 +280,11 @@ def official_history_freshness(
         "available_session": latest.isoformat() if latest is not None else latest_raw,
         "stale_sessions": 0 if current_ok else (stale_sessions if stale_sessions is not None else None),
         "reason_code": reason_code,
+        # dual-stage EOD (20 Dec 2026): the available session's level; new paper entries need confirmed=True
+        "level": (dict(current.get("vendor_sessions") or {}).get(latest.isoformat(), "OFFICIAL")
+                  if latest is not None else "MISSING"),
+        "confirmed": (dict(current.get("vendor_sessions") or {}).get(latest.isoformat(), "OFFICIAL")
+                      in ("OFFICIAL", "VENDOR_FINAL")) if latest is not None else False,
         "store_loaded": ready,
         "history": current,
     }

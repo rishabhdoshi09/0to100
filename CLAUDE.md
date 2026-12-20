@@ -296,7 +296,17 @@ don't assume "the equity learning loop" means a single pipeline.
 
 Quotes: **Kite (primary when logged in) → NSE snapshot → Google Finance**.
 History: **NSE bhavcopy** (official EOD + intraday overlay). yfinance is a
-last-resort fallback and for intraday Terminal charts only. Yahoo/Google
+last-resort fallback and for intraday Terminal charts only.
+Permitted-source EOD continuity (owner directive 20 Dec 2026; host setting
+`QT_EOD_VENDOR_FAILOVER=1`): while `nse_web` stays refused, `data/eod_failover.py`
+supplies each session from **Upstox** (Kite = in-memory cross-check only, terms 4(b)).
+Dual stage: evening `VENDOR_PROVISIONAL` (last-trade close) = research and
+PRELIMINARY rankings only; after 09:20 IST next session `VENDOR_FINAL` (official
+close via `prev_close_price`, or daily candles for gap repair). New paper entries and
+outcome settlement/learning require OFFICIAL or VENDOR_FINAL; exits are never gated.
+Vendor files live in `logs/bhav_vendor` (never `logs/bhav`), keep `PROVISIONAL_CLOSE`
++ `FINALIZED_AT` for point-in-time replays (`eod_failover.close_as_of`). Zero-volume
+carried-forward bars are not sessions. No external LLM calls anywhere (core/llm_policy.py). Yahoo/Google
 must never be a primary dependency again.
 
 **Enforced (E3, 7 Dec 2026):** `data/egress_guard.py` makes `data/source_permissions.py`

@@ -589,7 +589,7 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         allocator = research_allocator.desk_view()
     except Exception:
         pass
-    return build_daily_desk(
+    desk = build_daily_desk(
         lane=lane, adaptive=adaptive, intelligence=intelligence, sufficiency=sufficiency, allocator=allocator,
         book_risk=_book_risk(book, capital),
         scan=scan, funnel=funnel, directional=directional, capital=capital, exploration_cap=cap,
@@ -600,6 +600,25 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         scorecard=selection_scorecard.summary(),
         research=overnight_research(__import__("os").environ.get("QT_NATIVE_LIFECYCLE_ROOT", "").strip()),
         lifecycle=_read_json(runtime_root() / "research" / "strategy_lifecycle_verification.json", {}))
+    desk["data_quality"] = data_quality()
+    return desk
+
+
+def data_quality() -> dict[str, Any]:
+    """The history level behind today's desk (dual-stage EOD, owner directive 20 Dec 2026). Never raises.
+
+    OFFICIAL / VENDOR_FINAL = confirmed closes (new paper entries allowed by this gate); VENDOR_PROVISIONAL =
+    evening last-trade closes (rankings preliminary, new entries wait); anything else = UNAVAILABLE."""
+    try:
+        from data.bhavcopy_runtime import official_history_freshness
+        f = official_history_freshness(require_store=False)
+        level = str(f.get("level") or "UNAVAILABLE")
+        return {"session": f.get("available_session"), "level": level, "confirmed": f.get("confirmed") is True,
+                "current": f.get("current") is True,
+                "ranking_stage": "PRELIMINARY" if level == "VENDOR_PROVISIONAL" else "CONFIRMED",
+                "vendor_sessions": dict(f.get("vendor_sessions") or {})}
+    except Exception as exc:
+        return {"level": "UNAVAILABLE", "confirmed": False, "error": type(exc).__name__}
 
 
 def on_scan(scan: Mapping[str, Any] | None, *, notifier: Any = None) -> dict[str, Any]:

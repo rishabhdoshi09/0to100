@@ -25,6 +25,9 @@ PAPER_TRADING_DISABLED = "PAPER_TRADING_DISABLED"
 MARKET_NOT_READY = "MARKET_NOT_READY"
 OUTSIDE_ENTRY_WINDOW = "OUTSIDE_ENTRY_WINDOW"
 STALE_RECOMMENDATION = "STALE_RECOMMENDATION"
+#: dual-stage EOD (owner directive 20 Dec 2026): provisional evening prices rank, confirmed closes trade
+PREVIOUS_CLOSE_UNCONFIRMED = "PREVIOUS_CLOSE_UNCONFIRMED"
+PRELIMINARY_RANKING = "PRELIMINARY_RANKING"
 LOW_QUALITY_SETUP = "LOW_QUALITY_SETUP"
 INVALID_SYMBOL = "INVALID_SYMBOL"
 DATA_UNAVAILABLE = "DATA_UNAVAILABLE"
@@ -1195,6 +1198,31 @@ def run_reco_paper_cycle(*args, **kwargs):
         return _run_reco_paper_cycle(*args, **kwargs)
 
 
+def previous_close_gate(payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
+    """Dual-stage EOD gate for NEW paper entries (owner directive 20 Dec 2026).
+
+    Blocks only on positive evidence of unconfirmed data: the latest history session is a permitted-source
+    session still at VENDOR_PROVISIONAL (its close is the evening last trade, not the exchange's official close),
+    or the scan behind these recommendations was computed on provisional history (a preliminary ranking).
+    Missing or stale history is handled by the existing readiness gates. Exits are never gated here."""
+    level = ""
+    try:
+        from data.bhavcopy_runtime import official_history_freshness
+        level = str(official_history_freshness(require_store=False).get("level") or "")
+    except Exception:
+        level = ""
+    if level in ("VENDOR_PROVISIONAL", "REJECTED"):
+        return {"entries_allowed": False, "level": level,
+                "reason": f"{PREVIOUS_CLOSE_UNCONFIRMED}: the previous session's close is {level}; "
+                          "new entries wait for the confirmed close (after 09:20 IST)"}
+    scan_level = str(((payload or {}).get("provenance") or {}).get("history_level") or "")
+    if scan_level == "VENDOR_PROVISIONAL":
+        return {"entries_allowed": False, "level": scan_level,
+                "reason": f"{PRELIMINARY_RANKING}: these recommendations were ranked on provisional closes; "
+                          "a scan on confirmed closes is required before new entries"}
+    return {"entries_allowed": True, "level": level or "UNKNOWN", "reason": ""}
+
+
 def _run_reco_paper_cycle(
     *,
     book,
@@ -1279,6 +1307,10 @@ def _run_reco_paper_cycle(
 
     if not paper_enabled:
         cycle_reasons.append(PAPER_TRADING_DISABLED)
+    close_gate = previous_close_gate(payload)
+    if entries_allowed and not close_gate["entries_allowed"]:
+        # New entries wait for confirmed closes; open positions keep their monitoring and exits unchanged.
+        entries_allowed, entry_block_reason = False, close_gate["reason"]
     if not entries_allowed:
         cycle_reasons.append(str(entry_block_reason or OUTSIDE_ENTRY_WINDOW))
     if payload and reco_is_stale(payload, now=clock):

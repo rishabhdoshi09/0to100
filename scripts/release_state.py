@@ -297,6 +297,10 @@ def verify(api: str, telegram_test: bool, *, startup=False) -> int:
     check("Telegram", _telegram)
 
     if not startup:
+        check("Confirmed previous close (new entries)", lambda: (
+            (desk.get("data_quality") or {}).get("confirmed", True) is True,
+            f"level={(desk.get('data_quality') or {}).get('level', 'OFFICIAL')} "
+            "(provisional = preliminary rankings; finalized after 09:20 IST)"))
         check("Zerodha auth and snapshot", lambda: (desk["fno"]["session_ready"] is True,
                                                     "requires current auth check and a broker snapshot"))
 

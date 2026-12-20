@@ -1389,6 +1389,16 @@ def run_outcome_resolution(ctx) -> JobResult:
             blocked_on=DEP_OUTCOME_DATA,
             failures={H.SNAPSHOT_STALE},
         )
+    level = str(official.get("level") or "")
+    if level in ("VENDOR_PROVISIONAL", "REJECTED"):
+        # Dual-stage EOD (owner directive 20 Dec 2026): outcomes settle and learning learns on CONFIRMED closes only.
+        # A provisional (evening last-trade) close is finalized from the official close after 09:20 IST.
+        return JobResult(
+            JS.BLOCKED,
+            f"confirmed closes required before outcome settlement and learning ({available} is {level})",
+            blocked_on=DEP_OUTCOME_DATA,
+            failures={H.SNAPSHOT_STALE},
+        )
     result: dict = {}
     resolve_error = ""
     try:

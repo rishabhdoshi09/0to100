@@ -152,3 +152,13 @@ def test_previous_day_prefers_official_and_skips_rejected_vendor_days(tmp_path):
     (vd / "02032025.decision.json").write_text(json.dumps({"accepted": False, "level": "VENDOR_PROVISIONAL"}))
     day, closes = EF.previous_day(tmp_path, S)
     assert day == date(2025, 2, 28) and closes == {"AAA": 10.5}
+
+
+def test_zero_volume_carried_forward_bars_are_not_sessions():
+    """18 Dec 2026: Upstox returned o=h=l=c, volume-0 bars for 16 names absent from the official bhavcopy."""
+    master = _master(3)
+    q = _quotes(master)
+    keys = list(master)
+    q[keys[1]]["live_ohlc"].update(open=50.0, high=50.0, low=50.0, close=50.0, volume=0)
+    bars = EF.bars_from_upstox(q, master, S)
+    assert set(bars) == {"S000", "S002"}

@@ -1213,9 +1213,25 @@ class MarketOperationsWorker:
             }
         return result
 
+    def _run_vendor_eod(self, operation_id: str) -> dict[str, Any]:
+        """Permitted-source EOD (data.eod_failover, host setting QT_EOD_VENDOR_FAILOVER=1): acquire, finalize
+        and repair recent sessions before the history build. Never fails DATA_PREPARE; states are reported."""
+        try:
+            from core.runtime_paths import logs_dir
+            from data import eod_failover as EF
+            if not EF.vendor_enabled():
+                return {"enabled": False}
+            self._progress(operation_id, "VENDOR_EOD", "Permitted-source EOD: acquire / finalize / repair")
+            return EF.run_scheduled(logs_dir())
+        except Exception as exc:
+            return {"enabled": True, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
     def _run_data_prepare(self, operation: dict[str, Any]) -> dict[str, Any]:
         operation_id = str(operation["operation_id"])
+        vendor_eod = self._run_vendor_eod(operation_id)
         history = self._ensure_history(operation_id)
+        if vendor_eod.get("enabled"):
+            history = {**dict(history or {}), "vendor_eod": vendor_eod}
         try:
             fno = self._run_fno(operation)
             return {"history": history, "fno": fno}

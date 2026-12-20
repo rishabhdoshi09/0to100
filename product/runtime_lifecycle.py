@@ -249,6 +249,9 @@ def inspect_runtime(*, api_serving: bool = True) -> dict[str, Any]:
             READY if history_usable else (DEGRADED if history_present else FAILED),
             detail=(
                 f"as of {history.get('available_session') or history.get('latest_date') or 'unknown'}"
+                + (f" · {history.get('level')} (Upstox; "
+                   + ("confirmed" if history.get("confirmed") else "provisional: rankings preliminary, new entries wait")
+                   + ")" if str(history.get("level") or "OFFICIAL") != "OFFICIAL" else "")
                 if history_current
                 else (
                     f"usable through {history.get('available_session') or 'unknown'} · "

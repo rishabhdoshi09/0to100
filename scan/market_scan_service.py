@@ -521,6 +521,14 @@ def run_whole_market_scan(
     # temporarily missing session identity while post-scan overlays are still
     # being persisted.
     provenance = dict(payload.get("provenance") or {})
+    try:   # dual-stage EOD: the history level this scan ranked on (VENDOR_PROVISIONAL = preliminary ranking)
+        from data.bhavcopy_runtime import official_history_freshness
+        _fresh = official_history_freshness(require_store=False)
+        provenance["history_level"] = str(_fresh.get("level") or "")
+        provenance["history_confirmed"] = _fresh.get("confirmed") is True
+        provenance["ranking_stage"] = "PRELIMINARY" if provenance["history_level"] == "VENDOR_PROVISIONAL" else "CONFIRMED"
+    except Exception:
+        provenance.setdefault("history_level", "UNKNOWN")
     if snapshot_at_start:
         try:
             import json

@@ -66,6 +66,8 @@ class Bar:
     close: float
     volume: float
     close_basis: str = "LAST_TRADE"      # LAST_TRADE (evening) or OFFICIAL (prev_close_price next session)
+    provisional_close: float | None = None   # the evening value a decision before finalization could see (PIT)
+    finalized_at: str = ""                   # when the official close replaced it (IST ISO); "" = never
 
 
 @dataclass
@@ -126,6 +128,10 @@ def bars_from_upstox(quotes: Mapping[str, Mapping[str, Any]], master: Mapping[st
             continue
         if not _finite_positive(o, h, l, c) or h < max(o, c) or l > min(o, c) or v < 0:
             continue
+        if v <= 0:
+            # No trade, no bar: Upstox carries the previous price forward (o=h=l=c, volume 0) for names the
+            # exchange's bhavcopy omits that day (18 Dec 2026: 16 such names, all absent from the official file).
+            continue
         out[ident["symbol"]] = Bar(ident["symbol"], ident["series"], o, h, l, c, v)
     return out
 
@@ -173,7 +179,8 @@ def validate(session: date, bars: Mapping[str, Bar], *, expected_universe: Itera
 
 
 def finalize(bars: Mapping[str, Bar], full_quotes_next: Mapping[str, Mapping[str, Any]],
-             master: Mapping[str, Mapping[str, str]], session: date, next_session: date) -> tuple[dict[str, Bar], int]:
+             master: Mapping[str, Mapping[str, str]], session: date, next_session: date,
+             *, now: datetime | None = None) -> tuple[dict[str, Bar], int]:
     """Replace each provisional close with the exchange's official close (next session's ``prev_close_price``).
 
     A quote counts only if its live bar is dated ``next_session`` (so its previous close names ``session``).
@@ -194,6 +201,9 @@ def finalize(bars: Mapping[str, Bar], full_quotes_next: Mapping[str, Mapping[str
         if not _finite_positive(official):
             continue
         b = out[ident["symbol"]]
+        if b.provisional_close is None:
+            b.provisional_close = b.close                   # kept for point-in-time replays of earlier decisions
+        b.finalized_at = (now or datetime.now(IST)).isoformat(timespec="seconds")
         b.close, b.close_basis = official, "OFFICIAL"
         b.high, b.low = max(b.high, official), min(b.low, official)
         done += 1
@@ -222,12 +232,14 @@ def write_session(logs: Path, session: date, bars: Mapping[str, Bar], decision: 
     import io
     buf = io.StringIO()
     w = csv.writer(buf)
-    w.writerow(BHAV_FIELDS)
+    w.writerow(BHAV_FIELDS + ("CLOSE_BASIS", "PROVISIONAL_CLOSE", "FINALIZED_AT"))
     day = session.strftime("%d-%b-%Y")
     for sym in sorted(bars):
         b = bars[sym]
+        prov = b.provisional_close if b.provisional_close is not None else (b.close if b.close_basis != "OFFICIAL" else None)
         w.writerow([b.symbol, b.series, day, "", f"{b.open:.2f}", f"{b.high:.2f}", f"{b.low:.2f}", "",
-                    f"{b.close:.2f}", "", f"{b.volume:.0f}", "", "", "", ""])
+                    f"{b.close:.2f}", "", f"{b.volume:.0f}", "", "", "", "",
+                    b.close_basis, "" if prov is None else f"{prov:.2f}", b.finalized_at])
     path = root / f"{stem}.csv"
     atomic_write_text(path, buf.getvalue(), durable=True)
     return path
@@ -333,13 +345,17 @@ def finalize_session(logs: Path, session: date, next_session: date, *, client=No
     bars: dict[str, Bar] = {}
     with (vendor_dir(logs) / f"{stem}.csv").open(newline="") as fh:
         for row in csv.DictReader(fh):
+            prov = row.get("PROVISIONAL_CLOSE") or ""
             bars[row["SYMBOL"]] = Bar(row["SYMBOL"], row["SERIES"], float(row["OPEN_PRICE"]), float(row["HIGH_PRICE"]),
-                                      float(row["LOW_PRICE"]), float(row["CLOSE_PRICE"]), float(row["TTL_TRD_QNTY"]))
+                                      float(row["LOW_PRICE"]), float(row["CLOSE_PRICE"]), float(row["TTL_TRD_QNTY"]),
+                                      close_basis=row.get("CLOSE_BASIS") or "LAST_TRADE",
+                                      provisional_close=float(prov) if prov else None,
+                                      finalized_at=row.get("FINALIZED_AT") or "")
     from data.upstox_client import UpstoxClient
     client = client or UpstoxClient()
     master = _upstox_master(client)
     wanted = [k for k, v in master.items() if v["symbol"] in bars]
-    final, _ = finalize(bars, _quotes(client, wanted, "quotes"), master, session, next_session)
+    final, _ = finalize(bars, _quotes(client, wanted, "quotes"), master, session, next_session, now=now)
     write_session(logs, session, final, decision)
     return decision
 
@@ -370,3 +386,292 @@ def main(argv: Sequence[str] | None = None) -> int:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+# ----------------------------------------------------------------------------- store integration (desk history)
+CONFIRMED_LEVELS = frozenset({OFFICIAL, FINAL})
+
+
+def vendor_enabled(env: Mapping[str, str] | None = None) -> bool:
+    """Host setting QT_EOD_VENDOR_FAILOVER=1 lets the desk's history use accepted vendor sessions."""
+    import os
+    return str((env if env is not None else os.environ).get("QT_EOD_VENDOR_FAILOVER", "")).strip() == "1"
+
+
+def _csv_sha(path: Path) -> str | None:
+    import hashlib
+    try:
+        return hashlib.sha256(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
+def vendor_day_file(logs: Path, session: date) -> Path | None:
+    """The accepted vendor CSV for ``session`` when no official archive exists; else None."""
+    stem = session.strftime("%d%m%Y")
+    if (logs / "bhav" / f"{stem}.csv").is_file():
+        return None
+    prov = session_provenance(logs, session)
+    path = vendor_dir(logs) / f"{stem}.csv"
+    return path if prov.get("accepted") and path.is_file() else None
+
+
+def vendor_days(logs: Path, candidates: Iterable[date]) -> list[date]:
+    """Candidate sessions served by an accepted vendor file (official archive absent)."""
+    return sorted(d for d in candidates if vendor_day_file(logs, d) is not None)
+
+
+def _applied_path(logs: Path) -> Path:
+    return vendor_dir(logs) / "applied.json"
+
+
+def applied(logs: Path) -> dict[str, dict[str, Any]]:
+    try:
+        data = json.loads(_applied_path(logs).read_text(encoding="utf-8"))
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def stale_applied_days(logs: Path, days: Iterable[date]) -> list[date]:
+    """Vendor days whose file changed since the store merged it (e.g. provisional -> final)."""
+    held = applied(logs)
+    out = []
+    for d in days:
+        path = vendor_day_file(logs, d)
+        rec = held.get(d.isoformat())
+        if path is not None and (rec is None or rec.get("sha256") != _csv_sha(path)):   # unknown = re-merge (idempotent)
+            out.append(d)
+    return sorted(out)
+
+
+def record_applied(logs: Path, days: Iterable[date]) -> None:
+    """Remember which vendor file content the store merged for each day (official days are dropped)."""
+    from core.atomic_io import atomic_write_text
+    held = applied(logs)
+    changed = False
+    for d in days:
+        path = vendor_day_file(logs, d)
+        key = d.isoformat()
+        if path is None:
+            changed |= held.pop(key, None) is not None
+            continue
+        held[key] = {"sha256": _csv_sha(path), "level": session_provenance(logs, d).get("level"),
+                     "applied_at": datetime.now(IST).isoformat(timespec="seconds")}
+        changed = True
+    if changed:
+        vendor_dir(logs).mkdir(parents=True, exist_ok=True)
+        atomic_write_text(_applied_path(logs), json.dumps(held, indent=1, sort_keys=True), durable=True)
+
+
+def session_level(logs: Path, session: date) -> str:
+    """OFFICIAL | VENDOR_FINAL | VENDOR_PROVISIONAL | REJECTED | MISSING for ``session``."""
+    return str(session_provenance(logs, session).get("level") or "MISSING")
+
+
+def accepted_vendor_sessions(logs: Path) -> dict[date, str]:
+    """{session: level} for accepted vendor decisions with no official archive (the desk's vendor history)."""
+    out: dict[date, str] = {}
+    root = vendor_dir(logs)
+    try:
+        names = [p.name for p in root.glob("*.decision.json")]
+    except OSError:
+        return out
+    for name in names:
+        try:
+            d = datetime.strptime(name.split(".", 1)[0], "%d%m%Y").date()
+        except ValueError:
+            continue
+        if vendor_day_file(logs, d) is not None:
+            out[d] = session_level(logs, d)
+    return out
+
+
+# ----------------------------------------------------------------------------- gap repair, retries, scheduling
+#: measured 20 Dec 2026 (17 Dec, 40-name sample): Upstox's daily historical candle close equals the official close
+#: (40/40; it equalled the last trade only 11/40), and open/high/low and volume matched 40/40.
+CANDLE_CLOSE_IS_OFFICIAL = True
+CANDLE_WIRE_CAP = 1800          # per pass: under Upstox's 2,000 standard requests per 30 minutes
+MAX_ATTEMPTS_PER_DAY = 6
+RETRY_SPACING = timedelta(minutes=15)
+REPAIR_LOOKBACK_SESSIONS = 10
+EVENING_AFTER = time(15, 45)
+
+
+def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int = CANDLE_WIRE_CAP) -> Decision | None:
+    """Rebuild ``session`` from Upstox daily candles (official closes), resumable across passes.
+
+    Returns the Decision once every universe key was attempted, else None (resume next pass). Never more than
+    ``wire_cap`` requests per call."""
+    from data.upstox_client import UpstoxClient, UpstoxRefused
+    client = client or UpstoxClient()
+    stem = session.strftime("%d%m%Y")
+    root = vendor_dir(logs)
+    root.mkdir(parents=True, exist_ok=True)
+    work = root / f"{stem}.candles.partial.json"
+    try:
+        state = json.loads(work.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        state = {"master": None, "bars": {}, "tried": []}
+    master = state.get("master") or _upstox_master(client)
+    state["master"] = master
+    tried = set(state.get("tried") or [])
+    spent = 0
+    for key in sorted(master):
+        if key in tried:
+            continue
+        if spent >= wire_cap:
+            break
+        try:
+            resp = client.historical_candles(key, "days", 1, session.isoformat(), session.isoformat())
+            spent += 1
+        except UpstoxRefused:
+            break
+        except Exception:
+            spent += 1
+            continue                                    # transient: retried on a later pass (not marked tried)
+        tried.add(key)
+        for c in ((resp.data or {}).get("candles") or []):
+            try:
+                if datetime.fromisoformat(str(c[0])).date() != session:
+                    continue
+                o, h, l, cl, v = (float(x) for x in c[1:6])
+            except (TypeError, ValueError, IndexError):
+                continue
+            ident = master[key]
+            if (ident.get("series") in ORDINARY_SERIES and _finite_positive(o, h, l, cl) and v > 0
+                    and h >= max(o, cl) and l <= min(o, cl)):
+                state["bars"][ident["symbol"]] = [ident["series"], o, h, l, cl, v]
+    state["tried"] = sorted(tried)
+    from core.atomic_io import atomic_write_text
+    atomic_write_text(work, json.dumps(state), durable=True)
+    if len(tried) < len(master):
+        return None
+    basis = "OFFICIAL" if CANDLE_CLOSE_IS_OFFICIAL else "LAST_TRADE"
+    repaired_at = datetime.now(IST).isoformat(timespec="seconds")   # strict PIT: unknown to any earlier decision
+    bars = {s: Bar(s, v[0], v[1], v[2], v[3], v[4], v[5], close_basis=basis, finalized_at=repaired_at)
+            for s, v in state["bars"].items()}
+    _, prev = previous_day(logs, session)
+    decision = validate(session, bars, expected_universe=set(prev), previous_close=prev,
+                        ca_symbols=ca_symbols_on(logs, session), source="upstox_candles")
+    if not prev:
+        decision.reasons.append("NO_PREVIOUS_SESSION_ON_DISK")
+        decision.accepted = False
+    write_session(logs, session, {s: b for s, b in bars.items() if s not in decision.suspect}, decision)
+    work.unlink(missing_ok=True)
+    return decision
+
+
+def _attempts_path(logs: Path) -> Path:
+    return vendor_dir(logs) / "attempts.json"
+
+
+def _may_attempt(logs: Path, session: date, now: datetime) -> bool:
+    try:
+        rec = json.loads(_attempts_path(logs).read_text(encoding="utf-8")).get(session.isoformat()) or {}
+    except (OSError, ValueError):
+        rec = {}
+    if rec.get("day") == now.date().isoformat() and int(rec.get("n") or 0) >= MAX_ATTEMPTS_PER_DAY:
+        return False
+    try:
+        return now - datetime.fromisoformat(rec["last"]) >= RETRY_SPACING
+    except (KeyError, TypeError, ValueError):
+        return True
+
+
+def _note_attempt(logs: Path, session: date, now: datetime, outcome: str) -> None:
+    from core.atomic_io import atomic_write_text
+    path = _attempts_path(logs)
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    rec = data.get(session.isoformat()) or {}
+    n = int(rec.get("n") or 0) + 1 if rec.get("day") == now.date().isoformat() else 1
+    data[session.isoformat()] = {"day": now.date().isoformat(), "n": n, "last": now.isoformat(), "outcome": outcome[:300]}
+    vendor_dir(logs).mkdir(parents=True, exist_ok=True)
+    atomic_write_text(path, json.dumps(data, indent=1, sort_keys=True), durable=True)
+
+
+def run_scheduled(logs: Path, *, now: datetime | None = None, client=None, sessions: Sequence[date] | None = None,
+                  next_session_of=None) -> dict[str, Any]:
+    """One scheduled pass (market ops DATA_PREPARE). Idempotent; official files always win; never raises.
+
+    For each recent session not yet OFFICIAL or VENDOR_FINAL, oldest first:
+      * the latest completed session, evening (after 15:45 IST, before the next session's 09:20): quote snapshot
+        -> VENDOR_PROVISIONAL (preliminary rankings only);
+      * the latest completed session after 09:20 IST of the next session: prev_close_price -> VENDOR_FINAL;
+      * anything older, or a quote path that failed: daily candles (official closes) -> VENDOR_FINAL, bounded.
+    Each session is retried at most MAX_ATTEMPTS_PER_DAY times a day, RETRY_SPACING apart."""
+    now = now or datetime.now(IST)
+    out: dict[str, Any] = {"enabled": vendor_enabled(), "actions": [], "states": {}}
+    if not out["enabled"]:
+        return out
+    if sessions is None or next_session_of is None:
+        from research.intelligence.data.nse_calendar import is_session, load_holidays, publication_window
+        hols = load_holidays()
+        completed = publication_window(now, hols)["completed_session"]
+        recent, d = [], completed
+        while len(recent) < REPAIR_LOOKBACK_SESSIONS:
+            if is_session(d, hols):
+                recent.append(d)
+            d -= timedelta(days=1)
+        sessions = sorted(recent)
+
+        def next_session_of(day: date) -> date:          # noqa: F811
+            nxt = day + timedelta(days=1)
+            while not is_session(nxt, hols):
+                nxt += timedelta(days=1)
+            return nxt
+    latest = max(sessions)
+    for d in sorted(sessions):
+        level = session_level(logs, d)
+        out["states"][d.isoformat()] = level
+        if level in CONFIRMED_LEVELS or not _may_attempt(logs, d, now):
+            continue
+        nxt = next_session_of(d)
+        final_time = datetime.combine(nxt, FINAL_AFTER, IST)
+        try:
+            if d == latest and level != PROVISIONAL and datetime.combine(d, EVENING_AFTER, IST) <= now < final_time:
+                dec = acquire(logs, d, client=client)
+                action = "acquire_quotes"
+            elif d == latest and level == PROVISIONAL and now >= final_time:
+                dec = finalize_session(logs, d, nxt, client=client, now=now)
+                action = "finalize_prev_close"
+            elif now >= final_time:
+                dec = repair_from_candles(logs, d, client=client)
+                action = "repair_candles" if dec is not None else "repair_candles_partial"
+            else:
+                continue
+            outcome = "partial" if dec is None else ("accepted " + dec.level if dec.accepted else "rejected " + "; ".join(dec.reasons))
+        except Exception as exc:                          # retried on a later pass
+            action, outcome = "error", f"{type(exc).__name__}: {exc}"
+        _note_attempt(logs, d, now, outcome)
+        out["actions"].append({"session": d.isoformat(), "action": action, "outcome": outcome[:300]})
+        out["states"][d.isoformat()] = session_level(logs, d)
+    return out
+
+
+def close_as_of(logs: Path, session: date, symbol: str, as_of: datetime) -> tuple[float | None, str]:
+    """Point-in-time close of ``symbol`` for ``session`` as it was knowable at ``as_of`` (owner directive item 7).
+
+    Official archive: its close (basis OFFICIAL). Vendor session: the provisional evening close for any ``as_of``
+    before the row was finalized, the official close only from ``finalized_at`` on. Unknown: (None, "MISSING")."""
+    stem = session.strftime("%d%m%Y")
+    official = logs / "bhav" / f"{stem}.csv"
+    path = official if official.is_file() else vendor_day_file(logs, session)
+    if path is None:
+        return None, "MISSING"
+    with path.open(newline="", encoding="latin-1") as fh:
+        for row in csv.DictReader(fh, skipinitialspace=True):
+            row = {(k or "").strip().upper(): (v or "").strip() for k, v in row.items()}
+            if row.get("SYMBOL", "").upper() != symbol.upper():
+                continue
+            if path == official:
+                return float(row["CLOSE_PRICE"]), "OFFICIAL"
+            fin = row.get("FINALIZED_AT") or ""
+            if row.get("CLOSE_BASIS") == "OFFICIAL" and (not fin or datetime.fromisoformat(fin) <= as_of):
+                return float(row["CLOSE_PRICE"]), "OFFICIAL"
+            prov = row.get("PROVISIONAL_CLOSE") or ""
+            return (float(prov), "PROVISIONAL") if prov else (None, "UNKNOWN_AT_AS_OF")
+    return None, "MISSING"

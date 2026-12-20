@@ -294,6 +294,26 @@ def _latest_series(allday: pd.DataFrame) -> dict[str, str]:
     return dict(zip(last["symbol"].astype(str), last["series"].astype(str)))
 
 
+def _vendor_day_path(d: date) -> Optional[Path]:
+    """An accepted permitted-source session (data.eod_failover) when no official archive exists.
+
+    Only with the host setting QT_EOD_VENDOR_FAILOVER=1. The file lives in logs/bhav_vendor, never in the official
+    directory, and its level (VENDOR_PROVISIONAL / VENDOR_FINAL) is reported by data.eod_failover.session_level."""
+    from data import eod_failover as EF
+    if not EF.vendor_enabled():
+        return None
+    return EF.vendor_day_file(_BHAV_DIR.parent, d)
+
+
+def _vendor_candidates(candidates: list[date]) -> tuple[list[date], list[date]]:
+    """(vendor days usable now, vendor days whose content changed since merged) — empty unless enabled."""
+    from data import eod_failover as EF
+    if not EF.vendor_enabled():
+        return [], []
+    days = EF.vendor_days(_BHAV_DIR.parent, candidates)
+    return days, EF.stale_applied_days(_BHAV_DIR.parent, days)
+
+
 def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
     """Parse one day's file → DataFrame[symbol, series, open, high, low, close, volume].
 
@@ -302,7 +322,9 @@ def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
     """
     path = _day_path(d)
     if not path.exists():
-        return None
+        path = _vendor_day_path(d)
+        if path is None:
+            return None
     try:
         # Some NSE archives aren't valid UTF-8 (stray high bytes) — a plain read
         # throws and we silently LOSE that trading day. latin-1 decodes every byte,
@@ -527,6 +549,7 @@ def _incremental_append(new_days: list[date]) -> None:
     frames = [f for _, f in parsed]
     allday = pd.concat(frames, ignore_index=True)
     appended = {d.isoformat() for d, _ in parsed}
+    held_before = _store_dates()
     dropped = 0
     with _lock:
         # An archive is the authority for its own session. A symbol it does
@@ -573,13 +596,20 @@ def _incremental_append(new_days: list[date]) -> None:
         if _store_last_day is None or newest >= _store_last_day:
             _SERIES_LAST.update(_latest_series(allday))
         _store_last_day = newest if _store_last_day is None else max(_store_last_day, newest)
-        _store_sessions += len(frames)
+        # a re-append of a session already held (a vendor day finalized) replaces its rows, never adds a session
+        _store_sessions += sum(1 for d, _ in parsed if pd.Timestamp(d).value not in held_before)
         _bump_revision_locked()
     if dropped:
         log.warning("bhav_store_overlay_rows_dropped", rows=dropped,
                     reason="symbol absent from that session's official archive")
     log.info("bhav_store_appended", days=len(frames), latest=str(_store_last_day))
     _save_pkl()
+    try:
+        from data import eod_failover as EF
+        if EF.vendor_enabled():
+            EF.record_applied(_BHAV_DIR.parent, [d for d, _ in parsed])
+    except Exception as exc:                       # never fails the append; the next build re-checks
+        log.warning("bhav_vendor_applied_record_failed", error=str(exc)[:200])
 
 
 def _store_dates() -> set:
@@ -658,6 +688,8 @@ def build_store(days: int = DEFAULT_DAYS, progress=None, should_stop=None) -> in
             )
 
     available = [d for d in candidates if _is_valid_archive(_day_path(d), d)]
+    vendor, refreshed = _vendor_candidates([d for d in candidates if d not in set(available)])
+    available = sorted(set(available) | set(vendor))
     if len(available) < _MIN_DAYS:
         log.warning("bhav_insufficient_history", have=len(available))
         return 0
@@ -686,6 +718,7 @@ def build_store(days: int = DEFAULT_DAYS, progress=None, should_stop=None) -> in
         if deep_enough and last:
             present = _store_dates()
             late = [d for d in available if d <= last and pd.Timestamp(d).value not in present]
+        late = sorted(set(late) | set(refreshed))           # finalized vendor days replace provisional rows
         if last == newest and deep_enough and not late:
             if _SAVE_PENDING:
                 _save_pkl()                   # a save the repair deferred
