@@ -10,6 +10,17 @@ set -euo pipefail
 APP_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 SYSTEM_PYTHON="${QT_SYSTEM_PYTHON:-$(command -v python3)}"
 
+# An installed host keeps its storage identity in .env. Read those keys (only those) before the
+# defaults below, so a re-run from a plain shell neither checks nor attaches the OLD default image
+# and Stage 4 never rewrites .env with it. A fresh host without them keeps the defaults.
+if [[ -f "$APP_DIR/.env" ]]; then
+  STORAGE_EXPORTS="$("$SYSTEM_PYTHON" "$APP_DIR/scripts/host_storage_env.py" "$APP_DIR/.env")" || {
+    echo "[MAC SETUP] cannot read storage settings from $APP_DIR/.env" >&2; exit 1; }
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then export "$line"; fi
+  done <<<"$STORAGE_EXPORTS"
+fi
+
 EXTERNAL_VOLUME="${QT_STORAGE_EXTERNAL_VOLUME:-/Volumes/Expansion}"
 STORAGE_BUNDLE="${QT_STORAGE_BUNDLE:-$EXTERNAL_VOLUME/QuantTermStorage.sparsebundle}"
 STORAGE_MOUNT="${QT_STORAGE_MOUNT:-/Volumes/QuantTermStorage}"

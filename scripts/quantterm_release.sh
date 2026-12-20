@@ -53,10 +53,27 @@ if _answers(sys.argv[1]):
     raise SystemExit("Cannot confirm stopped API. State unchanged.")' "$API"
 }
 
+load_storage_env() {
+  # The storage identity lives in the host .env (never printed); a plain shell lacks it and the
+  # preflight would fall back to the OLD default image (fail closed when mounted, wrong attach when
+  # absent). Export only the allow-listed storage keys, then refuse to guess.
+  local env_file="${QT_HOST_ENV_FILE:-$ROOT/.env}" exports line
+  exports="$("$PY" "$ROOT/scripts/host_storage_env.py" "$env_file")" || {
+    echo "[release] cannot read the storage settings from $env_file" >&2; exit 1; }
+  while IFS= read -r line; do
+    if [[ -n "$line" ]]; then export "$line"; fi
+  done <<<"$exports"
+  if [[ -z "${QT_STORAGE_BUNDLE:-}" ]]; then
+    echo "[release] QT_STORAGE_BUNDLE is not configured in $env_file; refusing to guess the storage image" >&2
+    exit 1
+  fi
+}
+
 cmd="${1:-}"; shift || true
 case "$cmd" in
   start|install|backup|rollback|verify)
     if [[ "$(uname -s)" == Darwin ]]; then
+      load_storage_env
       export QT_RUNTIME_ROOT_REQUIRE_EXISTING=1
       export QT_STORAGE_PREFLIGHT_REQUIRED=1 QT_STORAGE_PREFLIGHT_PYTHON="$PY"
       bash scripts/quantterm_storage_preflight.sh
