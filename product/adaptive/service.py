@@ -69,8 +69,38 @@ def _read(path: Path, default: Any = None) -> Any:
         return default
 
 
+def _repair_torn_tail(path: Path) -> None:
+    """Quarantine an incomplete final fragment (no trailing newline) left by a power cut mid-append.
+
+    A committed row always ends with a newline (written and fsynced as one line). Without this, the next append
+    lands on the fragment's line and turns BOTH into one unparseable row, blocking forward evidence for good (the
+    owner's Mac lost power mid-write repeatedly on 20 Dec 2026). The fragment's cohort was never marked settled,
+    so it is re-appended whole; the fragment itself is kept in ``<name>.torn`` for audit."""
+    try:
+        size = path.stat().st_size
+    except OSError:
+        return
+    if size == 0:
+        return
+    with path.open("rb+") as fh:
+        fh.seek(size - 1)
+        if fh.read(1) == b"\n":
+            return
+        fh.seek(0)
+        data = fh.read()
+        keep = data.rfind(b"\n") + 1
+        with path.with_name(path.name + ".torn").open("ab") as q:
+            q.write(data[keep:] + b"\n")
+            q.flush()
+            os.fsync(q.fileno())
+        fh.truncate(keep)
+        fh.flush()
+        os.fsync(fh.fileno())
+
+
 def _append(path: Path, row: dict) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    _repair_torn_tail(path)
     with path.open("a", encoding="utf-8") as fh:
         fh.write(json.dumps(row, default=_plain) + "\n")
         fh.flush()
@@ -81,11 +111,14 @@ def _forward_sessions(path: Path):
     """One settled cohort per signal session. Never skip a damaged checkpoint."""
     seen = {}
     try:
-        lines = path.read_text(encoding="utf-8").splitlines()
+        text = path.read_text(encoding="utf-8")
+        lines = text.splitlines()
     except FileNotFoundError:
         return [], None
     except (OSError, UnicodeError):
         return [], "UNREADABLE_LEDGER"
+    if lines and not text.endswith("\n"):
+        lines = lines[:-1]                     # an incomplete final append was never committed (see _append)
     for line in lines:
         if not line.strip():
             continue
