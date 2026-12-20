@@ -546,25 +546,39 @@ def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int
     master = state.get("master") or _upstox_master(client)
     state["master"] = master
     tried = set(state.get("tried") or [])
-    spent = 0
+    failures = dict(state.get("failures") or {})            # key -> consecutive failed attempts across passes
+    kinds = dict(state.get("error_kinds") or {})
+    spent, streak, sent0 = 0, 0, int(getattr(client, "wire_sent", 0) or 0)
     from core.atomic_io import atomic_write_text
 
     def checkpoint() -> None:
-        state["tried"] = sorted(tried)
+        state["tried"], state["failures"], state["error_kinds"] = sorted(tried), failures, kinds
         atomic_write_text(work, json.dumps(state), durable=True)
     for key in sorted(master):
         if key in tried:
             continue
+        spent = int(getattr(client, "wire_sent", 0) or 0) - sent0 if hasattr(client, "wire_sent") else spent
         if spent >= wire_cap:
             break
         try:
             resp = client.historical_candles(key, "days", 1, session.isoformat(), session.isoformat())
-            spent += 1
+            if not hasattr(client, "wire_sent"):
+                spent += 1
+            streak = 0
+            failures.pop(key, None)
         except UpstoxRefused:
-            break
-        except Exception:
-            spent += 1
-            continue                                    # transient: retried on a later pass (not marked tried)
+            break                                       # budget, circuit open or refused path: stop this pass
+        except Exception as exc:
+            if not hasattr(client, "wire_sent"):
+                spent += 1
+            kinds[type(exc).__name__] = kinds.get(type(exc).__name__, 0) + 1
+            failures[key] = failures.get(key, 0) + 1
+            streak += 1
+            if failures[key] >= 3:
+                tried.add(key)                          # a key failing 3 times is abandoned (coverage shows it)
+            if streak >= 20:
+                break                                   # systemic (rate limit, outage): resume next pass
+            continue
         for c in ((resp.data or {}).get("candles") or []):
             try:
                 if datetime.fromisoformat(str(c[0])).date() != session:

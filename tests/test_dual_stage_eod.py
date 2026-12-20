@@ -349,3 +349,28 @@ def test_finalization_is_due_from_0920_ist_of_the_next_session():
     assert not EF.finalization_due(fri, datetime(2025, 3, 8, 12, 0, tzinfo=IST), holidays=set())
     assert not EF.finalization_due(fri, datetime(2025, 3, 10, 9, 19, tzinfo=IST), holidays=set())
     assert EF.finalization_due(fri, datetime(2025, 3, 10, 9, 20, tzinfo=IST), holidays=set())
+
+
+def test_candle_repair_abandons_a_permanently_failing_key_and_stops_on_systemic_errors(tmp_path):
+    _official(tmp_path, PREV)
+
+    class OneBad(FakeUpstox):
+        def historical_candles(self, key, unit, n, to_date, from_date=None):
+            if key.endswith("INE0000007"):
+                raise RuntimeError("instrument not found")
+            return super().historical_candles(key, unit, n, to_date, from_date)
+
+    up = OneBad(candles_for={S})
+    dec = None
+    for _ in range(3):                                            # three passes: the bad key is tried three times
+        dec = EF.repair_from_candles(tmp_path, S, client=up) or dec
+    assert dec is not None and dec.accepted and dec.present == N - 1   # coverage shows the abandoned key
+
+    class AllDown(FakeUpstox):
+        def historical_candles(self, *a, **k):
+            self.calls["candles"] += 1
+            raise RuntimeError("HTTP 503")
+    down = AllDown()
+    other = date(2025, 3, 6)
+    assert EF.repair_from_candles(tmp_path, other, client=down) is None
+    assert down.calls["candles"] == 20                            # stopped after 20 consecutive errors
