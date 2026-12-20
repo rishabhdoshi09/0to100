@@ -442,7 +442,11 @@ def _load_pkl(*, remove_invalid: bool = True) -> bool:
         # An old pickle may already contain a holiday bar fabricated from a
         # mismatched filename. Reject it; never declare that cache current.
         last_day = data.get("last_day")
-        if not isinstance(last_day, date) or last_day not in _dates_on_disk():
+        if not isinstance(last_day, date) or (
+                last_day not in _dates_on_disk() and _vendor_day_path(last_day) is None):
+            # The cached last session must be backed by an archive on disk: an official one, or (host setting
+            # QT_EOD_VENDOR_FAILOVER=1) an accepted permitted-source session. Without the second case every
+            # process start rejected the pickle and rebuilt 500 sessions from CSV whenever the latest was vendor.
             log.warning("bhav_cached_session_rejected", last_day=str(last_day))
             return False
         store, pending = data["store"], dict(data.get("pending") or {})

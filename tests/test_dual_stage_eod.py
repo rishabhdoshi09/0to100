@@ -318,3 +318,34 @@ def test_a_disconnected_volume_creates_nothing_and_is_reported(tmp_path, monkeyp
     assert not (tmp_path / "Volumes").exists()                          # no fallback directory, ever
     with pytest.raises(EF.StorageUnavailable):
         EF.write_session(gone, S, {}, EF.Decision(session=S.isoformat(), source="x", accepted=False, level=EF.PROVISIONAL))
+
+
+def test_a_pickle_ending_on_an_accepted_vendor_day_loads_without_a_full_rebuild(tmp_path, monkeypatch):
+    from data import bhavcopy_store as BS
+    monkeypatch.setattr(BS, "_BHAV_DIR", tmp_path / "bhav")
+    _official(tmp_path, PREV)
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    EF.acquire(tmp_path, S, client=FakeUpstox())
+    monkeypatch.setattr(BS, "_dates_on_disk", lambda: [PREV])
+    assert BS._vendor_day_path(S) is not None                       # the check _load_pkl now also accepts
+    monkeypatch.delenv("QT_EOD_VENDOR_FAILOVER")
+    assert BS._vendor_day_path(S) is None                           # off: official archives only, as before
+
+
+def test_a_due_finalization_is_queued_when_a_scan_finds_provisional_history(monkeypatch):
+    from operations import market_ops as MO
+    calls = []
+    fake = SimpleNamespace(store=SimpleNamespace(enqueue=lambda kind, **kw: calls.append((kind, kw)) or ({}, True)))
+    monkeypatch.setattr(EF, "finalization_due", lambda session, now=None, holidays=None: session == S)
+    W = MO.MarketOperationsWorker
+    assert W._queue_finalization_if_due(fake, {"level": "OFFICIAL", "available_session": S.isoformat()}) is False
+    assert W._queue_finalization_if_due(fake, {"level": "VENDOR_PROVISIONAL", "available_session": NEXT.isoformat()}) is False
+    assert W._queue_finalization_if_due(fake, {"level": "VENDOR_PROVISIONAL", "available_session": S.isoformat()}) is True
+    assert calls[0][0] == MO.DATA_PREPARE and calls[0][1]["payload"]["reason"] == "VENDOR_FINALIZATION_DUE"
+
+
+def test_finalization_is_due_from_0920_ist_of_the_next_session():
+    fri, mon = date(2025, 3, 7), date(2025, 3, 10)
+    assert not EF.finalization_due(fri, datetime(2025, 3, 8, 12, 0, tzinfo=IST), holidays=set())
+    assert not EF.finalization_due(fri, datetime(2025, 3, 10, 9, 19, tzinfo=IST), holidays=set())
+    assert EF.finalization_due(fri, datetime(2025, 3, 10, 9, 20, tzinfo=IST), holidays=set())

@@ -562,6 +562,7 @@ class MarketOperationsWorker:
         operation_id = str(operation["operation_id"])
         ready, freshness = self._history_ready()
         if ready:
+            self._queue_finalization_if_due(freshness)
             pending = bool(freshness.get("publication_pending"))
             self._progress(
                 operation_id,
@@ -1225,6 +1226,26 @@ class MarketOperationsWorker:
             return EF.run_scheduled(logs_dir())
         except Exception as exc:
             return {"enabled": True, "error": f"{type(exc).__name__}: {exc}"[:300]}
+
+    def _queue_finalization_if_due(self, freshness: dict[str, Any]) -> bool:
+        """A provisional latest session whose official close is due (09:20 IST next session) gets a DATA_PREPARE.
+
+        History is "current" while provisional, so nothing else would finalize it; the scan still runs (a
+        PRELIMINARY ranking) and the finalization's confirmed-price rescan is what allows entries."""
+        if str(freshness.get("level") or "") != "VENDOR_PROVISIONAL":
+            return False
+        try:
+            from datetime import date as _date
+            from data import eod_failover as EF
+            if not EF.finalization_due(_date.fromisoformat(str(freshness.get("available_session"))[:10])):
+                return False
+            self.store.enqueue(DATA_PREPARE, lane=LANES[DATA_PREPARE], requested_by="vendor_finalization",
+                               payload={"reason": "VENDOR_FINALIZATION_DUE",
+                                        "session": freshness.get("available_session")},
+                               deduplicate=True)
+            return True
+        except Exception:
+            return False
 
     def _rescan_on_confirmed(self, vendor_eod: dict[str, Any]) -> bool:
         """Confirmed closes (a session became VENDOR_FINAL) re-rank the market before any entry: queue a scan.

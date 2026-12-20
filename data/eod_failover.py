@@ -714,3 +714,18 @@ def close_as_of(logs: Path, session: date, symbol: str, as_of: datetime) -> tupl
             prov = row.get("PROVISIONAL_CLOSE") or ""
             return (float(prov), "PROVISIONAL") if prov else (None, "UNKNOWN_AT_AS_OF")
     return None, "MISSING"
+
+
+def finalization_due(session: date, now: datetime | None = None, holidays=None) -> bool:
+    """True from 09:20 IST of the session after ``session``: Upstox's prev_close_price then names ``session``."""
+    if holidays is None:
+        from research.intelligence.data.nse_calendar import load_holidays
+        holidays = load_holidays()
+    from research.intelligence.data.nse_calendar import is_session
+    nxt = session + timedelta(days=1)
+    while not is_session(nxt, holidays):
+        nxt += timedelta(days=1)
+    now = now or datetime.now(IST)
+    if now.tzinfo is None:
+        now = now.replace(tzinfo=IST)
+    return now >= datetime.combine(nxt, FINAL_AFTER, IST)
