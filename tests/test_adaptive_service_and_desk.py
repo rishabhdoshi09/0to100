@@ -10,6 +10,18 @@ import pytest
 from product.adaptive import features as FX
 from product.adaptive import service as SV
 
+# The warm-start seed, the ALR-L1 registration and the recorded release reports are private evidence
+# (derived from licensed data): stage.py / quantterm_restore.py restore them into a guarded checkout and
+# they are never committed to the public repository. Tests that read them run wherever they are restored
+# (the Mac staging, release and production checkouts) and are skipped, with this reason, where they are not.
+_ROOT = __import__("pathlib").Path(__file__).resolve().parents[1]
+_PRIVATE_EVIDENCE = [_ROOT / "product/adaptive" / n for n in ("seed_state.json", "fill_model.json", "lead_ALR-L1.json")] + [
+    _ROOT / "docs/research/alpha_release_2026-12" / n
+    for n in ("allocator_queue.json", "data_sufficiency.json", "scorecard_replay.json", "scorecard_synthetic.json")]
+needs_private_evidence = pytest.mark.skipif(
+    not all(p.is_file() for p in _PRIVATE_EVIDENCE),
+    reason="private release evidence not restored in this checkout (never committed; restore with quantterm_restore.py)")
+
 
 def _frames(n=40, T=330, seed=0):
     rng = np.random.default_rng(seed)
@@ -64,6 +76,7 @@ def test_history_features_use_only_bars_up_to_the_session():
     assert all(np.isnan(v) for v in FX.history_features(None, days[280]).values())
 
 
+@needs_private_evidence
 def test_freeze_is_once_per_session_and_settle_teaches_once(tmp_path):
     frames, days = _frames()
     svc = SV.Service(tmp_path)
@@ -90,6 +103,7 @@ def test_freeze_is_once_per_session_and_settle_teaches_once(tmp_path):
     assert snap["settled"] and len(snap["y"]) == 40
 
 
+@needs_private_evidence
 def test_warm_start_comes_from_the_seed_and_suspensions_start_empty(tmp_path):
     svc = SV.Service(tmp_path).load()
     assert svc.meta["warm_start"]["cohorts_learned"] > 2000 and "HISTORICAL SIMULATION" in svc.meta["warm_start"]["evidence_class"]
@@ -123,6 +137,7 @@ def test_a_torn_state_file_falls_back_to_the_previous_save(tmp_path):
     assert SV.Service(tmp_path).freeze(_scan(frames, days[302]), history=hist)["frozen"]
 
 
+@needs_private_evidence
 def test_lead_verdict_only_at_registered_checkpoints(tmp_path):
     svc = SV.Service(tmp_path)
     rows = [{"session": f"d{i}", "arms": {"lead": 0.2 + 0.01 * ((i * 7) % 5), "benchmark": 0.0, "adaptive": 0.0, "lane": 0.0, "equal_weight": 0.0}}
@@ -246,6 +261,7 @@ def test_allocator_blocks_a_repeated_failure_and_demotes_a_failing_family(tmp_pa
     assert next(i for i in AL.queue(grown)["ideas"] if i["id"] == "DAILY-PV-MORE")["status"] == "READY"   # genuinely new evidence
 
 
+@needs_private_evidence
 def test_recorded_release_files_are_consistent():
     from data import sufficiency as SF
     from product import intelligence_scorecard as IS
