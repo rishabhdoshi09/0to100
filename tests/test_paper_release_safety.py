@@ -223,3 +223,16 @@ def test_release_shell_never_reports_false_success(tmp_path, step):
     assert "Startup passed" not in proc.stdout
     assert not (tmp_path / "did-start").exists()
     assert (tmp_path / "did-install").exists() == (step == "stack")
+
+
+def test_host_backup_dir_setting_is_used_when_no_destination_is_given(storage, monkeypatch, tmp_path):
+    logs, _ = storage
+    ssd = tmp_path / "ssd-backups"
+    monkeypatch.setattr(rs, "_load_host_env", lambda: None)
+    monkeypatch.setenv("QT_RELEASE_BACKUP_DIR", str(ssd))
+    assert rs.main(["backup"]) == 0
+    (made,) = ssd.glob("release-*")
+    assert json.loads((made / "manifest.json").read_text())["runtime_logs"] == str(logs.resolve())
+    monkeypatch.delenv("QT_RELEASE_BACKUP_DIR")
+    assert rs.main(["backup"]) == 0
+    assert len(list((tmp_path / "backups").glob("release-*"))) == 1     # unset: the runtime's backups folder

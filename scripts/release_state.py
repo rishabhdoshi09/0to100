@@ -322,6 +322,16 @@ def verify(api: str, telegram_test: bool, *, startup=False) -> int:
     return 0 if not failed else 1
 
 
+def _host_backup_dir() -> Path | None:
+    """Host setting QT_RELEASE_BACKUP_DIR (from the host .env): where release backups go when --to is not given.
+
+    On the Mac the runtime lives on a USB HDD sparsebundle (~20 random IOPS): a 2.25 GB backup with its SQLite
+    integrity checks onto that volume takes hours with the desk stopped. An internal-SSD folder is fast and
+    keeps the copy off the drive whose loss it protects against. Unset: the runtime's backups folder."""
+    raw = os.environ.get("QT_RELEASE_BACKUP_DIR", "").strip()
+    return Path(raw).expanduser() if raw else None
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -338,7 +348,7 @@ def main(argv=None) -> int:
     args = ap.parse_args(argv)
     _load_host_env()
     if args.cmd == "backup":
-        return backup(args.to)
+        return backup(args.to or _host_backup_dir())
     if args.cmd == "restore":
         return restore(args.src, args.yes, args.api)
     return verify(args.api.rstrip("/"), args.telegram_test, startup=args.startup)
