@@ -1199,26 +1199,33 @@ def run_reco_paper_cycle(*args, **kwargs):
 
 
 def previous_close_gate(payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
-    """Dual-stage EOD gate for NEW paper entries (owner directive 20 Dec 2026).
+    """Price-data gate for every NEW risk-increasing paper entry: equities, options and futures (owner 20-21 Dec).
 
-    Blocks only on positive evidence of unconfirmed data: the latest history session is a permitted-source
-    session still at VENDOR_PROVISIONAL (its close is the evening last trade, not the exchange's official close),
-    or the scan behind these recommendations was computed on provisional history (a preliminary ranking).
-    Missing or stale history is handled by the existing readiness gates. Exits are never gated here."""
-    level = ""
+    Blocks when the history level cannot be read (UNKNOWN), when history exists but is not usable for the
+    current session (STALE), when the latest session is a permitted-source session still VENDOR_PROVISIONAL or
+    REJECTED (its close is not the exchange's official close), or when the scan behind these recommendations was
+    ranked on provisional closes (PRELIMINARY_RANKING). A runtime with no history at all is blocked upstream
+    (PAPER_CYCLE: NO_DATA_SNAPSHOT; scans need current history). Exits, monitoring and reconciliation are never
+    gated here."""
     try:
         from data.bhavcopy_runtime import official_history_freshness
-        level = str(official_history_freshness(require_store=False).get("level") or "")
-    except Exception:
-        level = ""
+        fresh = official_history_freshness(require_store=False)
+    except Exception as exc:
+        return {"entries_allowed": False, "level": "UNKNOWN",
+                "reason": f"{MARKET_NOT_READY}: price-data state UNKNOWN ({type(exc).__name__}); new entries wait"}
+    level = str(fresh.get("level") or "")
     if level in ("VENDOR_PROVISIONAL", "REJECTED"):
         return {"entries_allowed": False, "level": level,
                 "reason": f"{PREVIOUS_CLOSE_UNCONFIRMED}: the previous session's close is {level}; "
                           "new entries wait for the confirmed close (after 09:20 IST)"}
+    if level not in ("", "MISSING") and fresh.get("usable_for_scan") is False:
+        return {"entries_allowed": False, "level": "STALE",
+                "reason": f"{MARKET_NOT_READY}: price history is STALE "
+                          f"({fresh.get('available_session')} < {fresh.get('expected_latest_completed_session')})"}
     scan_level = str(((payload or {}).get("provenance") or {}).get("history_level") or "")
-    if scan_level == "VENDOR_PROVISIONAL":
+    if scan_level in ("VENDOR_PROVISIONAL", "UNKNOWN"):
         return {"entries_allowed": False, "level": scan_level,
-                "reason": f"{PRELIMINARY_RANKING}: these recommendations were ranked on provisional closes; "
+                "reason": f"{PRELIMINARY_RANKING}: these recommendations were ranked on {scan_level} closes; "
                           "a scan on confirmed closes is required before new entries"}
     return {"entries_allowed": True, "level": level or "UNKNOWN", "reason": ""}
 

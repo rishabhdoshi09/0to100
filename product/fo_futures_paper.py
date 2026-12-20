@@ -330,6 +330,11 @@ def run_cycle(directional: Mapping[str, Any], *, client: Any, now: datetime, all
     symbols = [p["symbol"] for p in book["open"] + book["shadow_open"]]
     wanted = []
     if allow_new_entries:
+        # Missing/stale/unknown/provisional prices block NEW futures entries; manage() still runs exits.
+        from product.paper_autopilot import previous_close_gate
+        if not previous_close_gate(directional)["entries_allowed"]:
+            allow_new_entries = False
+    if allow_new_entries:
         instruments = read_nfo_instruments(client)
         for c in directional.get("candidates") or []:
             und = str((c or {}).get("symbol") or "").upper()

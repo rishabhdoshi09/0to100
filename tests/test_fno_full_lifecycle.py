@@ -643,3 +643,48 @@ def test_contract_evidence_full_lifecycle_through_real_production_path(tmp_path,
 
     # ---- Live money stays locked throughout. ----
     assert get_live_execution_state().locked is True
+
+
+def test_unconfirmed_prices_block_new_option_and_futures_entries_but_exits_still_settle(tmp_path, monkeypatch):
+    """Owner directive 21 Dec 2026: missing/stale/unknown/provisional prices block every risk-increasing entry;
+    exits and reconciliation are preserved."""
+    import product.paper_autopilot as PA
+    monkeypatch.setenv("QT_CONDITIONAL_EVIDENCE", str(tmp_path / "conditional_evidence.json"))
+    monkeypatch.setenv("QT_LEARNING_POLICIES", str(tmp_path / "policies.json"))
+    blocked = {"entries_allowed": False, "level": "VENDOR_PROVISIONAL",
+               "reason": "PREVIOUS_CLOSE_UNCONFIRMED: provisional"}
+    allowed = {"entries_allowed": True, "level": "OFFICIAL", "reason": ""}
+    gate = {"now": blocked}
+    monkeypatch.setattr(PA, "previous_close_gate", lambda payload=None: gate["now"])
+    setup = _setup()
+    fo_db = tmp_path / "fo.sqlite3"
+    opened_at = datetime(2026, 9, 1, 10, 15, 0, tzinfo=IST)
+    cand = _directional([_candidate("LOSERCO", setup=setup, instrument_token=1)])
+    with FoPaperStore(fo_db) as store:
+        first = run_fo_paper_cycle(cand, client=_QuoteClient(last=50, high=50, low=50, bid=49), now_ist=opened_at,
+                                   allow_new_entries=True, store=store, capital=200_000)
+    assert first["opened_count"] == 0
+    gate["now"] = allowed
+    with FoPaperStore(fo_db) as store:
+        second = run_fo_paper_cycle(cand, client=_QuoteClient(last=50, high=50, low=50, bid=49), now_ist=opened_at,
+                                    allow_new_entries=True, store=store, capital=200_000)
+    assert second["opened_count"] == 1
+    gate["now"] = blocked                                               # prices go provisional again
+    client = _IntradayQuoteClient(
+        last=30, high=32, low=28, bid=29,
+        entry_minute_rows=[{"date": "2026-09-01T10:15:00+05:30", "open": 49.0, "high": 55.0, "low": 45.0, "close": 51.0}],
+        intraday_rows=[{"date": "2026-09-01T10:16:00+05:30", "open": 45.0, "high": 46.0, "low": 30.0, "close": 32.0}])
+    with FoPaperStore(fo_db) as store:
+        exit_cycle = run_fo_paper_cycle({"available": True, "candidates": []}, client=client,
+                                        now_ist=opened_at.replace(hour=10, minute=20), allow_new_entries=True,
+                                        store=store, capital=200_000, cost_model=lambda e, x, q: 25.0,
+                                        cost_model_name="TEST_COSTS")
+    assert exit_cycle["settled_count"] == 1                              # the stop exit is never gated
+
+    from product import fo_futures_paper as FUT
+    import data.nfo_market as NM
+    monkeypatch.setattr(NM, "read_nfo_instruments", lambda client: (_ for _ in ()).throw(AssertionError("entry path reached")))
+    monkeypatch.setattr(FUT, "manage", lambda *a, **k: {"closed": []}, raising=False)
+    out = FUT.run_cycle({"available": True, "candidates": [{"symbol": "NIFTY"}]}, client=None,
+                        now=opened_at, allow_new_entries=True, capital=200_000, path=tmp_path / "futures.json")
+    assert out["opened"] == []

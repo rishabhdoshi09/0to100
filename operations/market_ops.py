@@ -1226,12 +1226,35 @@ class MarketOperationsWorker:
         except Exception as exc:
             return {"enabled": True, "error": f"{type(exc).__name__}: {exc}"[:300]}
 
+    def _rescan_on_confirmed(self, vendor_eod: dict[str, Any]) -> bool:
+        """Confirmed closes (a session became VENDOR_FINAL) re-rank the market before any entry: queue a scan.
+
+        The paper gate refuses recommendations ranked on provisional closes (PRELIMINARY_RANKING), so the fresh
+        scan is what allows entries. Deduplicated; never fails DATA_PREPARE."""
+        finalized = [a for a in vendor_eod.get("actions") or []
+                     if str(a.get("outcome") or "").startswith("accepted VENDOR_FINAL")]
+        if not finalized:
+            return False
+        try:
+            self.store.enqueue(
+                MARKET_SCAN,
+                lane=LANES[MARKET_SCAN],
+                requested_by="confirmed_prices",
+                payload={"reason": "CONFIRMED_PRICES_RESCAN",
+                         "sessions": sorted({str(a.get("session")) for a in finalized})},
+                deduplicate=True,
+            )
+            return True
+        except Exception:
+            return False
+
     def _run_data_prepare(self, operation: dict[str, Any]) -> dict[str, Any]:
         operation_id = str(operation["operation_id"])
         vendor_eod = self._run_vendor_eod(operation_id)
         history = self._ensure_history(operation_id)
         if vendor_eod.get("enabled"):
             history = {**dict(history or {}), "vendor_eod": vendor_eod}
+            self._rescan_on_confirmed(vendor_eod)
         try:
             fno = self._run_fno(operation)
             return {"history": history, "fno": fno}

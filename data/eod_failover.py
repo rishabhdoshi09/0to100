@@ -214,14 +214,43 @@ def vendor_dir(logs: Path) -> Path:
     return logs / "bhav_vendor"
 
 
+class StorageUnavailable(RuntimeError):
+    """The runtime logs directory is absent (volume disconnected). Nothing is created in its place."""
+
+
+def _vendor_root(logs: Path) -> Path:
+    """logs/bhav_vendor, creating only that leaf. The runtime logs directory must already exist: a vanished volume
+    must never become a fresh directory on the internal disk (split durable state)."""
+    if not Path(logs).is_dir():
+        raise StorageUnavailable(f"runtime logs directory is unavailable: {logs}")
+    root = vendor_dir(logs)
+    root.mkdir(exist_ok=True)
+    return root
+
+
+def _quarantine_unreadable(path: Path) -> None:
+    """Move an unreadable evidence file aside (never overwrite it): power loss can leave a damaged file."""
+    if not path.exists():
+        return
+    try:
+        json.loads(path.read_text(encoding="utf-8"))
+        return
+    except (OSError, ValueError, UnicodeError):
+        pass
+    q = path.parent / "quarantine"
+    q.mkdir(exist_ok=True)
+    stamp = datetime.now(IST).strftime("%Y%m%dT%H%M%S%f")
+    path.rename(q / f"{path.name}.{stamp}")
+
+
 def write_session(logs: Path, session: date, bars: Mapping[str, Bar], decision: Decision) -> Path | None:
     """Write an ACCEPTED session in the bhavcopy column layout (delivery empty) plus its provenance sidecar.
 
     Always records the decision; writes the day file only when accepted. Never writes to logs/bhav."""
     from core.atomic_io import atomic_write_text
-    root = vendor_dir(logs)
-    root.mkdir(parents=True, exist_ok=True)
+    root = _vendor_root(logs)
     stem = session.strftime("%d%m%Y")
+    _quarantine_unreadable(root / f"{stem}.decision.json")
     decision.still_provisional = sum(1 for b in bars.values() if b.close_basis != "OFFICIAL")
     decision.finalized = len(bars) - decision.still_provisional
     if decision.accepted and bars and decision.still_provisional == 0:
@@ -460,7 +489,8 @@ def record_applied(logs: Path, days: Iterable[date]) -> None:
                      "applied_at": datetime.now(IST).isoformat(timespec="seconds")}
         changed = True
     if changed:
-        vendor_dir(logs).mkdir(parents=True, exist_ok=True)
+        _vendor_root(logs)
+        _quarantine_unreadable(_applied_path(logs))
         atomic_write_text(_applied_path(logs), json.dumps(held, indent=1, sort_keys=True), durable=True)
 
 
@@ -506,9 +536,9 @@ def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int
     from data.upstox_client import UpstoxClient, UpstoxRefused
     client = client or UpstoxClient()
     stem = session.strftime("%d%m%Y")
-    root = vendor_dir(logs)
-    root.mkdir(parents=True, exist_ok=True)
+    root = _vendor_root(logs)
     work = root / f"{stem}.candles.partial.json"
+    _quarantine_unreadable(work)
     try:
         state = json.loads(work.read_text(encoding="utf-8"))
     except (OSError, ValueError):
@@ -517,6 +547,11 @@ def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int
     state["master"] = master
     tried = set(state.get("tried") or [])
     spent = 0
+    from core.atomic_io import atomic_write_text
+
+    def checkpoint() -> None:
+        state["tried"] = sorted(tried)
+        atomic_write_text(work, json.dumps(state), durable=True)
     for key in sorted(master):
         if key in tried:
             continue
@@ -530,7 +565,6 @@ def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int
         except Exception:
             spent += 1
             continue                                    # transient: retried on a later pass (not marked tried)
-        tried.add(key)
         for c in ((resp.data or {}).get("candles") or []):
             try:
                 if datetime.fromisoformat(str(c[0])).date() != session:
@@ -542,9 +576,10 @@ def repair_from_candles(logs: Path, session: date, *, client=None, wire_cap: int
             if (ident.get("series") in ORDINARY_SERIES and _finite_positive(o, h, l, cl) and v > 0
                     and h >= max(o, cl) and l <= min(o, cl)):
                 state["bars"][ident["symbol"]] = [ident["series"], o, h, l, cl, v]
-    state["tried"] = sorted(tried)
-    from core.atomic_io import atomic_write_text
-    atomic_write_text(work, json.dumps(state), durable=True)
+        tried.add(key)                                    # only after its bar is recorded (checkpoint consistency)
+        if spent % 200 == 0:
+            checkpoint()                                  # a power cut loses at most 200 requests of work
+    checkpoint()
     if len(tried) < len(master):
         return None
     basis = "OFFICIAL" if CANDLE_CLOSE_IS_OFFICIAL else "LAST_TRADE"
@@ -589,7 +624,8 @@ def _note_attempt(logs: Path, session: date, now: datetime, outcome: str) -> Non
     rec = data.get(session.isoformat()) or {}
     n = int(rec.get("n") or 0) + 1 if rec.get("day") == now.date().isoformat() else 1
     data[session.isoformat()] = {"day": now.date().isoformat(), "n": n, "last": now.isoformat(), "outcome": outcome[:300]}
-    vendor_dir(logs).mkdir(parents=True, exist_ok=True)
+    _vendor_root(logs)
+    _quarantine_unreadable(path)
     atomic_write_text(path, json.dumps(data, indent=1, sort_keys=True), durable=True)
 
 
@@ -646,7 +682,10 @@ def run_scheduled(logs: Path, *, now: datetime | None = None, client=None, sessi
             outcome = "partial" if dec is None else ("accepted " + dec.level if dec.accepted else "rejected " + "; ".join(dec.reasons))
         except Exception as exc:                          # retried on a later pass
             action, outcome = "error", f"{type(exc).__name__}: {exc}"
-        _note_attempt(logs, d, now, outcome)
+        try:
+            _note_attempt(logs, d, now, outcome)
+        except Exception as exc:                          # storage gone: report, never create a fallback
+            outcome += f" (attempt not recorded: {type(exc).__name__})"
         out["actions"].append({"session": d.isoformat(), "action": action, "outcome": outcome[:300]})
         out["states"][d.isoformat()] = session_level(logs, d)
     return out

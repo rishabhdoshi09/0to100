@@ -214,3 +214,107 @@ def test_outcome_settlement_and_learning_wait_for_confirmed_closes():
         deps = Deps(level)
         res = J.run_outcome_resolution(SimpleNamespace(deps=deps, active_failures=()))
         assert (res.status == J.JS.BLOCKED) is blocked and "confirmed closes" in res.summary and not deps.resolved
+
+
+def test_unknown_or_stale_price_state_blocks_new_entries(monkeypatch):
+    from data import bhavcopy_runtime as RT
+    from product import paper_autopilot as PA
+
+    def boom(**kw):
+        raise OSError("runtime volume gone")
+    monkeypatch.setattr(RT, "official_history_freshness", boom)
+    g = PA.previous_close_gate({})
+    assert not g["entries_allowed"] and g["level"] == "UNKNOWN"
+    monkeypatch.setattr(RT, "official_history_freshness", lambda **kw: {
+        "level": "OFFICIAL", "usable_for_scan": False, "available_session": "2025-03-03",
+        "expected_latest_completed_session": "2025-03-05"})
+    g = PA.previous_close_gate({})
+    assert not g["entries_allowed"] and g["level"] == "STALE" and "2025-03-03 < 2025-03-05" in g["reason"]
+    monkeypatch.setattr(RT, "official_history_freshness", lambda **kw: {"level": "OFFICIAL", "usable_for_scan": True})
+    assert not PA.previous_close_gate({"provenance": {"history_level": "UNKNOWN"}})["entries_allowed"]
+
+
+def test_confirmed_prices_queue_an_automatic_rescan_before_entries():
+    from operations import market_ops as MO
+    cls = next(v for v in vars(MO).values() if isinstance(v, type) and hasattr(v, "_rescan_on_confirmed"))
+    calls = []
+    fake = SimpleNamespace(store=SimpleNamespace(enqueue=lambda kind, **kw: calls.append((kind, kw)) or ({}, True)))
+    assert cls._rescan_on_confirmed(fake, {"actions": [{"session": "2025-03-04", "outcome": "accepted VENDOR_PROVISIONAL"}]}) is False
+    assert calls == []
+    assert cls._rescan_on_confirmed(fake, {"actions": [{"session": "2025-03-04", "outcome": "accepted VENDOR_FINAL"}]}) is True
+    kind, kw = calls[0]
+    assert kind == MO.MARKET_SCAN and kw["deduplicate"] is True and kw["payload"]["reason"] == "CONFIRMED_PRICES_RESCAN"
+
+
+class _Dying(FakeUpstox):
+    """Raises after ``limit`` calls of ``kind`` (an interrupted acquisition or a power cut mid-pass)."""
+
+    def __init__(self, kind, limit, exc=RuntimeError, **kw):
+        super().__init__(**kw)
+        self.kind, self.limit, self.exc, self.n = kind, limit, exc, 0
+
+    def _tick(self, kind):
+        if kind == self.kind:
+            self.n += 1
+            if self.n > self.limit:
+                raise self.exc("connection lost")
+
+    def quotes(self, keys, kind="quotes", interval=None):
+        self._tick("quotes")
+        return super().quotes(keys, kind, interval)
+
+    def historical_candles(self, key, unit, n, to_date, from_date=None):
+        self._tick("candles")
+        return super().historical_candles(key, unit, n, to_date, from_date)
+
+
+def test_interrupted_acquisition_leaves_only_an_attempt_and_a_later_pass_completes(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    _official(tmp_path, PREV)
+    evening = datetime(2025, 3, 4, 18, 0, tzinfo=IST)
+    out = EF.run_scheduled(tmp_path, now=evening, client=_Dying("quotes", 0), **_sessions_kw())
+    assert out["actions"][0]["action"] == "error" and out["states"][S.isoformat()] == "MISSING"
+    assert not (EF.vendor_dir(tmp_path) / "04032025.csv").exists()
+    assert json.loads((EF.vendor_dir(tmp_path) / "attempts.json").read_text())[S.isoformat()]["n"] == 1
+    out = EF.run_scheduled(tmp_path, now=evening + timedelta(minutes=16), client=FakeUpstox(), **_sessions_kw())
+    assert out["states"][S.isoformat()] == EF.PROVISIONAL
+
+
+def test_power_cut_mid_candle_repair_resumes_to_the_same_result(tmp_path, monkeypatch):
+    _official(tmp_path, PREV)
+    monkeypatch.setattr(EF, "CANDLE_WIRE_CAP", 10_000)
+    with pytest.raises(KeyboardInterrupt):                          # the process dies after 230 requests
+        EF.repair_from_candles(tmp_path, S, client=_Dying("candles", 230, exc=KeyboardInterrupt, candles_for={S}))
+    partial = json.loads((EF.vendor_dir(tmp_path) / "04032025.candles.partial.json").read_text())
+    assert len(partial["tried"]) == 200                             # the last checkpoint survived
+    dec = EF.repair_from_candles(tmp_path, S, client=FakeUpstox(candles_for={S}))
+    assert dec.accepted and dec.level == EF.FINAL and dec.present == N
+    clean = tmp_path / "clean"
+    clean.mkdir()
+    _official(clean, PREV)
+    ref = EF.repair_from_candles(clean, S, client=FakeUpstox(candles_for={S}))
+    strip = lambda p: [line.rsplit(",", 1)[0] for line in p.read_text().splitlines()]   # FINALIZED_AT differs
+    assert strip(EF.vendor_dir(tmp_path) / "04032025.csv") == strip(EF.vendor_dir(clean) / "04032025.csv")
+    assert ref.present == dec.present
+
+
+def test_a_damaged_decision_is_quarantined_never_overwritten(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    _official(tmp_path, PREV)
+    root = EF.vendor_dir(tmp_path)
+    root.mkdir()
+    (root / "04032025.decision.json").write_text('{"accepted": tr')     # torn by a power cut
+    EF.acquire(tmp_path, S, client=FakeUpstox())
+    kept = list((root / "quarantine").iterdir())
+    assert len(kept) == 1 and kept[0].read_text() == '{"accepted": tr'
+    assert EF.session_level(tmp_path, S) == EF.PROVISIONAL
+
+
+def test_a_disconnected_volume_creates_nothing_and_is_reported(tmp_path, monkeypatch):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    gone = tmp_path / "Volumes" / "QuantTermStorage" / "runtime" / "logs"
+    out = EF.run_scheduled(gone, now=datetime(2025, 3, 4, 18, 0, tzinfo=IST), client=FakeUpstox(), **_sessions_kw())
+    assert any(a["action"] == "error" for a in out["actions"])
+    assert not (tmp_path / "Volumes").exists()                          # no fallback directory, ever
+    with pytest.raises(EF.StorageUnavailable):
+        EF.write_session(gone, S, {}, EF.Decision(session=S.isoformat(), source="x", accepted=False, level=EF.PROVISIONAL))

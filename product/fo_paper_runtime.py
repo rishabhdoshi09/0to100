@@ -355,6 +355,13 @@ def _run_fo_paper_cycle_locked(
             premium_ledger_error = str(exc)[:240]
             premium_deployed_today = 0.0
         allow_new_entries = bool(allow_new_entries and not premium_ledger_error)
+        data_gate_reason = ""
+        if allow_new_entries:
+            # Missing/stale/unknown/provisional prices block NEW option entries; existing positions are still settled.
+            from product.paper_autopilot import previous_close_gate
+            _gate = previous_close_gate(directional)
+            if not _gate["entries_allowed"]:
+                allow_new_entries, data_gate_reason = False, _gate["reason"]
         book = FoPaperBook(
             capital=capital,
             risk_per_trade_pct=0.01,
@@ -641,6 +648,8 @@ def _run_fo_paper_cycle_locked(
             allow_new_entries = False
         if premium_ledger_error:
             blockers.append("FNO_DAILY_PREMIUM_LEDGER_UNTRUSTED")
+        if data_gate_reason:
+            blockers.append(data_gate_reason.split(":", 1)[0])      # PREVIOUS_CLOSE_UNCONFIRMED / MARKET_NOT_READY / ...
 
         opened: list[dict[str, Any]] = []
         skipped: list[dict[str, str]] = []
