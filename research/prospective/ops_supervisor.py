@@ -258,6 +258,23 @@ class Host:
         except Exception:                                          # noqa: BLE001 - unknown, never fatal
             return None
 
+    def memory_pressure(self) -> dict:
+        """macOS pressure level (1 normal, 2 warn, 4 critical) and the system-wide free-memory percentage."""
+        out: dict = {"level": None, "free_pct": None}
+        try:
+            lvl = self.run(["sysctl", "-n", "kern.memorystatus_vm_pressure_level"], capture_output=True, text=True,
+                           timeout=20).stdout
+            out["level"] = int((lvl or "").strip())
+        except Exception:                                          # noqa: BLE001 - unknown, never fatal
+            pass
+        try:
+            mp = self.run(["memory_pressure", "-Q"], capture_output=True, text=True, timeout=30).stdout
+            m = re.search(r"percentage: ([0-9]+)%", mp or "")
+            out["free_pct"] = int(m.group(1)) if m else None
+        except Exception:                                          # noqa: BLE001
+            pass
+        return out
+
     def disk_free_gb(self, path: Path) -> float | None:
         try:
             return shutil.disk_usage(str(path)).free / 1024 ** 3
@@ -689,13 +706,25 @@ def research_governor(cfg: Config, host: Host, now: datetime, *, power: dict, cs
     if any(v.get("due") and not v.get("ok") for v in (ledgers or {}).values()):
         reasons.append("PREDICTION_DUE")
     swap = host.swap_free_mb()
-    if swap is not None and swap < float(rc.get("min_swap_mb", 1100)):
-        reasons.append(f"LOW_SWAP:{int(swap)}MB")
     disk = host.disk_free_gb(cfg.collector_root)
+    exceptions = []
+    if swap is not None and swap < float(rc.get("min_swap_mb", 1100)):
+        # 22 Dec 2026: on the 8 GB host the desk alone keeps free swap at ~400-1,000 MB, so this bar deferred heavy
+        # discovery on 110 of 120 ticks (57 consecutive HEAVY_DEFERRED actions). The owner-approved pressure exception
+        # the nightly runner already uses (12 Dec) applies: macOS pressure normal, >= 40% memory free, >= 4 GB disk,
+        # and a hard floor of 250 MB free swap. Pressure is re-judged every tick; a running heavy worker is stopped
+        # as soon as it no longer holds.
+        mp = host.memory_pressure() if hasattr(host, "memory_pressure") else {}
+        floor = float(rc.get("swap_floor_mb", 250))
+        if (swap >= floor and mp.get("level") == 1 and (mp.get("free_pct") or 0) >= int(rc.get("min_free_pct", 40))
+                and disk is not None and disk >= float(rc.get("min_disk_gb", 4.0))):
+            exceptions.append(f"LOW_SWAP_PRESSURE_EXCEPTION:{int(swap)}MB,free {mp.get('free_pct')}%")
+        else:
+            reasons.append(f"LOW_SWAP:{int(swap)}MB")
     if disk is not None and disk < float(rc.get("min_disk_gb", 4.0)):
         reasons.append(f"LOW_DISK:{disk:.1f}GB")
     reasons += [f"HEAVY_JOB:{p}" for p in host.busy(tuple(rc.get("heavy_patterns") or HEAVY_PATTERNS))]
-    return {"allowed": not reasons, "reasons": reasons, "swap_free_mb": swap,
+    return {"allowed": not reasons, "reasons": reasons, "exceptions": exceptions, "swap_free_mb": swap,
             "disk_free_gb": None if disk is None else round(disk, 2)}
 
 
