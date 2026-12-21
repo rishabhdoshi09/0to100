@@ -361,6 +361,10 @@ def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, e
     from product.reco_ensemble import ENTRY_READY, TIER_GOOD
     from product.reco_ensemble import entry_state as _entry_state
     pools: dict[str, list] = {name: [] for name, _ in EXPLORATION_ALLOCATION}
+    # Walk candidates in the lane's own order (adaptive order, then score) so the limited armed buy-stop probes
+    # are spent on the best-ranked names first.
+    decisions = sorted(decisions, key=lambda d: (order.get(str(d.symbol or "").upper(), len(order)),
+                                                 -float(_f((d.card or {}).get("score")) or 0.0), str(d.symbol or "")))
     for decision in decisions:
         sym = str(decision.symbol or "").upper()
         if sym in held_back or sym in skip or not _explorable(decision):

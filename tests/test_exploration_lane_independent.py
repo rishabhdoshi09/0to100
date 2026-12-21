@@ -213,3 +213,14 @@ def test_logged_draws_record_conditional_propensities_that_follow_the_rank():
         first = next(PA._logged_draws(pool, day=f"d{k}", bucket="B"))["item"][3]
         counts[first] = counts.get(first, 0) + 1
     assert counts["S0"] > counts.get("S3", 0) and 0.25 < counts["S0"] / 400 < 0.55
+
+
+def test_armed_probes_are_spent_on_the_best_ranked_names_first(tmp_path, five_a_day):
+    probed = []
+
+    def armed(card):
+        probed.append(card["symbol"])
+        return None
+    ds = [_decision(f"N{i}", entry_state="near_setup", last=90.0, score=10 + i) for i in range(5)]
+    PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json", armed=armed)
+    assert probed == ["N4", "N3", "N2", "N1", "N0"]
