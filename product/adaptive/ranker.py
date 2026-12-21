@@ -48,6 +48,11 @@ class Config:
     flip_cosine: float = -0.3                # fast and slow learners pointing in opposite directions
     ew_half_life: float = 15.0
     max_history: int = 800
+    # Optional second detector (product/adaptive/changepoint.py). OFF unless it passes its registered synthetic test.
+    # Saved only when enabled, so a state written with it off stays loadable by builds that predate it.
+    bocd: bool = False
+    bocd_expected_run: float = 120.0
+    bocd_threshold: float = 0.5
 
 
 def _rank01(x: np.ndarray) -> np.ndarray:
@@ -107,6 +112,10 @@ class AdaptiveRanker:
         self._ew: dict[str, float] = {}
         self._pnl = {"final": 0.0, "final_peak": 0.0, "bench": 0.0, "bench_peak": 0.0}
         self.cohorts = 0
+        self._bocd = None
+        if self.cfg.bocd:
+            from product.adaptive.changepoint import OnlineBOCD
+            self._bocd = OnlineBOCD(expected_run=self.cfg.bocd_expected_run, threshold=self.cfg.bocd_threshold)
 
     # ---------------------------------------------------------------- decide --
     def influence(self) -> float:
@@ -240,6 +249,11 @@ class AdaptiveRanker:
             d = x - p["mean"]
             p["mean"] += g * d
             p["var"] = (1 - g) * p["var"] + g * d * d
+            if self._bocd is not None:
+                b = self._bocd.update(x)
+                if not fired and b["fired"] and p["since"] > self.cfg.break_cooldown:
+                    fired, why = True, (f"the champion's ranking skill entered a new regime (Bayesian changepoint: "
+                                        f"P(run < {self._bocd.short} sessions) = {b['p_short']:.2f})")
         th = self.bank.thetas(row["regime"])
         f, s = th.get("fast"), th.get("slow")
         if not fired and f is not None and s is not None and p["since"] > self.cfg.break_cooldown:
@@ -247,6 +261,8 @@ class AdaptiveRanker:
             if nf > 0 and ns > 0 and float(f @ s) / (nf * ns) < self.cfg.flip_cosine and self._ew.get("fast", 0) > self._ew.get("slow", 0) + 0.02:
                 fired, why = True, "recent outcomes reward the opposite of what long history rewarded (fast and slow learners disagree in sign)"
         if fired:
+            if self._bocd is not None:
+                self._bocd.reset()
             self.breaks.append(now)
             self._ph.update({"n": 0, "mean": 0.0, "var": 1e-4, "m": 0.0, "min": 0.0, "since": 0})
             self.window_start = len(self.history)
@@ -339,7 +355,12 @@ class AdaptiveRanker:
         pend = {s: {"ids": c["ids"], "X": np.round(c["X"], 5).tolist(), "regime": c["regime"], "bench": np.round(c["bench"], 5).tolist(),
                     "final": np.round(c["final"], 5).tolist(), "scores": {k: np.round(v, 6).tolist() for k, v in c["scores"].items()},
                     "champion": c["champion"], "influence": c["influence"], "order": c.get("order")} for s, c in self.pending.items()}
-        return {"schema": "adaptive-ranker/1", "features": self.features, "config": asdict(self.cfg), "bank": self.bank.dump(),
+        cfg = asdict(self.cfg)
+        if not self.cfg.bocd:
+            for k in ("bocd", "bocd_expected_run", "bocd_threshold"):
+                cfg.pop(k, None)
+        extra = {"bocd_state": self._bocd.to_state()} if self._bocd is not None else {}
+        return {**extra, "schema": "adaptive-ranker/1", "features": self.features, "config": cfg, "bank": self.bank.dump(),
                 "pending": pend, "history": self.history, "journal": self.journal, "state": self.state, "champion": self.champion,
                 "breaks": self.breaks, "window_start": self.window_start, "stop_reason": self.stop_reason, "ph": self._ph,
                 "lead": self._lead, "ew": self._ew, "pnl": self._pnl, "cohorts": self.cohorts}
@@ -355,6 +376,9 @@ class AdaptiveRanker:
         r.history, r.journal, r.state, r.champion = raw["history"], raw["journal"], raw["state"], raw["champion"]
         r.breaks, r.window_start, r.stop_reason = raw["breaks"], raw["window_start"], raw["stop_reason"]
         r._ph, r._lead, r._ew, r._pnl, r.cohorts = raw["ph"], raw["lead"], raw["ew"], raw["pnl"], raw["cohorts"]
+        if r._bocd is not None and raw.get("bocd_state"):
+            from product.adaptive.changepoint import OnlineBOCD
+            r._bocd = OnlineBOCD.from_state(raw["bocd_state"])
         return r
 
 
