@@ -61,6 +61,12 @@ class FoPaperPosition:
     last_mark_session: str = ""
     max_mark: float = 0.0
     min_mark: float = 0.0
+    # 22 Dec 2026: the last instant whose price path was applied (ISO, IST). After an outage the runtime replays the
+    # option's minute history from here, so a stop or target hit while QuantTerm was down is settled from the real
+    # bars of that session instead of being skipped (it used to restart the replay at today's open).
+    last_observed_at: str = ""
+    # True while a past-session gap could not be replayed (no minute history): an exit then is kept out of evidence.
+    monitoring_gap_unresolved: bool = False
     # Deliberately separate from context_key. context_key is fo_evidence.py's
     # legacy FOCTX_V1 contract-level bucketing (option_type/rvol/adx/delta/
     # dte/iv), unconditionally set by fo_snapshot_engine.evaluate_fo_snapshot
@@ -166,6 +172,9 @@ class FoPaperTrade:
     # this cycle" (e.g. a historical intraday replay bar), which callers must
     # treat as unknown, not as "the underlying didn't move".
     exit_underlying_spot: float = 0.0
+    # Settled from a past session's real minute bars replayed after a monitoring gap (never a fabricated fill).
+    monitoring_gap_reconciled: bool = False
+    monitoring_gap_unresolved: bool = False
 
     def as_dict(self) -> dict[str, Any]:
         return asdict(self)
@@ -647,6 +656,8 @@ class FoPaperBook:
         else:
             path_reason = ""
 
+        if pos.monitoring_gap_unresolved:
+            path_complete, path_reason = False, "MONITORING_GAP_UNRESOLVED"
         trade = FoPaperTrade(
             trade_id=pos.trade_id,
             underlying=pos.underlying,
@@ -686,6 +697,7 @@ class FoPaperBook:
             entry_volume=pos.entry_volume,
             contract_modifier_keys=dict(pos.contract_modifier_keys or {}),
             exit_underlying_spot=max(0.0, float(exit_underlying_spot or 0.0)),
+            monitoring_gap_unresolved=bool(pos.monitoring_gap_unresolved),
         )
         self.realized_pnl += net
         self.closed.append(trade)

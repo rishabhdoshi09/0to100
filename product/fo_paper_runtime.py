@@ -169,11 +169,36 @@ def _audit_entry_minute(pos: FoPaperPosition, *, client, now_ist: datetime) -> s
 
 
 def _intraday_replay_start(pos: FoPaperPosition, now_ist: datetime) -> datetime | None:
-    """Start at post-entry time for new positions, session open for overnight ones."""
-    if str(pos.opened_at)[:10] == now_ist.date().isoformat():
+    """Where the minute-bar replay must start so that no observed-market interval is skipped.
+
+    New position: the first full minute after entry. Overnight position: today's open, unless the position's last
+    observation is from an earlier session (an outage): then the replay resumes from that observation, so the rest of
+    that session and any fully missed session are settled from their real bars (22 Dec 2026: it used to restart at
+    today's open; GMRAIRPORT 93PE crossed its stop at 13:55 on 21 Dec while the desk was down and would have been
+    judged on 22 Dec quotes only). A position saved before ``last_observed_at`` existed resumes from the start of its
+    last marked session: bars it already survived cannot settle it, so replaying them again is harmless."""
+    today = now_ist.date().isoformat()
+    if str(pos.opened_at)[:10] == today:
         return _post_entry_intraday_start(pos.opened_at, now_ist)
     session_open = now_ist.replace(hour=9, minute=15, second=0, microsecond=0)
-    return session_open if session_open < now_ist else None
+    start = session_open
+    last = _opened_at_datetime(pos.last_observed_at, now_ist) if pos.last_observed_at else None
+    if last is not None and last.date().isoformat() < today:
+        start = last.replace(second=0, microsecond=0) + timedelta(minutes=1)
+    elif not pos.last_observed_at and pos.last_mark_session and pos.last_mark_session < today:
+        if pos.last_mark_session == str(pos.opened_at)[:10]:
+            start = _post_entry_intraday_start(pos.opened_at, now_ist) or session_open
+        else:
+            try:
+                day = datetime.fromisoformat(pos.last_mark_session)
+                start = now_ist.replace(year=day.year, month=day.month, day=day.day, hour=9, minute=15, second=0, microsecond=0)
+            except ValueError:
+                start = session_open
+    return start if start < now_ist else None
+
+
+def _bar_day(bar: Mapping[str, Any], now_ist: datetime) -> str:
+    return str(bar.get("timestamp") or now_ist.isoformat())[:10]
 
 
 FNO_ENTRY_START_HOUR = 9
@@ -492,9 +517,16 @@ def _run_fo_paper_cycle_locked(
                         intraday_marks_used += 1
                     else:
                         overnight_intraday_marks_used += 1
-                    for bar in bars:
+                    today = session
+                    for bi, bar in enumerate(bars):
                         if symbol not in book.open:
                             break
+                        bar_day = _bar_day(bar, now_ist)
+                        past = bar_day < today
+                        # A past session is replayed as it happened: its first bar ages the position one exchange
+                        # session (MAX_HOLD can fire there) and its last bar is that session's close (an EOD-policy
+                        # position exits there). Today's bars keep the live rule: only the live mark ages it.
+                        session_close = past and (bi + 1 == len(bars) or _bar_day(bars[bi + 1], now_ist) != bar_day)
                         replay = {
                             "open": float(bar.get("open") or bar.get("close") or 0.0),
                             "high": float(bar.get("high") or bar.get("close") or 0.0),
@@ -513,10 +545,10 @@ def _run_fo_paper_cycle_locked(
                         bar_settled = book.mark(
                             {symbol: replay},
                             session=bar_session,
-                            advance_session=False,
+                            advance_session=past and bar_day != pos.last_mark_session,
                             force_eod=(
                                 str(pos.exit_policy or "").upper() == "EOD"
-                                and _historical_bar_reaches_eod(bar_session, now_ist)
+                                and (_historical_bar_reaches_eod(bar_session, now_ist) or session_close)
                             ),
                             # No per-bar historical underlying spot is fetched
                             # here (same limitation the STOP/TARGET bar fills
@@ -529,9 +561,15 @@ def _run_fo_paper_cycle_locked(
                             intraday_bars_replayed += 1
                         else:
                             overnight_intraday_bars_replayed += 1
+                        if symbol in book.open:
+                            book.open[symbol].last_observed_at = bar_session
                         if bar_settled:
+                            for trade in bar_settled:
+                                trade.monitoring_gap_reconciled = bool(past)
                             settled.extend(bar_settled)
                             break
+                    if symbol in book.open:
+                        book.open[symbol].monitoring_gap_unresolved = False
 
                     # Replay reconstructed historical path first. Only the live
                     # partial interval advances holding-session age / MAX_HOLD.
@@ -557,6 +595,12 @@ def _run_fo_paper_cycle_locked(
                         )
                     continue
 
+                last_seen = pos.last_observed_at[:10] if pos.last_observed_at else pos.last_mark_session
+                if last_seen and last_seen < session:
+                    # A past-session interval could not be replayed (no minute history): today's quote cannot tell
+                    # whether a stop or target was hit while QuantTerm was down. Keep the position, flag it, and keep
+                    # any exit out of evidence until a later replay resolves it.
+                    pos.monitoring_gap_unresolved = True
                 if same_day:
                     # Full-day OHLC contains time before entry, so missing minute
                     # history must fail closed to current LTP only.
@@ -583,13 +627,19 @@ def _run_fo_paper_cycle_locked(
                         underlying_quotes=underlying_quotes,
                     )
                 )
+            for symbol, pos in book.open.items():
+                if symbol in raw_quotes:
+                    pos.last_observed_at = now_ist.isoformat()
             for trade in settled:
                 settled_underlyings.add(trade.underlying)
                 row = trade.as_dict()
                 row["production_evidence_eligible"] = bool(
                     book.fully_costed and trade.path_observation_complete
                 )
-                if not book.fully_costed:
+                if trade.monitoring_gap_unresolved:
+                    row["production_evidence_eligible"] = False
+                    row["evidence_exclusion_reason"] = "MONITORING_GAP_UNRESOLVED"
+                elif not book.fully_costed:
                     row["evidence_exclusion_reason"] = "COST_MODEL_UNCONFIGURED"
                 elif not trade.path_observation_complete:
                     row["evidence_exclusion_reason"] = (

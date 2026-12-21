@@ -565,8 +565,10 @@ def test_overnight_intraday_replay_respects_target_before_later_stop(tmp_path):
     assert marked["overnight_intraday_marks_used"] == 1
     assert marked["overnight_intraday_marks_fallback"] == 0
     assert marked["overnight_intraday_bars_replayed"] == 1
+    # 22 Dec 2026: an overnight replay resumes from the first full minute after entry on 25 Sep (the rest of that
+    # session was never observed), not from today's open
     assert client.historical_calls == [
-        (780, "2026-09-26 09:15:00", "2026-09-26 10:00:00", "minute")
+        (780, "2026-09-25 14:00:00", "2026-09-26 10:00:00", "minute")
     ]
 
 
@@ -1142,3 +1144,83 @@ def test_recovered_fo_position_invalid_risk_or_quantity_fails_closed(tmp_path):
                     allow_new_entries=True, store=store, capital=200_000,
                 )
             assert store.status()["open_positions"] == 1
+
+
+
+# ------------------------------------------------------------------ monitoring gaps (22 Dec 2026) --
+def _open_position(path, token, *, holding_days=2, opened_at=None):
+    opened_at = opened_at or datetime(2026, 9, 25, 10, 0, tzinfo=IST)
+    with FoPaperStore(path) as store:
+        out = run_fo_paper_cycle(_directional_with_token(token, holding_days=holding_days),
+                                 client=_QuoteClient(last=50, high=50, low=50, bid=49), now_ist=opened_at,
+                                 allow_new_entries=True, store=store, capital=200_000)
+    assert out["opened_count"] == 1
+    with FoPaperStore(path) as store:
+        return store.load_positions()[0]
+
+
+def _cycle(path, client, now):
+    with FoPaperStore(path) as store:
+        return run_fo_paper_cycle({"available": True, "candidates": []}, client=client, now_ist=now,
+                                  allow_new_entries=False, store=store, capital=200_000)
+
+
+def test_a_stop_crossed_while_the_desk_was_down_settles_from_that_sessions_bars(tmp_path):
+    path = tmp_path / "fo.sqlite3"
+    pos = _open_position(path, 790)
+    stop = float(pos["stop_price"])
+    client = _IntradayQuoteClient(last=60, high=62, low=55, bid=59, intraday_rows=[
+        {"date": "2026-09-25T13:54:00+05:30", "open": 49.0, "high": 49.5, "low": 47.0, "close": 48.0},
+        {"date": "2026-09-25T13:55:00+05:30", "open": 48.0, "high": 48.0, "low": stop - 1.0, "close": stop - 0.5},
+        {"date": "2026-09-26T09:15:00+05:30", "open": 60.0, "high": 62.0, "low": 58.0, "close": 61.0},
+    ])
+    out = _cycle(path, client, datetime(2026, 9, 26, 9, 45, tzinfo=IST))
+    # Today's quote (60) has recovered above the stop: judged on it alone the position would survive.
+    assert out["settled_count"] == 1
+    row = out["settled"][0]
+    assert row["exit_reason"] == "STOP" and stop * 0.99 <= row["exit_price"] <= stop     # the stop, less exit slippage
+    assert row["settled_at"].startswith("2026-09-25T13:55")
+    assert row["monitoring_gap_reconciled"] is True and row["monitoring_gap_unresolved"] is False
+    assert client.historical_calls[0][1] == "2026-09-25 10:00:00"
+
+
+def test_a_fully_missed_session_ages_the_position_and_max_hold_fires_there(tmp_path):
+    path = tmp_path / "fo.sqlite3"
+    _open_position(path, 791, holding_days=1)                     # max one session after entry
+    client = _IntradayQuoteClient(last=52, high=55, low=45, bid=51, intraday_rows=[
+        {"date": "2026-09-28T09:15:00+05:30", "open": 51.0, "high": 52.0, "low": 50.5, "close": 51.5},
+        {"date": "2026-09-28T09:16:00+05:30", "open": 51.5, "high": 53.0, "low": 51.0, "close": 52.5},
+        {"date": "2026-09-29T09:15:00+05:30", "open": 52.0, "high": 53.0, "low": 51.0, "close": 52.0},
+    ])
+    out = _cycle(path, client, datetime(2026, 9, 29, 10, 0, tzinfo=IST))   # desk down all of Mon 28 Sep
+    assert out["settled_count"] == 1
+    row = out["settled"][0]
+    assert row["exit_reason"] == "MAX_HOLD" and row["settled_at"].startswith("2026-09-28T09:15")
+    assert row["monitoring_gap_reconciled"] is True
+
+
+def test_an_unreplayable_gap_keeps_the_exit_out_of_evidence(tmp_path):
+    path = tmp_path / "fo.sqlite3"
+    pos = _open_position(path, 792)
+    stop = float(pos["stop_price"])
+    client = _IntradayQuoteClient(last=stop - 2, high=50, low=stop - 3, bid=stop - 2.5, intraday_rows=[])
+    out = _cycle(path, client, datetime(2026, 9, 26, 10, 0, tzinfo=IST))   # no minute history at all
+    assert out["settled_count"] == 1
+    row = out["settled"][0]
+    assert row["monitoring_gap_unresolved"] is True and row["production_evidence_eligible"] is False
+    assert row["evidence_exclusion_reason"] == "MONITORING_GAP_UNRESOLVED"
+
+
+def test_a_position_saved_before_last_observed_at_existed_replays_its_last_session(tmp_path):
+    from product.fo_paper_runtime import _intraday_replay_start
+    now = datetime(2026, 9, 26, 10, 0, tzinfo=IST)
+    base = dict(trade_id="T1", underlying="X", option_symbol="X26SEP100CE", option_type="CE", context_key="", entry_price=50.0, stop_price=30.0,
+                target_price=80.0, lot_size=1, lots=1, quantity=1, max_holding_sessions=2, risk_amount=20.0, setup_score=1.0,
+                option_score=1.0)
+    legacy_old = FoPaperPosition(opened_at="2026-09-23T10:00:00", last_mark_session="2026-09-25", **base)
+    assert _intraday_replay_start(legacy_old, now).isoformat().startswith("2026-09-25T09:15")
+    legacy_new = FoPaperPosition(opened_at="2026-09-25T09:45:20", last_mark_session="2026-09-25", **base)
+    assert _intraday_replay_start(legacy_new, now).isoformat().startswith("2026-09-25T09:46")
+    current = FoPaperPosition(opened_at="2026-09-23T10:00:00", last_mark_session="2026-09-26",
+                              last_observed_at="2026-09-26T09:45:00+05:30", **base)
+    assert _intraday_replay_start(current, now).isoformat().startswith("2026-09-26T09:15")
