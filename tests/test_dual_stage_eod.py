@@ -53,7 +53,8 @@ class FakeUpstox:
                 data[k] = {"instrument_token": k, "live_ohlc": {"ts": _ts(self.live_day), "open": c, "high": c * 1.02,
                                                                 "low": c * 0.98, "close": c, "volume": 1000}}
             else:
-                data[k] = {"instrument_token": k, "live_ohlc": {"ts": _ts(self.live_day, 9, 25)},
+                # the real v3 FULL quote shape: the bar is "ohlc" (no "live_ohlc"), dated by ohlc.ts
+                data[k] = {"instrument_token": k, "ohlc": {"ts": _ts(self.live_day, 9, 25)},
                            "prev_close_price": self.official(i)}
         return SimpleNamespace(data=data, provenance={})
 
@@ -374,3 +375,41 @@ def test_candle_repair_abandons_a_permanently_failing_key_and_stops_on_systemic_
     other = date(2025, 3, 6)
     assert EF.repair_from_candles(tmp_path, other, client=down) is None
     assert down.calls["candles"] == 20                            # stopped after 20 consecutive errors
+
+
+
+def test_finalize_reads_the_full_quote_bar_and_keeps_suspect_or_ca_names_provisional():
+    """21 Dec 2026 real proof: the full quote has ohlc.ts, not live_ohlc; nothing was finalized before the fix."""
+    master = {f"NSE_EQ|INE{i:07d}": {"symbol": f"S{i:03d}", "series": "EQ"} for i in range(3)}
+    bars = {f"S{i:03d}": EF.Bar(f"S{i:03d}", "EQ", 100.0, 102.0, 98.0, 100.0, 1000) for i in range(3)}
+    full = {k: {"ohlc": {"ts": _ts(NEXT, 9, 25)}, "prev_close_price": 100.2} for k in master}
+    full["NSE_EQ|INE0000001"]["prev_close_price"] = 50.0                  # a 1:1 bonus base: suspect
+    final, n = EF.finalize(bars, full, master, S, NEXT, exclude={"S002"})
+    assert n == 1 and final["S000"].close == 100.2 and final["S000"].close_basis == "OFFICIAL"
+    assert final["S001"].close_basis == "LAST_TRADE" and final["S002"].close_basis == "LAST_TRADE"
+
+
+def test_morning_finalization_tops_up_untraded_names_from_candles_and_drops_ca_names(tmp_path, monkeypatch):
+    """21 Dec 2026 real proof: 9 names had not traded at 09:23 and kept the whole session provisional."""
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    _official(tmp_path, PREV)
+
+    class Morning(FakeUpstox):
+        def quotes(self, keys, kind="quotes", interval=None):
+            out = super().quotes(keys, kind, interval)
+            if kind == "quotes":
+                for k in list(out.data)[:7]:                       # 7 names not traded yet: bar not dated today
+                    out.data[k]["ohlc"]["ts"] = _ts(S)
+            return out
+
+    up = Morning(candles_for={S})
+    EF.acquire(tmp_path, S, client=up)
+    up.live_day = NEXT
+    ca = tmp_path / "ca_events.json"
+    ca.write_text(json.dumps([{"symbol": "S010", "ex_date": NEXT.isoformat(), "factor": 2.0}]))
+    dec = EF.finalize_session(tmp_path, S, NEXT, client=up, now=datetime(2025, 3, 5, 9, 25, tzinfo=IST))
+    assert dec.level == EF.FINAL and dec.still_provisional == 0
+    assert up.calls["candles"] == 7                                   # only the untraded names, never the CA name
+    rows = (EF.vendor_dir(tmp_path) / "04032025.csv").read_text()
+    assert "\nS010," not in rows                                      # CA ex next session: dropped, not traded on
+    assert "S010" in dec.ca_flagged

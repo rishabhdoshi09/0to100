@@ -94,8 +94,8 @@ def test_finalize_uses_only_next_session_quotes_and_marks_basis():
     master = _master(3)
     bars = EF.bars_from_upstox(_quotes(master), master, S)
     keys = list(master)
-    full = {keys[0]: {"live_ohlc": {"ts": _ts(NEXT, 9, 25)}, "prev_close_price": 100.4},
-            keys[1]: {"live_ohlc": {"ts": _ts(S)}, "prev_close_price": 999.0}}   # not yet the next session
+    full = {keys[0]: {"ohlc": {"ts": _ts(NEXT, 9, 25)}, "prev_close_price": 100.4},
+            keys[1]: {"ohlc": {"ts": _ts(S)}, "prev_close_price": 999.0}}   # not yet the next session
     final, n = EF.finalize(bars, full, master, S, NEXT)
     assert n == 1 and final["S000"].close == 100.4 and final["S000"].close_basis == "OFFICIAL"
     assert final["S001"].close == bars["S001"].close and final["S001"].close_basis == "LAST_TRADE"

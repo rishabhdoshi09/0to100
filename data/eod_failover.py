@@ -178,21 +178,28 @@ def validate(session: date, bars: Mapping[str, Bar], *, expected_universe: Itera
     return d
 
 
+OFFICIAL_SUSPECT_MOVE = 0.20   # an official close this far from the evening close is not trusted (CA base, error)
+MAX_CANDLE_TOPUP = 300         # daily-candle requests allowed in one morning finalization (names not yet traded)
+
+
 def finalize(bars: Mapping[str, Bar], full_quotes_next: Mapping[str, Mapping[str, Any]],
              master: Mapping[str, Mapping[str, str]], session: date, next_session: date,
-             *, now: datetime | None = None) -> tuple[dict[str, Bar], int]:
+             *, now: datetime | None = None, exclude: Iterable[str] = ()) -> tuple[dict[str, Bar], int]:
     """Replace each provisional close with the exchange's official close (next session's ``prev_close_price``).
 
     A quote counts only if its live bar is dated ``next_session`` (so its previous close names ``session``).
     Returns (bars, number finalized); names without an official close keep close_basis LAST_TRADE."""
     out = {s: Bar(**asdict(b)) for s, b in bars.items()}
+    skip = set(exclude)                                     # names with a corporate action ex next session
     done = 0
     for key, item in full_quotes_next.items():
         ident = master.get(key)
         if not ident or ident["symbol"] not in out:
             continue
-        live = (item or {}).get("live_ohlc") or {}
-        if _ist_date(live.get("ts")) != next_session:
+        # Upstox's v3 FULL quote dates its bar in ``ohlc.ts`` (``live_ohlc`` exists only in the ohlc endpoint):
+        # the 21 Dec real-data proof finalized nothing while this read ``live_ohlc`` alone.
+        live = (item or {}).get("ohlc") or (item or {}).get("live_ohlc") or {}
+        if _ist_date(live.get("ts")) != next_session or ident["symbol"] in skip:
             continue
         try:
             official = float(item["prev_close_price"])
@@ -201,6 +208,8 @@ def finalize(bars: Mapping[str, Bar], full_quotes_next: Mapping[str, Mapping[str
         if not _finite_positive(official):
             continue
         b = out[ident["symbol"]]
+        if abs(official / b.close - 1.0) > OFFICIAL_SUSPECT_MOVE:
+            continue                                        # stays provisional (an ex-date base or a bad value)
         if b.provisional_close is None:
             b.provisional_close = b.close                   # kept for point-in-time replays of earlier decisions
         b.finalized_at = (now or datetime.now(IST)).isoformat(timespec="seconds")
@@ -384,7 +393,45 @@ def finalize_session(logs: Path, session: date, next_session: date, *, client=No
     client = client or UpstoxClient()
     master = _upstox_master(client)
     wanted = [k for k, v in master.items() if v["symbol"] in bars]
-    final, _ = finalize(bars, _quotes(client, wanted, "quotes"), master, session, next_session, now=now)
+    ca_next = ca_symbols_on(logs, next_session)
+    final, _ = finalize(bars, _quotes(client, wanted, "quotes"), master, session, next_session, now=now,
+                        exclude=ca_next)
+    # Names that have not traded yet this morning carry no quote dated next_session: their official close comes
+    # from the session's daily candle (measured equal to the official close). Bounded; never for CA names.
+    key_of = {v["symbol"]: k for k, v in master.items()}
+    remaining = [s for s, b in final.items() if b.close_basis != "OFFICIAL" and s not in ca_next]
+    stamp = (now or datetime.now(IST)).isoformat(timespec="seconds")
+    if remaining and len(remaining) <= MAX_CANDLE_TOPUP:
+        for sym in remaining:
+            key = key_of.get(sym)
+            if key is None:
+                continue
+            try:
+                resp = client.historical_candles(key, "days", 1, session.isoformat(), session.isoformat())
+            except Exception:
+                continue
+            for c in ((resp.data or {}).get("candles") or []):
+                try:
+                    if datetime.fromisoformat(str(c[0])).date() != session:
+                        continue
+                    official = float(c[4])
+                except (TypeError, ValueError, IndexError):
+                    continue
+                b = final[sym]
+                if _finite_positive(official) and abs(official / b.close - 1.0) <= OFFICIAL_SUSPECT_MOVE:
+                    if b.provisional_close is None:
+                        b.provisional_close = b.close
+                    b.close, b.close_basis, b.finalized_at = official, "OFFICIAL", stamp
+                    b.high, b.low = max(b.high, official), min(b.low, official)
+    # A name with a corporate action ex next_session has no trustworthy official close yet (the published previous
+    # close is the adjusted base): it is dropped from this vendor day, exactly like a name that did not trade, so
+    # nothing is ever ranked or entered on an unconfirmed price. Any other unconfirmed name keeps the session
+    # provisional for a later pass.
+    unconfirmed = [s for s, b in final.items() if b.close_basis != "OFFICIAL"]
+    if unconfirmed and set(unconfirmed) <= set(ca_next):
+        decision.reasons = [r for r in decision.reasons if not r.startswith("DROPPED_UNCONFIRMED")]
+        decision.ca_flagged = sorted(set(decision.ca_flagged) | set(unconfirmed))
+        final = {s: b for s, b in final.items() if s not in set(unconfirmed)}
     write_session(logs, session, final, decision)
     return decision
 
