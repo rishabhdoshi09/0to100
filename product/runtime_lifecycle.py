@@ -446,5 +446,88 @@ def inspect_runtime(*, api_serving: bool = True) -> dict[str, Any]:
             "provenance_label": history.get("provenance_label") or "",
         },
         "resources": resources,
+        "operating_state": operating_state(_operating_facts(components=components, history=history, scan_stale=scan_stale)),
         **live_safety,
     }
+
+
+# ------------------------------------------------------------------------------------------- operating state --
+#: Explicit operating states (owner directive 22 Dec 2026), most severe first. The desk is READY only when none
+#: applies: a critical dependency that is unavailable is never reported as ready.
+OPERATING_STATES = ("STORAGE_UNAVAILABLE", "BROKER_LOGIN_REQUIRED", "STALE_DATA", "DEGRADED", "NO_ELIGIBLE_TRADE",
+                    "RESEARCH_DEFERRED", "READY")
+_STATE_TEXT = {
+    "STORAGE_UNAVAILABLE": "The runtime storage is not available: QuantTerm is paused and writes nothing.",
+    "BROKER_LOGIN_REQUIRED": "Zerodha session is not valid: run the daily login (python main.py login) before the session.",
+    "STALE_DATA": "Market data is stale: history or the saved scan is behind the expected session.",
+    "DEGRADED": "A required component is degraded.",
+    "NO_ELIGIBLE_TRADE": "Everything is working; no candidate cleared the gates this cycle.",
+    "RESEARCH_DEFERRED": "Background research is deferred by the resource governor.",
+    "READY": "Required services are alive, data is current and the broker session is valid.",
+}
+
+
+def operating_state(facts: Mapping[str, Any]) -> dict[str, Any]:
+    """Pure: every applicable state from the facts, and the most severe one as ``state``."""
+    flags = []
+    if facts.get("storage_ok") is False:
+        flags.append("STORAGE_UNAVAILABLE")
+    if facts.get("broker_ready") is False:
+        flags.append("BROKER_LOGIN_REQUIRED")
+    if facts.get("history_current") is False or facts.get("scan_stale") is True:
+        flags.append("STALE_DATA")
+    if facts.get("degraded_components"):
+        flags.append("DEGRADED")
+    if str(facts.get("paper_eligibility") or "") == "NO_ELIGIBLE_TRADE":
+        flags.append("NO_ELIGIBLE_TRADE")
+    if facts.get("research_deferred") is True:
+        flags.append("RESEARCH_DEFERRED")
+    state = min(flags, key=OPERATING_STATES.index) if flags else "READY"
+    return {"state": state, "flags": flags or ["READY"], "text": _STATE_TEXT[state],
+            "details": {k: facts.get(k) for k in ("broker_state", "degraded_components", "paper_eligibility_as_of",
+                                                   "research_reasons") if facts.get(k)}}
+
+
+def _operating_facts(*, components: list[dict[str, Any]], history: Mapping[str, Any], scan_stale: bool) -> dict[str, Any]:
+    """Facts for operating_state from what this process already holds or persisted state (no network)."""
+    facts: dict[str, Any] = {"history_current": bool(history.get("current")), "scan_stale": bool(scan_stale)}
+    try:
+        from core.runtime_paths import runtime_root
+        facts["storage_ok"] = runtime_root().exists()
+    except Exception:
+        facts["storage_ok"] = False
+    facts["degraded_components"] = [c["name"] for c in components
+                                    if c.get("status") in (DEGRADED, FAILED, RECOVERING) and c["name"] != "scan_artifact"]
+    try:
+        from product.operator_health import _broker_lane
+        lane = _broker_lane()
+        facts["broker_state"] = lane.get("state") or lane.get("auth_status")
+        facts["broker_ready"] = (False if lane.get("login_required") else True if lane.get("auth_ready")
+                                 else None)                    # CHECKING / provider trouble: unknown, never READY
+    except Exception:
+        facts["broker_ready"] = None                                   # unknown is not READY, but not a login demand
+    try:
+        reports = logs_dir() / "autonomy" / "paper_cycle_reports"
+        latest = max(reports.glob("*.jsonl"), default=None)
+        if latest is not None:
+            last = [line for line in latest.read_text(encoding="utf-8").splitlines() if line.strip()][-1]
+            row = json.loads(last)
+            facts["paper_eligibility"] = row.get("eligibility")
+            facts["paper_eligibility_as_of"] = row.get("as_of")
+    except Exception:
+        pass
+    try:
+        import os
+        root = os.environ.get("QT_RESEARCH_SUPERVISOR_ROOT", "").strip()
+        if root:
+            ticks = Path(root) / "ticks.jsonl"
+            with ticks.open("rb") as fh:
+                fh.seek(max(0, ticks.stat().st_size - 16384))
+                tail = [line for line in fh.read().decode("utf-8", "ignore").splitlines() if line.strip()]
+            gov = ((json.loads(tail[-1]).get("research") or {}).get("governor") or {}) if tail else {}
+            if gov:
+                facts["research_deferred"] = not gov.get("allowed")
+                facts["research_reasons"] = gov.get("reasons")
+    except Exception:
+        pass
+    return facts
