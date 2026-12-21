@@ -1488,6 +1488,11 @@ def _run_reco_paper_cycle(
         card_list = flatten_cards(payload)
     else:
         card_list = [dict(c) for c in cards if isinstance(c, Mapping)]
+    try:            # registered discovered strategies: tag desk cards a lead picked (the desk's plan is kept)
+        from product.discovered_strategies import load_leads, tag_cards
+        tag_cards(card_list, load_leads(day))
+    except Exception:
+        pass
 
     evolution_population: dict[str, Any] = {}
     evolution_champion: dict[str, Any] | None = None
