@@ -204,10 +204,15 @@ def test_autopilot_exploration_uses_the_lane_order_and_respects_suspension(tmp_p
     def enter(card):
         return PA.AutopilotDecision(card["symbol"], PA.ENTER_NOW, "OK", card=card, selection_score=1.0)
     ds = [dec("A", 90), dec("B", 80), dec("C", 70)]
-    assert PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "a.json").symbol == "A"
+    # 22 Dec 2026: the draw inside a bucket is randomised and logged (Plackett-Luce over the order); the lane's order
+    # sets the draw weights, so the order is checked through the logged ranks and availability, not one fixed pick.
+    first = PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "a.json")
+    assert first.card["exploration_selection"]["available"] == ["A", "B", "C"]                # score order without a lane
     lane = {"available": True, "order": ["C", "B", "A"], "blocked": {}, "lane_suspended": False}
-    assert PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "b.json", lane=lane).symbol == "C"
-    assert PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "c.json", lane={**lane, "blocked": {"C": "x"}}).symbol == "B"
+    laned = PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "b.json", lane=lane)
+    assert laned.card["exploration_selection"]["available"] == ["C", "B", "A"]                # the adaptive order
+    held = PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "c.json", lane={**lane, "blocked": {"C": "x"}})
+    assert held.symbol != "C" and held.card["exploration_selection"]["available"] == ["B", "A"]
     assert PA._exploration_pick(ds, day="2026-12-18", evaluate=enter, path=tmp_path / "d.json", lane={**lane, "lane_suspended": True}) is None
     assert PA._adaptive_lane({"provenance": {"market_session_date": "1999-01-01"}}) is None
 

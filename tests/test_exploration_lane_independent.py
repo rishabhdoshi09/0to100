@@ -35,7 +35,13 @@ def test_several_picks_a_cycle_within_bucket_maxima_and_the_daily_cap(tmp_path, 
     ds += [_decision(f"T{i}", entry_state="near_setup", last=100.05, score=50 - i) for i in range(3)]   # trigger crossed
     picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json")
     syms = [p.symbol for p in picks]
-    assert syms == ["R0", "R1", "R2", "R3", "T0"]                                   # 4 best (bucket max) + 1 triggered = cap 5
+    best = [p for p in picks if p.card["exploration_bucket"] == "BEST_AVAILABLE"]
+    assert len(best) == 4 and len(picks) == 5 and syms[-1].startswith("T")            # 4 best (bucket max) + 1 triggered = cap 5
+    logs = [p.card["exploration_selection"] for p in best]
+    assert [g["draw"] for g in logs] == [0, 1, 2, 3] and all(0 < g["propensity"] <= 1 for g in logs)
+    assert logs[0]["available"] == ["R0", "R1", "R2", "R3", "R4", "R5"] and logs[0]["policy"] == PA.SELECTION_POLICY
+    again = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q2.json")
+    assert [p.symbol for p in again] == syms                                         # same inputs, same draws (seeded)
     assert all(p.policy_effect == PA.EXPLORATION and p.card["lane"] == PA.EXPLORATION for p in picks)
     assert picks[-1].card["exploration_source"] == "TRIGGER_CROSSED" and picks[-1].card["exploration_bucket"] == "TRIGGERED_REJECTION"
 
@@ -77,7 +83,7 @@ def test_the_shared_budget_with_options_and_futures_and_bucket_maxima_hold_acros
     for k in ("NIFTY26DEC24000CE", "BANKNIFTY26DEC52000PE", "NIFTY26DEC23800PE"):
         assert PA._record_exploration("2026-12-22", k, path=q)                     # F&O took three of the five
     ds = [_decision(f"R{i}", score=90 - i) for i in range(4)]
-    assert [p.symbol for p in PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=q)] == ["R0", "R1"]
+    assert len(PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=q)) == 2
     q2 = tmp_path / "q2.json"
     for i in range(4):
         PA._record_exploration("2026-12-22", f"B{i}", path=q2, bucket="BEST_AVAILABLE")
@@ -191,3 +197,19 @@ def test_the_reader_converts_the_clock_to_exchange_time_and_respects_the_probe_b
         read({"symbol": "N", "entry": 100.0, "stop": 95.0, "target": 112.0})
     assert len(calls) == PA.ARMED_MAX_PROBES
     assert calls[0] == ("2026-12-22 10:09:00", "2026-12-22 10:30:00")              # IST wall clock, 21-minute read
+
+
+
+def test_logged_draws_record_conditional_propensities_that_follow_the_rank():
+    pool = [(1, i, 0.0, f"S{i}", {}) for i in range(4)]
+    draws = list(PA._logged_draws(pool, day="2026-12-22", bucket="BEST_AVAILABLE"))
+    assert sorted(d["item"][3] for d in draws) == ["S0", "S1", "S2", "S3"]              # without replacement
+    assert draws[-1]["log"]["propensity"] == 1.0 and draws[-1]["log"]["available"] == [draws[-1]["item"][3]]
+    import math
+    w = [math.exp(-r / PA.EXPLORATION_TEMPERATURE) for r in range(4)]
+    assert draws[0]["log"]["propensity"] == round(w[draws[0]["log"]["rank"]] / sum(w), 6)
+    counts = {}
+    for k in range(400):                                                              # rank 0 is drawn first most often
+        first = next(PA._logged_draws(pool, day=f"d{k}", bucket="B"))["item"][3]
+        counts[first] = counts.get(first, 0) + 1
+    assert counts["S0"] > counts.get("S3", 0) and 0.25 < counts["S0"] / 400 < 0.55

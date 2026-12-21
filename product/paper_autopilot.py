@@ -295,6 +295,45 @@ def _armed_cross(card: Mapping[str, Any], *, bars: Sequence[Mapping[str, Any]], 
     return None
 
 
+#: Randomised, logged selection inside a bucket (22 Dec 2026). The desk's ranking has shown no measurable skill
+#: (calibration audit 18 Dec: top-5 by predicted R no better than all), so the lane draws without replacement with
+#: Plackett-Luce weights exp(-rank / EXPLORATION_TEMPERATURE) and records, for every probe, the conditional
+#: probability of that draw, the candidates available and the seed. Delayed rewards can then be evaluated off-policy
+#: (inverse propensity) without claiming counterfactual precision the data does not have. The seed is a hash of the
+#: day, the bucket and the available set, so a replay of the same inputs draws the same order.
+EXPLORATION_TEMPERATURE = 3.0
+SELECTION_POLICY = "plackett_luce_rank_v1"
+
+
+def _logged_draws(pool: Sequence[tuple], *, day: str, bucket: str):
+    import hashlib
+    import math
+    import random
+    items = list(pool)
+    if not items:
+        return
+    avail = [t[3] for t in items]
+    seed = int(hashlib.sha256(f"{day}|{bucket}|{'|'.join(avail)}".encode()).hexdigest()[:16], 16)
+    rng = random.Random(seed)
+    weights = [math.exp(-rank / EXPLORATION_TEMPERATURE) for rank in range(len(items))]
+    remaining = list(range(len(items)))
+    step = 0
+    while remaining:
+        total = sum(weights[i] for i in remaining)
+        r, acc, pick = rng.random() * total, 0.0, remaining[-1]
+        for i in remaining:
+            acc += weights[i]
+            if r <= acc:
+                pick = i
+                break
+        yield {"item": items[pick], "log": {"policy": SELECTION_POLICY, "temperature": EXPLORATION_TEMPERATURE,
+                                            "seed": seed, "draw": step, "rank": pick,
+                                            "propensity": round(weights[pick] / total, 6),
+                                            "available": [avail[i] for i in remaining]}}
+        remaining.remove(pick)
+        step += 1
+
+
 def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, exclude=(), armed=None) -> list:
     """The exploration lane's entries for this cycle (possibly several), each re-run through every gate.
 
@@ -353,13 +392,15 @@ def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, e
     picks, chosen = [], set()
     for bucket, cap in EXPLORATION_ALLOCATION:
         room = max(0, cap - used.get(bucket, 0))
-        for _p, _a, _s, sym, card in sorted(pools[bucket], key=lambda t: t[:4]):
+        ranked_pool = [t for t in sorted(pools[bucket], key=lambda t: t[:4]) if t[3] not in chosen]
+        for draw in _logged_draws(ranked_pool, day=day, bucket=bucket):
+            _p, _a, _s, sym, card = draw["item"]
             if len(picks) >= capacity or room <= 0:
                 break
             if sym in chosen:
                 continue
             probe = {**card, "reco_tier": TIER_GOOD, "lane": EXPLORATION, "exploration_risk_pct": risk_pct,
-                     "exploration_bucket": bucket}
+                     "exploration_bucket": bucket, "exploration_selection": draw["log"]}
             candidate = evaluate(probe)
             if candidate.decision != ENTER_NOW:
                 continue
