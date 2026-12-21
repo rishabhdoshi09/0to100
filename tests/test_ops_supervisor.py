@@ -443,13 +443,17 @@ def test_a_daily_report_that_wrote_nothing_is_not_announced_as_written(tmp_path)
 class ResearchHost(FakeHost):
     """Machine facts and the worker are injected: nothing is spawned, signalled or measured for real."""
 
-    def __init__(self, fake, *, swap=4000.0, disk=50.0, busy=(), alive=()):
+    def __init__(self, fake, *, swap=4000.0, disk=50.0, busy=(), alive=(), pressure=(4, 10)):
         super().__init__(fake)
         self.swap, self.disk, self.busy_now, self.alive = swap, disk, list(busy), set(alive)
+        self.pressure = {"level": pressure[0], "free_pct": pressure[1]}
         self.spawned, self.stopped, self.next_pid = [], [], 4242
 
     def swap_free_mb(self):
         return self.swap
+
+    def memory_pressure(self):
+        return dict(self.pressure)
 
     def disk_free_gb(self, path):
         return self.disk
@@ -542,3 +546,32 @@ def test_without_a_research_block_nothing_changes(tmp_path):
     _freeze(c, "2026-12-02")
     rep, _ = tick(state, host, at("2026-12-02", 23))
     assert "research" not in rep
+
+
+@pytest.mark.parametrize("swap,pressure,disk,allowed", [
+    (449.0, (1, 49), 50.0, True),      # the host's normal state on 22 Dec: low swap, pressure normal, half the RAM free
+    (449.0, (2, 49), 50.0, False),     # pressure warning
+    (449.0, (1, 30), 50.0, False),     # too little free memory
+    (200.0, (1, 60), 50.0, False),     # under the hard swap floor
+    (449.0, (None, None), 50.0, False),  # pressure unknown: no exception
+])
+def test_low_swap_uses_the_owner_approved_pressure_exception(tmp_path, swap, pressure, disk, allowed):
+    c, state, fake, host = _research_setup(tmp_path, swap=swap, pressure=pressure, disk=disk)
+    _freeze(c, "2026-12-02")
+    rep, _ = tick(state, host, at("2026-12-02", 23))
+    gov = rep["research"]["governor"]
+    assert gov["allowed"] is allowed, gov
+    if allowed:
+        assert gov["exceptions"] and gov["exceptions"][0].startswith("LOW_SWAP_PRESSURE_EXCEPTION:449MB")
+        assert rep["research"]["started"]["light_only"] is False
+    else:
+        assert any(r.startswith("LOW_SWAP") for r in gov["reasons"])
+
+
+def test_a_heavy_worker_is_stopped_when_the_pressure_exception_lapses(tmp_path):
+    c, state, fake, host = _research_setup(tmp_path, swap=449.0, pressure=(1, 49))
+    _freeze(c, "2026-12-02")
+    tick(state, host, at("2026-12-02", 23))                                   # heavy worker starts under the exception
+    host.pressure = {"level": 2, "free_pct": 20}
+    rep, _ = tick(state, host, at("2026-12-02", 23, 10))
+    assert host.stopped == [4242], rep["research"]
