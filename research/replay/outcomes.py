@@ -106,6 +106,10 @@ def _settle_months(months: list[str]) -> list[str]:
             row["gap_next"] = O[a, j] / C[i, j] - 1 if a < len(idx) and math.isfinite(O[a, j]) else np.nan
             if plan and b <= len(idx):
                 hs, ls, cs, os_ = H[a:b, j], L[a:b, j], C[a:b, j], O[a:b, j]
+                # 22 Dec 2026: a NaN bar inside the window (suspension, missing archive) makes the outcome UNKNOWN; the
+                # dataset turns such rows into NaN labels instead of an unfilled 0R.
+                row["window_complete_bars"] = bool(np.isfinite(hs).all() and np.isfinite(ls).all()
+                                                   and np.isfinite(cs).all() and np.isfinite(os_).all())
                 bs = simulate_trade(entry, stop, target, hs, ls, cs, opens=os_)
                 row.update(_arm("bs", bs, stop, cost))
                 o1 = os_[0] if len(os_) and math.isfinite(os_[0]) else np.nan

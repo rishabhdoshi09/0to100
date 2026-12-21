@@ -30,6 +30,24 @@ def cache_path():
     return OC.out_dir().parent / "dataset.parquet"
 
 
+def outcome_labels(df: pd.DataFrame) -> pd.DataFrame:
+    """Labels per arm. A buy-stop that never fills over a complete window earns 0R (a real outcome); a window with a
+    missing or non-finite bar is UNKNOWN: its label is NaN and its status MISSING_DATA, never an unfilled zero (22 Dec
+    2026; before, ``eff_r.fillna(0)`` turned every such row into a 0R label for the seed and the fill model). Rows built
+    before ``window_complete_bars`` existed are marked UNVERIFIED (labels kept, flagged)."""
+    if "window_complete_bars" in df.columns:
+        complete = df["window_complete_bars"].astype("boolean").fillna(False).to_numpy(dtype=bool)
+        df["label_status"] = np.where(complete, "COMPLETE", "MISSING_DATA")
+    else:
+        complete = np.ones(len(df), dtype=bool)
+        df["label_status"] = "UNVERIFIED_WINDOW"
+    for arm in ("bs", "no", "cl"):
+        filled = (df[f"{arm}_outcome"].notna() & (df[f"{arm}_outcome"] != "NO_FILL")).to_numpy()
+        df[f"{arm}_filled"] = np.where(complete, filled.astype(float), np.nan)
+        df[f"{arm}_y"] = np.where(complete, df[f"{arm}_eff_r"].fillna(0.0).to_numpy(dtype=float), np.nan)
+    return df
+
+
 def build(force: bool = False) -> pd.DataFrame:
     path = cache_path()
     if path.exists() and not force:
@@ -75,9 +93,7 @@ def build(force: bool = False) -> pd.DataFrame:
     breadth = (d["close"] > d["close"].rolling(50, min_periods=40).mean()).where(d["eligible"]).mean(axis=1)
     df["breadth"] = breadth.reindex(pd.to_datetime(df["date"])).to_numpy()
     df["risk_frac"] = (df["entry"] - df["stop"]) / df["entry"]
-    for arm in ("bs", "no", "cl"):
-        df[f"{arm}_filled"] = (df[f"{arm}_outcome"].notna() & (df[f"{arm}_outcome"] != "NO_FILL")).astype(float)
-        df[f"{arm}_y"] = df[f"{arm}_eff_r"].fillna(0.0)                       # a signal that never fills earns nothing
+    outcome_labels(df)
     df = df[df["plan"] & df["complete_window"]].reset_index(drop=True)
     df.to_parquet(path, index=False)
     return df

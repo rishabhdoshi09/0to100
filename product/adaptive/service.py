@@ -310,8 +310,12 @@ class Service:
             self.ranker = AdaptiveRanker.from_state(seed["ranker"])
             self.ranker.pending.clear()
             self.ranker.window_start = len(self.ranker.history)        # the forward comparison starts on forward evidence
-            self.meta = {"warm_start": {k: seed.get(k) for k in ("built_utc", "window", "sessions", "evidence_class", "cohorts_learned")},
-                         "started_utc": datetime.now(timezone.utc).isoformat()}
+            warm = {k: seed.get(k) for k in ("built_utc", "window", "sessions", "evidence_class", "cohorts_learned")}
+            # Seeds built before 22 Dec 2026 counted a replay window with a missing bar as an unfilled 0R; such a seed
+            # carries no label_integrity and is shown as unverified (it is a warm start only, never forward evidence).
+            warm["label_integrity"] = seed.get("label_integrity") or (
+                "UNVERIFIED: built before unknown outcomes were separated; windows with missing bars may count as 0R")
+            self.meta = {"warm_start": warm, "started_utc": datetime.now(timezone.utc).isoformat()}
             self.ranker._log("warm-start", "WARM_START", f"learners start from {seed.get('cohorts_learned')} historical cohorts "
                              f"({(seed.get('window') or ['?', '?'])[0]} to {(seed.get('window') or ['?', '?'])[1]}, historical simulation); "
                              "the comparison with the benchmark restarts on forward sessions")

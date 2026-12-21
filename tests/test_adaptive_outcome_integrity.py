@@ -202,3 +202,29 @@ def test_state_writes_are_fsynced_atomic_replacements(tmp_path, monkeypatch):
     SV._write(tmp_path / "x.json", {"a": 1})
     assert len(calls) >= 2                                              # the file and its directory
     assert json.loads((tmp_path / "x.json").read_text()) == {"a": 1} and not list(tmp_path.glob("*.tmp"))
+
+
+# ------------------------------------------------------------------------------ replay labels (seed + fill model) --
+def test_replay_labels_mark_missing_windows_unknown_not_zero():
+    from research.replay import dataset as DS
+    df = pd.DataFrame({"bs_outcome": ["WIN", "NO_FILL", "NO_FILL", "LOSS"], "bs_eff_r": [1.2, np.nan, np.nan, -0.8],
+                       "no_outcome": ["NO_FILL"] * 4, "no_eff_r": [np.nan] * 4, "cl_outcome": ["NO_FILL"] * 4, "cl_eff_r": [np.nan] * 4,
+                       "window_complete_bars": [True, True, False, None]})
+    DS.outcome_labels(df)
+    assert df["bs_y"].tolist()[:2] == [1.2, 0.0] and np.isnan(df["bs_y"][2]) and np.isnan(df["bs_y"][3])
+    assert df["label_status"].tolist() == ["COMPLETE", "COMPLETE", "MISSING_DATA", "MISSING_DATA"]
+    assert df["bs_filled"].tolist()[:2] == [1.0, 0.0] and np.isnan(df["bs_filled"][2])
+    legacy = df.drop(columns=["window_complete_bars", "label_status"]).assign(bs_eff_r=[1.2, np.nan, np.nan, -0.8])
+    DS.outcome_labels(legacy)
+    assert (legacy["label_status"] == "UNVERIFIED_WINDOW").all() and legacy["bs_y"].tolist() == [1.2, 0.0, 0.0, -0.8]
+
+
+def test_seed_slot_return_leaves_unknown_slots_out():
+    import importlib.util
+    import pathlib
+    spec = importlib.util.spec_from_file_location("bas", pathlib.Path(__file__).resolve().parents[1] / "scripts" / "build_adaptive_seed.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod._slot_r(np.array([1.0, 0.0, np.nan, 2.0, 0.0])) == pytest.approx(3.0 / 4)
+    assert mod._slot_r(np.array([1.0, 0.0, 0.5, 2.0, 0.0])) == pytest.approx(3.5 / 5)
+    assert np.isnan(mod._slot_r(np.full(5, np.nan)))

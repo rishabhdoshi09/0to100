@@ -45,6 +45,13 @@ def _round(o, nd=6):
     return o
 
 
+def _slot_r(picked: np.ndarray) -> float:
+    """R per slot over slots with a known outcome (an unknown outcome is left out, never counted as 0R)."""
+    known = np.isfinite(picked)
+    slots = SV.TOP - int((~known).sum())
+    return float(picked[known].sum() / slots) if slots > 0 else float("nan")
+
+
 def seed(df: pd.DataFrame, X: np.ndarray, bench: np.ndarray) -> tuple[dict, dict]:
     dates = df["date"].to_numpy()
     sessions = np.unique(dates)
@@ -61,8 +68,8 @@ def seed(df: pd.DataFrame, X: np.ndarray, bench: np.ndarray) -> tuple[dict, dict
             ranker.feedback(str(sessions[d])[:10], y[a[d]:b[d]], now=str(sessions[t])[:10])
         out = ranker.decide(str(sessions[t])[:10], [], X[a[t]:b[t]], bench[a[t]:b[t]], regime=str(regime[a[t]]))
         queue.append(t)
-        top["adaptive"].append(float(y[a[t] + np.asarray(out["order"][:SV.TOP])].sum() / SV.TOP))
-        top["benchmark"].append(float(y[a[t] + np.argsort(-bench[a[t]:b[t]], kind="mergesort")[:SV.TOP]].sum() / SV.TOP))
+        top["adaptive"].append(_slot_r(y[a[t] + np.asarray(out["order"][:SV.TOP])]))
+        top["benchmark"].append(_slot_r(y[a[t] + np.argsort(-bench[a[t]:b[t]], kind="mergesort")[:SV.TOP]]))
     m0 = int(np.searchsorted(sessions, np.datetime64("2018-01-01")))
     days = pd.DatetimeIndex(sessions[m0:])
     s = {k: pd.Series(v[m0:], index=days) for k, v in top.items()}
@@ -75,12 +82,17 @@ def seed(df: pd.DataFrame, X: np.ndarray, bench: np.ndarray) -> tuple[dict, dict
     state["journal"] = state["journal"][-30:]
     out = {"schema": "adaptive-seed/1", "built_utc": datetime.now(timezone.utc).isoformat(), "evidence_class": EVIDENCE,
            "window": [str(sessions[0])[:10], str(sessions[-1])[:10]], "sessions": int(len(sessions)), "cohorts_learned": ranker.cohorts,
-           "replay_with_live_features": measured, "ranker": _round(state)}
+           "replay_with_live_features": measured, "ranker": _round(state),
+           "label_integrity": ("COMPLETE_WINDOWS_ONLY" if "label_status" in df and set(df["label_status"]) <= {"COMPLETE", "MISSING_DATA"}
+                               else "UNVERIFIED_WINDOW"),
+           "unknown_labels_excluded": int((df["label_status"] == "MISSING_DATA").sum()) if "label_status" in df else None}
     return out, measured
 
 
 def fill_model(df: pd.DataFrame, X: np.ndarray) -> dict:
     from sklearn.linear_model import LogisticRegression
+    keep = np.isfinite(df["bs_filled"].to_numpy(dtype=float))       # unknown windows are not fill labels
+    df, X = df[keep].reset_index(drop=True), X[keep]
     y = (df["bs_filled"].to_numpy() > 0).astype(int)
     date = df["date"].to_numpy()
     oos = np.full(len(df), np.nan)
