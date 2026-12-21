@@ -251,6 +251,7 @@ function App() {
   // CI acceptance runs on labelled synthetic history; never let it pass for market prices.
   const [fixtureLabel, setFixtureLabel] = useState('')
   const [healthReason, setHealthReason] = useState('')
+  const [operatingState, setOperatingState] = useState<{ state: string; text?: string } | null>(null)
   const [accessMode, setAccessMode] = useState<AccessMode | null>(null)
   const istClock = useIstClock()
   const [depth, setDepth] = useState<DisplayDepth>(() => {
@@ -402,6 +403,7 @@ function App() {
           ? String(payload.history?.provenance_label || 'ACCEPTANCE FIXTURE: synthetic prices, not market data')
           : '')
         setHealthReason(String(payload.resources?.reason || payload.reason || deskStartupRecovery(next)))
+        setOperatingState(payload.operating_state?.state ? { state: payload.operating_state.state, text: payload.operating_state.text } : null)
       } catch {
         healthGate.current.fail(1500, 30_000)
         healthFailures.current += 1
@@ -751,6 +753,11 @@ function App() {
             >
               <i /> {deskStartupLabel(startupState)}
             </span>
+            {operatingState && !['READY', 'NO_ELIGIBLE_TRADE', 'RESEARCH_DEFERRED'].includes(operatingState.state) && (
+              <span className="offline-pill" title={operatingState.text} data-testid="operating-state-pill">
+                <i /> {operatingState.state.replace(/_/g, ' ')}
+              </span>
+            )}
             {fixtureLabel && (
               <span className="offline-pill" title={fixtureLabel} data-testid="fixture-data-pill">
                 <i /> FIXTURE DATA · NOT MARKET PRICES

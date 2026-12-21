@@ -29,3 +29,13 @@ def test_an_unknown_broker_state_is_not_a_login_demand_and_not_ready_by_itself()
     assert operating_state({**OK, "broker_ready": None})["state"] == "READY"
     out = operating_state({**OK, "broker_ready": False, "paper_eligibility": "NO_ELIGIBLE_TRADE"})
     assert out["flags"] == ["BROKER_LOGIN_REQUIRED", "NO_ELIGIBLE_TRADE"]
+
+
+def test_the_health_endpoint_carries_the_operating_state(monkeypatch):
+    import product.runtime_lifecycle as RL
+    from terminal_api import health
+    monkeypatch.setattr(RL, "inspect_runtime", lambda api_serving=True: {
+        "lifecycle": "DEGRADED", "reason": "x", "operating_state": {"state": "BROKER_LOGIN_REQUIRED", "flags": ["BROKER_LOGIN_REQUIRED"]}})
+    assert health()["operating_state"]["state"] == "BROKER_LOGIN_REQUIRED"
+    monkeypatch.setattr(RL, "inspect_runtime", lambda api_serving=True: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert health()["operating_state"]["state"] == "DEGRADED"

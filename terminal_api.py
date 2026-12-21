@@ -1388,6 +1388,9 @@ def health() -> dict:
             "history": runtime.get("history") or {},
             "resources": runtime.get("resources") or {},
             "checked_at": runtime.get("checked_at"),
+            # Explicit operating state (22 Dec 2026): READY only when no critical dependency is unavailable.
+            "operating_state": runtime.get("operating_state") or {"state": "DEGRADED", "flags": ["DEGRADED"],
+                                                                   "text": "Operating state not computed."},
         })
         # Copy inspect_runtime safety/readiness only. Never invent a positive value.
         for key in (
@@ -1415,6 +1418,7 @@ def health() -> dict:
             "live_lock_status": "UNVERIFIED",
             "live_lock_reason": f"Runtime probe failed before live-execution safety could be verified: {exc}"[:240],
             "live_lock_source": "product.live_execution_interlock",
+            "operating_state": {"state": "DEGRADED", "flags": ["DEGRADED"], "text": "Runtime probe failed."},
         })
     return payload
 

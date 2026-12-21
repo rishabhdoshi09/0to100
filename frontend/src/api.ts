@@ -32,6 +32,7 @@ export const fetchHealth = (): Promise<{
   history?: { current?: boolean | null; provenance?: string; provenance_label?: string }
   /** Canonical non-secret access projection, re-verified on every probe. */
   access?: unknown
+  operating_state?: { state: string; flags?: string[]; text?: string }
   resources?: {
     state?: string
     reason?: string
