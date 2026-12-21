@@ -300,7 +300,11 @@ def explain(
     elif effect == "PENALIZE":
         minus.append("learned policy PENALIZE")
     elif effect == "BLOCK":
-        minus.append("learned policy BLOCK")
+        gate_only = all(str(b.get("policy_id") or "") == "AUTONOMOUS_HISTORY_FIRST_GATE"
+                        for b in (policy.get("blocking") or [])) and bool(policy.get("blocking"))
+        # 22 Dec 2026: the history-first system gate (no reproduced evidence, n=0) was shown as a learned block.
+        minus.append("history-first gate (no reproduced evidence yet)" if gate_only
+                     else f"learned policy BLOCK n={policy.get('sample_size') or 0}")
     for item in ctx.get("missing_evidence") or []:
         minus.append(f"missing {item}")
     entry = ctx.get("entry")

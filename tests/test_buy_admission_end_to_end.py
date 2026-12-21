@@ -208,6 +208,6 @@ def test_fo_paper_candidates_are_labelled_unproven_research():
 def test_the_exploration_lane_is_the_only_paper_route_for_a_gated_card_and_it_is_labelled():
     import inspect
     from product import paper_autopilot as PA
-    src = inspect.getsource(PA._exploration_pick)
+    src = inspect.getsource(PA._exploration_picks)
     assert 'card.get("edge_gated")' in src and "EXPLORATION" in src
     assert PA.EXPLORATION_MAX_PER_DAY == 1 and PA.EXPLORATION_RISK_PCT == 0.5

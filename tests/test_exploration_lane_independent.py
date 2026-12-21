@@ -1,0 +1,127 @@
+"""The exploration lane as an independent, bucketed paper lane (22 Dec 2026).
+
+21 Dec 2026: 90 candidates, all watch-tier, none "ready" -> the old fallback (only when the production ranking was empty,
+one name, scan-ready only) took nothing, and lifetime equity participation stayed at one trade.
+"""
+from __future__ import annotations
+
+import pytest
+
+import product.paper_autopilot as PA
+from product import restriction_taxonomy as RT
+
+
+def _decision(symbol, *, reason=PA.LOW_QUALITY_SETUP, entry_state="ready", score=70.0, entry=100.0, last=None,
+              stop=95.0, target=112.0, policy_n=None, **card_extra):
+    card = {"symbol": symbol, "entry_state": entry_state, "score": score, "reco_tier": "watch", "verdict": "WATCH",
+            "entry": entry, "stop": stop, "target": target, "cmp": last if last is not None else entry, **card_extra}
+    d = PA.AutopilotDecision(symbol, PA.WATCH if reason == PA.LOW_QUALITY_SETUP else PA.BLOCK, reason, card=card)
+    if policy_n is not None:
+        d.breakdown = {"parts": [{"key": "empirical_policy", "points": -50.0, "source": f"BLOCK n={policy_n} edge=-0.5"}]}
+    return d
+
+
+def _enter(card):
+    return PA.AutopilotDecision(card["symbol"], PA.ENTER_NOW, "OK", card=card, selection_score=1.0)
+
+
+@pytest.fixture()
+def five_a_day(monkeypatch):
+    monkeypatch.setenv("QT_PAPER_EXPLORATION_MAX_PER_DAY", "5")
+
+
+def test_several_picks_a_cycle_within_bucket_maxima_and_the_daily_cap(tmp_path, five_a_day):
+    ds = [_decision(f"R{i}", score=90 - i) for i in range(6)]                       # six technically ready names
+    ds += [_decision(f"T{i}", entry_state="near_setup", last=100.05, score=50 - i) for i in range(3)]   # trigger crossed
+    picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json")
+    syms = [p.symbol for p in picks]
+    assert syms == ["R0", "R1", "R2", "R3", "T0"]                                   # 4 best (bucket max) + 1 triggered = cap 5
+    assert all(p.policy_effect == PA.EXPLORATION and p.card["lane"] == PA.EXPLORATION for p in picks)
+    assert picks[-1].card["exploration_source"] == "TRIGGER_CROSSED" and picks[-1].card["exploration_bucket"] == "TRIGGERED_REJECTION"
+
+
+def test_the_lane_no_longer_waits_for_an_empty_production_ranking(tmp_path, five_a_day):
+    ds = [_decision("TAKEN_BY_PRODUCTION"), _decision("B", score=60)]
+    picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json",
+                                  exclude=["TAKEN_BY_PRODUCTION"])
+    assert [p.symbol for p in picks] == ["B"]
+
+
+@pytest.mark.parametrize("last,ok", [(100.0, True), (100.09, True), (99.9, False), (100.5, False)])
+def test_a_rejected_name_is_explored_only_when_the_market_traded_through_its_buy_stop(tmp_path, five_a_day, last, ok):
+    ds = [_decision("N", entry_state="near_setup", last=last)]
+    picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json")
+    assert bool(picks) is ok
+
+
+@pytest.mark.parametrize("reason,n,ok", [
+    (PA.LOW_QUALITY_SETUP, None, True),
+    (PA.EVIDENCE_POLICY_BLOCK, 12, True),           # a learned block on 12 outcomes is unproven
+    (PA.EVIDENCE_POLICY_BLOCK, 40, False),          # 40 outcomes: established, never challenged
+    (PA.EMPIRICAL_GATE_FAILED, None, False),
+    (PA.DATA_UNAVAILABLE, None, False),
+    (PA.STALE_RECOMMENDATION, None, False),
+    (PA.LIQUIDITY_FAILED, None, False),
+    (PA.MAX_PORTFOLIO_RISK, None, False),
+    (PA.DD_GATE_FAILED, None, False),
+    ("SOMETHING_NEW", None, False),                  # unknown codes fail closed
+])
+def test_only_unproven_preferences_are_challenged(tmp_path, five_a_day, reason, n, ok):
+    picks = PA._exploration_picks([_decision("X", reason=reason, policy_n=n)], day="2026-12-22", evaluate=_enter,
+                                  path=tmp_path / "q.json")
+    assert bool(picks) is ok
+
+
+def test_the_shared_budget_with_options_and_futures_and_bucket_maxima_hold_across_cycles(tmp_path, five_a_day):
+    q = tmp_path / "q.json"
+    for k in ("NIFTY26DEC24000CE", "BANKNIFTY26DEC52000PE", "NIFTY26DEC23800PE"):
+        assert PA._record_exploration("2026-12-22", k, path=q)                     # F&O took three of the five
+    ds = [_decision(f"R{i}", score=90 - i) for i in range(4)]
+    assert [p.symbol for p in PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=q)] == ["R0", "R1"]
+    q2 = tmp_path / "q2.json"
+    for i in range(4):
+        PA._record_exploration("2026-12-22", f"B{i}", path=q2, bucket="BEST_AVAILABLE")
+    ds = [_decision("R9"), _decision("T9", entry_state="watch", last=100.02)]
+    assert [p.symbol for p in PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=q2)] == ["T9"]
+    assert PA._exploration_taken("2026-12-22", path=q2)[0] == "B0|BEST_AVAILABLE"
+
+
+def test_every_gate_still_runs_and_the_card_is_never_relabelled(tmp_path, five_a_day):
+    seen = []
+
+    def evaluate(card):
+        seen.append(card)
+        return PA.AutopilotDecision(card["symbol"], PA.BLOCK, "MAX_POSITIONS", card=card)
+    d = _decision("A")
+    assert PA._exploration_picks([d], day="2026-12-22", evaluate=evaluate, path=tmp_path / "q.json") == []
+    assert seen and seen[0]["lane"] == PA.EXPLORATION and seen[0]["verdict"] == "WATCH"
+    assert d.card["reco_tier"] == "watch" and "lane" not in d.card                  # the original card is untouched
+
+
+def test_discovered_strategies_have_their_own_bucket(tmp_path, five_a_day):
+    ds = [_decision(f"D{i}", discovered_strategy="LEAD-X1", score=80 - i) for i in range(3)]
+    picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json")
+    assert [p.card["exploration_bucket"] for p in picks] == ["NEW_STRATEGY", "NEW_STRATEGY"]
+
+
+def test_restriction_classes():
+    assert RT.classify("LOW_QUALITY_SETUP") == RT.UNPROVEN_PREFERENCE
+    assert RT.classify("HISTORICAL_EVIDENCE_PENDING") == RT.UNPROVEN_PREFERENCE
+    assert RT.classify("EVIDENCE_POLICY_BLOCK", sample_size=8) == RT.UNPROVEN_PREFERENCE
+    assert RT.classify("EVIDENCE_POLICY_BLOCK", sample_size=30) == RT.STATISTICALLY_ESTABLISHED
+    assert RT.classify("WAIT_FOR_ENTRY") == RT.LIQUIDITY_EXECUTION
+    assert RT.classify("SECTOR_CAP") == RT.PORTFOLIO_CAPITAL
+    assert RT.classify("PREVIOUS_CLOSE_UNCONFIRMED") == RT.DATA_INTEGRITY
+    assert RT.classify("") == RT.DATA_INTEGRITY and RT.classify("NEVER_SEEN") == RT.DATA_INTEGRITY
+    s = RT.summarise([{"reason_code": "LOW_QUALITY_SETUP"}] * 90)
+    assert s[RT.UNPROVEN_PREFERENCE] == {"count": 90, "codes": {"LOW_QUALITY_SETUP": 90}}
+
+
+def test_the_history_first_gate_is_not_called_a_learned_policy():
+    from product.decision_context import explain
+    gate = {"final_effect": "BLOCK", "sample_size": 0, "blocking": [{"policy_id": "AUTONOMOUS_HISTORY_FIRST_GATE"}]}
+    learned = {"final_effect": "BLOCK", "sample_size": 41, "blocking": [{"policy_id": "P7"}]}
+    a = explain(decision="WATCH", reason_code="LOW_QUALITY_SETUP", card={"symbol": "A"}, context={}, policy=gate, breakdown={})
+    b = explain(decision="WATCH", reason_code="LOW_QUALITY_SETUP", card={"symbol": "A"}, context={}, policy=learned, breakdown={})
+    assert "history-first gate (no reproduced evidence yet)" in a["minus"] and not any("learned policy" in m for m in a["minus"])
+    assert "learned policy BLOCK n=41" in b["minus"]

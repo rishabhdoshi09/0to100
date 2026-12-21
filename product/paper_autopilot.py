@@ -149,7 +149,7 @@ def _exploration_taken(day: str, *, path=None) -> list[str]:
         return list(_QUOTA_UNREADABLE)
 
 
-def _record_exploration(day: str, symbol: str, *, path=None) -> bool:
+def _record_exploration(day: str, symbol: str, *, path=None, bucket: str = "") -> bool:
     """Reserve one exploration slot durably. False when it could not be written.
 
     The slot is reserved under the account lock BEFORE the fill, so a failed
@@ -166,7 +166,7 @@ def _record_exploration(day: str, symbol: str, *, path=None) -> bool:
     if not str(symbol or "").strip() or len(data.get(str(day), [])) >= exploration_max_per_day():
         return False
     data = {k: v for k, v in data.items() if str(k) >= str(day)[:7]}   # keep this month
-    data.setdefault(str(day), []).append(str(symbol).upper())
+    data.setdefault(str(day), []).append(str(symbol).upper() + (f"|{bucket}" if bucket else ""))
     try:
         from core.atomic_io import atomic_write_text
         atomic_write_text(target, json.dumps(data, indent=1, sort_keys=True))
@@ -198,67 +198,138 @@ def _adaptive_lane(payload) -> dict | None:
         return None
 
 
-def _exploration_pick(decisions, *, day: str, evaluate, path=None, lane=None):
-    """Best research candidate re-run through every gate at half risk, or None.
+#: The exploration lane runs on its own (22 Dec 2026). Before, it ran only when the production ranking took nothing,
+#: took at most one name a cycle and only names the scan had already marked "ready"; on 21 Dec 2026 all 90 candidates
+#: were watch-tier and none was "ready", so lifetime equity participation stayed at one trade.
+#:
+#: Within the SHARED daily exploration budget (one quota ledger for equity, options and futures; the configured
+#: QT_PAPER_EXPLORATION_MAX_PER_DAY, never above EXPLORATION_MAX_PER_DAY_CEILING = 8) the equity lane allows at most
+#: this many entries per bucket and day. They are maxima, never quotas; unused capacity moves down the list.
+EXPLORATION_ALLOCATION = (("BEST_AVAILABLE", 4), ("NEW_STRATEGY", 2), ("TRIGGERED_REJECTION", 2))
+#: A learned block resting on fewer independent outcomes than this is an unproven preference, not an established
+#: restriction (the desk's own "<30 trades = no claim" rule); the exploration lane may test it.
+POLICY_UNPROVEN_N = 30
 
-    ``lane`` (optional) is the adaptive exploration order: it only reorders candidates of equal standing, drops
-    those whose every setup is suspended, and yields nothing while the lane itself is suspended. It never adds
-    a candidate and never loosens a gate.
 
-    Only technically ready names rejected for tier or unproven history are considered; the
-    re-evaluation still applies entry-state, due-diligence, empirical,
-    portfolio-risk and sizing gates. QT_PAPER_EXPLORATION=0 disables it.
-    """
+def _bucket_counts(day: str, *, path=None) -> dict[str, int]:
+    counts: dict[str, int] = {}
+    for entry in _exploration_taken(day, path=path):
+        if "|" in entry:
+            counts[entry.rsplit("|", 1)[1]] = counts.get(entry.rsplit("|", 1)[1], 0) + 1
+    return counts
+
+
+def _policy_sample(decision) -> int | None:
+    import re
+    for part in (decision.breakdown or {}).get("parts") or []:
+        if isinstance(part, Mapping) and part.get("key") == "empirical_policy":
+            m = re.search(r"n=(\d+)", str(part.get("source") or ""))
+            return int(m.group(1)) if m else None
+    return None
+
+
+def _explorable(decision) -> bool:
+    """Only unproven preferences may be challenged; data, execution, portfolio and established blocks never."""
+    from product.restriction_taxonomy import UNPROVEN_PREFERENCE, classify
+    card = dict(decision.card or {})
+    if card.get("evidence_withdrawn") or card.get("chase_risk") or str(card.get("entry_state") or "") in ("extended", "broken"):
+        return False
+    if (decision.breakdown or {}).get("historical_integrity_block"):
+        return False
+    if decision.reason_code == HISTORICAL_EVIDENCE_PENDING and not any(
+            stage in str(decision.detail or "") for stage in _EXPLORABLE_HISTORY_STAGES):
+        return False      # mismatch / gate error is an integrity problem, never explored
+    if decision.reason_code == EVIDENCE_POLICY_BLOCK:
+        n = _policy_sample(decision)
+        return n is not None and n < POLICY_UNPROVEN_N
+    return classify(decision.reason_code) == UNPROVEN_PREFERENCE
+
+
+def _trigger_crossed(card: Mapping[str, Any]) -> bool:
+    """The market itself traded through the plan's buy-stop: last >= entry, within the fill tolerance above it."""
+    entry, last = _f(card.get("entry") or card.get("entry_price")), _f(card.get("cmp") or card.get("price"))
+    stop, target = _f(card.get("stop") or card.get("stop_price")), _f(card.get("target") or card.get("target_price"))
+    if None in (entry, last, stop, target) or not (0 < stop < entry < target):
+        return False
+    return entry <= last <= entry * (1.0 + ENTRY_FILL_TOLERANCE)
+
+
+def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, exclude=()) -> list:
+    """The exploration lane's entries for this cycle (possibly several), each re-run through every gate.
+
+    Buckets (EXPLORATION_ALLOCATION): BEST_AVAILABLE = technically ready names (or evidence-gated setups that would be
+    ready); NEW_STRATEGY = candidates carrying a registered discovered-strategy id; TRIGGERED_REJECTION = watch or
+    near-setup names whose buy-stop the observed price has just traded through. A candidate is explored only when every
+    block on it is an unproven preference (product.restriction_taxonomy); the probe still applies entry-state,
+    due-diligence, empirical, liquidity, portfolio-risk, sizing and execution gates. ``lane`` is the adaptive
+    exploration order: it reorders candidates of equal standing, drops those whose every setup is suspended and yields
+    nothing while the lane is suspended; it never adds a candidate. QT_PAPER_EXPLORATION=0 disables the lane.
+    Never relabels a card: the probe carries lane=EXPLORATION and the exploration risk, and the card's verdict stays."""
     import os
     if os.environ.get("QT_PAPER_EXPLORATION", "1") == "0":
-        return None
-    if len(_exploration_taken(day, path=path)) >= exploration_max_per_day():
-        return None
-    risk_pct = exploration_risk_pct()
+        return []
     if lane and lane.get("lane_suspended"):
-        return None
+        return []
+    capacity = exploration_max_per_day() - len(_exploration_taken(day, path=path))
+    if capacity <= 0:
+        return []
+    risk_pct = exploration_risk_pct()
+    used = _bucket_counts(day, path=path)
     order = {str(s).upper(): i for i, s in enumerate((lane or {}).get("order") or [])}
     held_back = {str(s).upper() for s in ((lane or {}).get("blocked") or {})}
-    pool = []
+    skip = {str(s).upper() for s in exclude}
+    from product.reco_ensemble import ENTRY_READY, TIER_GOOD
+    from product.reco_ensemble import entry_state as _entry_state
+    pools: dict[str, list] = {name: [] for name, _ in EXPLORATION_ALLOCATION}
     for decision in decisions:
+        sym = str(decision.symbol or "").upper()
+        if sym in held_back or sym in skip or not _explorable(decision):
+            continue
         card = dict(decision.card or {})
-        if decision.reason_code not in _EXPLORABLE_REASONS:
-            continue
-        if str(decision.symbol or "").upper() in held_back:
-            continue
-        if decision.reason_code == HISTORICAL_EVIDENCE_PENDING and not any(
-                stage in str(decision.detail or "") for stage in _EXPLORABLE_HISTORY_STAGES):
-            continue      # mismatch / gate error is an integrity problem, never explored
-        if (decision.breakdown or {}).get("historical_integrity_block"):
-            continue
-        if card.get("evidence_withdrawn") or card.get("chase_risk"):
-            continue
-        if str(card.get("entry_state") or "") != "ready":
-            # The evidence gate turns technically-ready BUYs into WATCH, which
-            # left the lane with nothing to learn from and stopped forward
-            # paper evidence entirely. A gated setup is explored as the BUY it
-            # would have been, through every other gate, at exploration risk.
-            if not card.get("edge_gated"):
-                continue
-            from product.reco_ensemble import ENTRY_READY, entry_state as _entry_state
-            if _entry_state({**card, "status": "Ready to trade", "verdict": "BUY"}) != ENTRY_READY:
-                continue
+        state = str(card.get("entry_state") or "")
+        bucket = ""
+        if state == "ready":
+            bucket = "BEST_AVAILABLE"
+        elif card.get("edge_gated") and _entry_state({**card, "status": "Ready to trade", "verdict": "BUY"}) == ENTRY_READY:
+            # The evidence gate turns technically-ready BUYs into WATCH; a gated setup is explored as the BUY it would
+            # have been, through every other gate, at exploration risk.
             card = {**card, "entry_state": ENTRY_READY, "exploration_source": "EDGE_GATED"}
-        priority = _EXPLORABLE_REASONS.index(decision.reason_code)
-        pool.append((priority, order.get(str(decision.symbol or "").upper(), len(order)),
-                     -float(_f(card.get("score")) or 0.0), decision.symbol, card))
-    pool.sort(key=lambda t: t[:4])
-    from product.reco_ensemble import TIER_GOOD
-    for _priority, _adaptive, _score, _symbol, card in pool:
-        probe = {**card, "reco_tier": TIER_GOOD, "lane": EXPLORATION,
-                 "exploration_risk_pct": risk_pct}
-        candidate = evaluate(probe)
-        if candidate.decision == ENTER_NOW:
+            bucket = "BEST_AVAILABLE"
+        elif state in ("near_setup", "watch") and _trigger_crossed(card):
+            card = {**card, "entry_state": ENTRY_READY, "exploration_source": "TRIGGER_CROSSED"}
+            bucket = "TRIGGERED_REJECTION"
+        if bucket and card.get("discovered_strategy"):
+            bucket = "NEW_STRATEGY"
+        if not bucket:
+            continue
+        priority = 0 if decision.reason_code == HISTORICAL_EVIDENCE_PENDING else 1
+        pools[bucket].append((priority, order.get(sym, len(order)), -float(_f(card.get("score")) or 0.0), sym, card))
+    picks, chosen = [], set()
+    for bucket, cap in EXPLORATION_ALLOCATION:
+        room = max(0, cap - used.get(bucket, 0))
+        for _p, _a, _s, sym, card in sorted(pools[bucket], key=lambda t: t[:4]):
+            if len(picks) >= capacity or room <= 0:
+                break
+            if sym in chosen:
+                continue
+            probe = {**card, "reco_tier": TIER_GOOD, "lane": EXPLORATION, "exploration_risk_pct": risk_pct,
+                     "exploration_bucket": bucket}
+            candidate = evaluate(probe)
+            if candidate.decision != ENTER_NOW:
+                continue
             candidate.policy_effect = EXPLORATION
-            candidate.detail = (f"learning lane: production thesis took nothing; "
-                                f"{risk_pct:g}% risk; {candidate.detail}").strip()
-            return candidate
-    return None
+            candidate.detail = (f"learning lane ({bucket.lower().replace('_', ' ')}): {risk_pct:g}% risk; "
+                                f"{candidate.detail}").strip()
+            picks.append(candidate)
+            chosen.add(sym)
+            room -= 1
+    return picks
+
+
+def _exploration_pick(decisions, *, day: str, evaluate, path=None, lane=None):
+    """Compatibility: the first entry the exploration lane would take this cycle, or None."""
+    picks = _exploration_picks(decisions, day=day, evaluate=evaluate, path=path, lane=lane)
+    return picks[0] if picks else None
 
 
 EVIDENCE_WITHDRAWN = "EVIDENCE_WITHDRAWN"
@@ -648,6 +719,9 @@ def _decorate(
         breakdown=decision.breakdown,
     )
     decision.group = _group_for(decision.decision)
+    if decision.decision != ENTER_NOW:
+        from product.restriction_taxonomy import classify
+        decision.breakdown["restriction_class"] = classify(decision.reason_code, sample_size=_policy_sample(decision))
     return decision
 
 
@@ -1402,10 +1476,11 @@ def _run_reco_paper_cycle(
             _freeze(decision, group="REJECTED")
             rejections.append(decision.as_dict())
 
-    explorer = None
-    if not ranked and entries_allowed and paper_enabled:
-        explorer = _exploration_pick(
-            decisions, day=day, lane=_adaptive_lane(payload),
+    explorers: list = []
+    if entries_allowed and paper_enabled:
+        # An independent lane: it no longer waits for the production ranking to come up empty.
+        explorers = _exploration_picks(
+            decisions, day=day, lane=_adaptive_lane(payload), exclude=[d.symbol for _, d in ranked],
             evaluate=lambda c: evaluate_selection_candidate(
                 c, book=book, workspace=payload or None, now=clock,
                 entries_allowed=entries_allowed, entry_block_reason=entry_block_reason,
@@ -1417,10 +1492,10 @@ def _run_reco_paper_cycle(
                 evolution_policy=evolution_champion,
             ),
         )
-        if explorer is not None:
-            ranked.append((float(explorer.selection_score or 0.0), explorer))
+        ranked.extend((float(e.selection_score or 0.0), e) for e in explorers)
 
-    ranked.sort(key=lambda item: (-item[0], item[1].symbol))
+    # Validated entries keep priority for slots and risk; exploration entries follow.
+    ranked.sort(key=lambda item: (str((item[1].card or {}).get("lane") or "") == EXPLORATION, -item[0], item[1].symbol))
     individual_decisions_by_symbol = {
         decision.symbol: decision.as_dict() for decision in decisions
     }
@@ -1438,7 +1513,7 @@ def _run_reco_paper_cycle(
             if str(getattr(pos, "symbol", "") or "").strip()
         ]
         correlation_cards = _correlation_cards_from_canonical_eligibility(decisions)
-        if explorer is not None:
+        for explorer in explorers:
             correlation_cards.append(explorer.card)
         corr_meta = correlations_for_candidates(
             correlation_cards,
@@ -1631,8 +1706,11 @@ def _run_reco_paper_cycle(
             if str((decision.card or {}).get("lane") or "") == EXPLORATION:
                 # Re-check and reserve the day's exploration slot under the lock,
                 # before the fill: the quota can neither be raced nor lost.
+                bucket = str((decision.card or {}).get("exploration_bucket") or "")
+                cap = dict(EXPLORATION_ALLOCATION).get(bucket)
                 if (len(_exploration_taken(day)) >= exploration_max_per_day()
-                        or not _record_exploration(day, decision.symbol)):
+                        or (cap is not None and _bucket_counts(day).get(bucket, 0) >= cap)
+                        or not _record_exploration(day, decision.symbol, bucket=bucket)):
                     fail = decision.as_dict()
                     fail["decision"] = BLOCK
                     fail["reason_code"] = "EXPLORATION_QUOTA_UNAVAILABLE"
