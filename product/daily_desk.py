@@ -606,7 +606,13 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         market = market_intelligence.report_cached()
         desk["market_intelligence"] = {k: market.get(k) for k in ("evidence", "available", "all_rejections", "by_reason_code",
                                                                   "by_restriction_class", "latest_session", "rules")}
-        desk["intelligence_brief"] = intelligence_brief.build(
+        from product import execution_intelligence
+        execution = execution_intelligence.decompose(list(fno_closed) + [
+            {**t, "net_pnl": t.get("pnl"), "entry_price": t.get("entry_price"), "stop_price": t.get("stop_price"),
+             "quantity": t.get("qty"), "exit_reason": t.get("exit_reason"), "opened_at": t.get("entry_date")}
+            for t in book.get("closed") or [] if isinstance(t, Mapping)])
+        desk["execution_intelligence"] = execution
+        desk["intelligence_brief"] = intelligence_brief.build(execution=execution,
             adaptive=adaptive, market=market, research=desk.get("overnight_research"), allocator=allocator,
             sufficiency=sufficiency, learning_on_off=desk.get("learning_on_off"), selection=desk.get("scorecard"),
             closed_trades=[t for t in book.get("closed") or [] if isinstance(t, Mapping)], capital=capital)

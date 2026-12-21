@@ -47,7 +47,7 @@ def build(*, adaptive: Mapping[str, Any] | None = None, market: Mapping[str, Any
           research: Mapping[str, Any] | None = None, allocator: Mapping[str, Any] | None = None,
           sufficiency: Mapping[str, Any] | None = None, learning_on_off: Mapping[str, Any] | None = None,
           selection: Mapping[str, Any] | None = None, closed_trades: Sequence[Mapping[str, Any]] = (),
-          capital: float = 0.0) -> dict[str, Any]:
+          capital: float = 0.0, execution: Mapping[str, Any] | None = None) -> dict[str, Any]:
     adaptive, market, research = dict(adaptive or {}), dict(market or {}), dict(research or {})
     allocator, sufficiency, selection = dict(allocator or {}), dict(sufficiency or {}), dict(selection or {})
     lo = dict(learning_on_off or {})
@@ -159,7 +159,13 @@ def build(*, adaptive: Mapping[str, Any] | None = None, market: Mapping[str, Any
                             else _none("research allocator queue unavailable", "OPERATIONAL"))
 
     observed = [t for t in closed_trades if isinstance(t, Mapping)]
-    if observed:
+    ex = dict(execution or {})
+    if ex.get("available"):
+        gap = (ex.get("by_exit_kind") or {}).get("GAP_EXIT") or {}
+        out["economics"] = _a(ex.get("text", "") + (f" Gap exits: {gap['trades']} trades, Rs {gap['net_rupees']:,.0f}."
+                                                      if gap.get("trades") else ""), "OBSERVED",
+                              **{k: ex.get(k) for k in ("total", "by_exit_kind", "costs")})
+    elif observed:
         pnl = sum(float(t.get("pnl") or 0.0) for t in observed)
         rr = [float(t.get("realized_R")) for t in observed if t.get("realized_R") is not None]
         out["economics"] = _a(f"{len(observed)} observed paper trades closed, net Rs {pnl:,.0f}"
