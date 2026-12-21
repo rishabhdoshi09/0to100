@@ -125,3 +125,69 @@ def test_the_history_first_gate_is_not_called_a_learned_policy():
     b = explain(decision="WATCH", reason_code="LOW_QUALITY_SETUP", card={"symbol": "A"}, context={}, policy=learned, breakdown={})
     assert "history-first gate (no reproduced evidence yet)" in a["minus"] and not any("learned policy" in m for m in a["minus"])
     assert "learned policy BLOCK n=41" in b["minus"]
+
+
+# ------------------------------------------------------------------------------------------- armed buy-stops --
+from datetime import datetime, timedelta, timezone  # noqa: E402
+
+IST = timezone(timedelta(hours=5, minutes=30))
+NOW = datetime(2026, 12, 22, 10, 30, tzinfo=IST)
+ARM = datetime(2026, 12, 22, 9, 45, tzinfo=IST)
+
+
+def _bars(*rows):
+    return [{"timestamp": (NOW - timedelta(minutes=m)).isoformat(), "open": o, "high": h, "low": lo, "close": c}
+            for m, o, h, lo, c in rows]
+
+
+def test_an_armed_buy_stop_fills_at_the_entry_on_an_observed_bar():
+    card = {"symbol": "N", "entry": 100.0, "stop": 95.0, "target": 112.0}
+    hit = PA._armed_cross(card, bars=_bars((12, 99.5, 99.9, 99.4, 99.8), (11, 99.8, 100.3, 99.7, 100.2), (5, 100.2, 100.6, 100.0, 100.5)),
+                          arm_at=ARM, now=NOW)
+    assert hit == {"filled_bar": (NOW - timedelta(minutes=11)).isoformat(), "fill": 100.0}
+
+
+@pytest.mark.parametrize("rows,stat", [
+    (((8, 100.4, 101.0, 100.3, 100.9),), "armed_skipped_gap_through"),                 # opened above the stop-entry
+    (((9, 99.9, 100.2, 99.8, 100.1), (4, 100.0, 100.1, 94.9, 95.2)), "armed_skipped_stop_touched"),
+    (((40, 99.9, 100.5, 99.8, 100.2),), None),                                            # outside the 20-minute window
+])
+def test_gaps_old_crosses_and_already_stopped_orders_never_open(rows, stat):
+    PA.ARMED_STATS.clear()
+    card = {"symbol": "N", "entry": 100.0, "stop": 95.0, "target": 112.0}
+    assert PA._armed_cross(card, bars=_bars(*rows), arm_at=ARM, now=NOW) is None
+    assert (PA.ARMED_STATS.get(stat, 0) == 1) if stat else not PA.ARMED_STATS
+
+
+def test_a_cross_before_the_plan_existed_is_not_an_armed_fill():
+    card = {"symbol": "N", "entry": 100.0, "stop": 95.0, "target": 112.0}
+    late_arm = NOW - timedelta(minutes=3)
+    assert PA._armed_cross(card, bars=_bars((10, 99.9, 100.4, 99.8, 100.3)), arm_at=late_arm, now=NOW) is None
+
+
+def test_the_lane_uses_the_armed_reader_for_rejected_near_setup_names(tmp_path, five_a_day):
+    seen = []
+    armed = lambda card: (seen.append(card["symbol"]), {"filled_bar": "t", "fill": card["entry"]})[1] if card["symbol"] == "A" else None
+    ds = [_decision("A", entry_state="near_setup", last=99.0), _decision("B", entry_state="watch", last=98.0)]
+    picks = PA._exploration_picks(ds, day="2026-12-22", evaluate=_enter, path=tmp_path / "q.json", armed=armed)
+    assert [p.symbol for p in picks] == ["A"] and picks[0].card["exploration_source"] == "ARMED_BUY_STOP"
+    assert picks[0].card["cmp"] == 100.0 and picks[0].card["exploration_bucket"] == "TRIGGERED_REJECTION"
+
+
+def test_the_reader_converts_the_clock_to_exchange_time_and_respects_the_probe_budget():
+    calls = []
+
+    class Client:
+        def historical(self, token, frm, to, interval):
+            calls.append((frm, to))
+            return []
+
+    class Tokens:
+        def token(self, sym):
+            return 7
+    utc_now = NOW.astimezone(timezone.utc)
+    read = PA._armed_reader({"scanned_at": ARM.astimezone(timezone.utc).isoformat()}, now=utc_now, client=Client(), tokens=Tokens())
+    for _ in range(PA.ARMED_MAX_PROBES + 3):
+        read({"symbol": "N", "entry": 100.0, "stop": 95.0, "target": 112.0})
+    assert len(calls) == PA.ARMED_MAX_PROBES
+    assert calls[0] == ("2026-12-22 10:09:00", "2026-12-22 10:30:00")              # IST wall clock, 21-minute read

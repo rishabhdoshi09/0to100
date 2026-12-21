@@ -254,7 +254,48 @@ def _trigger_crossed(card: Mapping[str, Any]) -> bool:
     return entry <= last <= entry * (1.0 + ENTRY_FILL_TOLERANCE)
 
 
-def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, exclude=()) -> list:
+#: Armed buy-stops (22 Dec 2026): a 15-minute cycle sees a near-setup name's buy-stop crossed only if the scan price
+#: happens to sit inside the fill tolerance at that instant. An armed order reads the name's minute bars instead. It
+#: was armed when the scan that produced the plan ran; a bar after that, inside the last ARMED_WINDOW_MIN minutes,
+#: whose high reached the entry without opening above it fills the resting order at the entry. If the stop has been
+#: touched since that bar the trade is skipped and counted (``armed_skipped_stop_touched``): opening it now would
+#: invent survival. At most ARMED_MAX_PROBES minute-history reads a cycle (broker rate limits).
+ARMED_WINDOW_MIN = 20
+ARMED_MAX_PROBES = 10
+ARMED_STATS: dict[str, int] = {}
+
+
+def _parse_bar_ts(raw, tz):
+    from datetime import datetime as _dt
+    try:
+        ts = _dt.fromisoformat(str(raw))
+    except (TypeError, ValueError):
+        return None
+    return ts.replace(tzinfo=tz) if ts.tzinfo is None and tz is not None else ts
+
+
+def _armed_cross(card: Mapping[str, Any], *, bars: Sequence[Mapping[str, Any]], arm_at, now) -> dict | None:
+    """The resting buy-stop's fill from observed minute bars, or None (see ARMED_WINDOW_MIN)."""
+    from datetime import timedelta
+    entry, stop = _f(card.get("entry") or card.get("entry_price")), _f(card.get("stop") or card.get("stop_price"))
+    target = _f(card.get("target") or card.get("target_price"))
+    if None in (entry, stop, target) or not (0 < stop < entry < target) or arm_at is None or now is None:
+        return None
+    start = max(arm_at, now - timedelta(minutes=ARMED_WINDOW_MIN))
+    seq = [b for b in bars if (t := _parse_bar_ts(b.get("timestamp"), now.tzinfo)) is not None and start < t <= now]
+    for i, bar in enumerate(seq):
+        if float(bar.get("high") or 0.0) >= entry:
+            if float(bar.get("open") or 0.0) > entry * (1.0 + ENTRY_FILL_TOLERANCE):
+                ARMED_STATS["armed_skipped_gap_through"] = ARMED_STATS.get("armed_skipped_gap_through", 0) + 1
+                return None
+            if any(float(b.get("low") or 0.0) <= stop for b in seq[i:]):
+                ARMED_STATS["armed_skipped_stop_touched"] = ARMED_STATS.get("armed_skipped_stop_touched", 0) + 1
+                return None
+            return {"filled_bar": str(bar.get("timestamp")), "fill": entry}
+    return None
+
+
+def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, exclude=(), armed=None) -> list:
     """The exploration lane's entries for this cycle (possibly several), each re-run through every gate.
 
     Buckets (EXPLORATION_ALLOCATION): BEST_AVAILABLE = technically ready names (or evidence-gated setups that would be
@@ -298,6 +339,11 @@ def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, e
         elif state in ("near_setup", "watch") and _trigger_crossed(card):
             card = {**card, "entry_state": ENTRY_READY, "exploration_source": "TRIGGER_CROSSED"}
             bucket = "TRIGGERED_REJECTION"
+        elif state in ("near_setup", "watch") and armed is not None and (hit := armed(card)):
+            # the resting buy-stop filled at the entry on an observed bar: the probe sees the market at the entry
+            card = {**card, "entry_state": ENTRY_READY, "exploration_source": "ARMED_BUY_STOP", "cmp": hit["fill"],
+                    "armed_fill_bar": hit["filled_bar"]}
+            bucket = "TRIGGERED_REJECTION"
         if bucket and card.get("discovered_strategy"):
             bucket = "NEW_STRATEGY"
         if not bucket:
@@ -324,6 +370,49 @@ def _exploration_picks(decisions, *, day: str, evaluate, path=None, lane=None, e
             chosen.add(sym)
             room -= 1
     return picks
+
+
+def _armed_reader(payload, *, now, client=None, tokens=None):
+    """Callback for armed buy-stops: minute bars from the broker's read-only history, or None (lane falls back)."""
+    try:
+        from datetime import timedelta
+        if now is None or getattr(now, "tzinfo", None) is None:
+            return None
+        if client is None:
+            from data.nfo_market import NfoMarketDataClient
+            client = NfoMarketDataClient.from_config()
+        if tokens is None:
+            from data.instruments import InstrumentMap
+            tokens = InstrumentMap()
+        scanned = str((payload or {}).get("scanned_at") or (payload or {}).get("generated_at") or "")
+    except Exception:
+        return None
+    budget = {"left": ARMED_MAX_PROBES}
+
+    def read(card):
+        if budget["left"] <= 0:
+            return None
+        arm_at = _parse_bar_ts(card.get("scan_scanned_at") or scanned, now.tzinfo)
+        if arm_at is not None and arm_at.tzinfo is not None:
+            arm_at = arm_at.astimezone(now.tzinfo)
+        try:
+            token = tokens.token(str(card.get("symbol") or ""))
+        except Exception:
+            token = None
+        if not token or arm_at is None:
+            return None
+        budget["left"] -= 1
+        try:
+            from data.nfo_market import read_option_intraday_bars
+            from datetime import timezone as _tz
+            ist = _tz(timedelta(hours=5, minutes=30))        # the broker reads wall-clock times as IST
+            bars = read_option_intraday_bars(
+                int(token), from_dt=max(arm_at, now - timedelta(minutes=ARMED_WINDOW_MIN + 1)).astimezone(ist),
+                to_dt=now.astimezone(ist), client=client, interval="minute")
+        except Exception:
+            return None
+        return _armed_cross(card, bars=bars, arm_at=arm_at, now=now)
+    return read
 
 
 def _exploration_pick(decisions, *, day: str, evaluate, path=None, lane=None):
@@ -1481,6 +1570,7 @@ def _run_reco_paper_cycle(
         # An independent lane: it no longer waits for the production ranking to come up empty.
         explorers = _exploration_picks(
             decisions, day=day, lane=_adaptive_lane(payload), exclude=[d.symbol for _, d in ranked],
+            armed=_armed_reader(payload, now=clock),
             evaluate=lambda c: evaluate_selection_candidate(
                 c, book=book, workspace=payload or None, now=clock,
                 entries_allowed=entries_allowed, entry_block_reason=entry_block_reason,
