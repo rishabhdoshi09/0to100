@@ -669,6 +669,16 @@ def on_close(*, notifier: Any = None, day_pnl: Mapping[str, Any] | None = None) 
         out["intelligence"] = intelligence_scorecard.record()
     except Exception as exc:
         out["adaptive"] = {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    try:            # zero-trade days still teach: which subgroups of rejected names did better or worse (leads only)
+        from core.atomic_io import atomic_write_json
+        from core.runtime_paths import logs_dir
+        from product import forward_evidence
+        from research import subgroups
+        found = subgroups.discover(forward_evidence.load_ledger())
+        atomic_write_json(logs_dir() / "research" / "subgroups_latest.json", found)
+        out["subgroups"] = {"evaluated": found.get("evaluated"), "leads": len(found.get("leads") or [])}
+    except Exception as exc:
+        out["subgroups"] = {"error": f"{type(exc).__name__}: {exc}"[:200]}
     try:
         from product import selection_scorecard
         out["settle"] = selection_scorecard.settle_from_store()
