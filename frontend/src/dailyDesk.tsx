@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import './dailyDesk.css'
 import { fetchDailyDesk, type DailyDesk, type DailyDeskCard, type DailyDeskFnoRow } from './productApi'
-import { AdaptivePanel, AllocatorPanel, DataPanel, RiskPanel, ScorecardPanel } from './dailyDeskPanels'
+import { AdaptivePanel, AllocatorPanel, DataPanel, IntelligenceBriefPanel, RiskPanel, ScorecardPanel } from './dailyDeskPanels'
 
 // The daily desk (Dec 2026 release): top five with lane labels, five decision states, lanes and the
 // top-five-versus-universe scorecard. A number appears only with its evidence quality.
@@ -153,6 +153,7 @@ export function DailyDeskView({ desk }: { desk: DailyDesk }) {
         </p>
       ) : null}
 
+      <IntelligenceBriefPanel desk={desk} />
       <AdaptivePanel desk={desk} />
       <RiskPanel desk={desk} />
 

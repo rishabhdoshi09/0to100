@@ -150,3 +150,26 @@ describe('daily desk view', () => {
     expect(html).toContain('LIVE TRADING LOCKED')
   })
 })
+
+describe('daily intelligence brief', () => {
+  const briefDesk = {
+    ...desk,
+    intelligence_brief: {
+      schema: 'intelligence-brief/1', answered: 1, rule: 'Each answer names its evidence class; classes are never merged; nothing missing is guessed.',
+      questions: [
+        { id: 'filters', question: 'Which filters helped or hurt?', answer: 'LOW_QUALITY_SETUP: UNDETERMINED (592 decisions, 7 sessions, -0.261R per rejected name)', evidence: 'COUNTERFACTUAL', available: true },
+        { id: 'economics', question: 'Is the system economically improving over time?', answer: 'not measurable yet: no observed paper trade has closed', evidence: 'OBSERVED', available: false },
+      ],
+    },
+  } as unknown as DailyDesk
+  const html = renderToStaticMarkup(createElement(DailyDeskView, { desk: briefDesk }))
+  it('shows every question with its evidence class and an honest not-yet', () => {
+    expect(html).toContain('DAILY INTELLIGENCE · 1 OF 2 ANSWERED FROM EVIDENCE')
+    expect(html).toContain('data-testid="brief-row-filters"')
+    expect(html).toContain('COUNTERFACTUAL')
+    expect(html).toContain('not measurable yet: no observed paper trade has closed')
+  })
+  it('renders nothing when the brief is absent', () => {
+    expect(renderToStaticMarkup(createElement(DailyDeskView, { desk }))).not.toContain('DAILY INTELLIGENCE')
+  })
+})

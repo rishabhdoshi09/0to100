@@ -2136,6 +2136,10 @@ export type DailyDesk = {
   strategies: { id: string; name: string; lane: string; proof: string; software: string; note: string }[]
   learning_on_off: { status: string; text: string; evidence: string; forward?: { evidence?: string; sessions?: number; text?: string } }
   overnight_research?: { available?: boolean; text?: string; events?: Record<string, unknown>[] }
+  intelligence_brief?: {
+    available?: boolean; text?: string; schema?: string; answered?: number; rule?: string
+    questions?: { id: string; question: string; answer: string; evidence: string; available: boolean }[]
+  }
   context_factors?: {
     available?: boolean; text?: string; evidence_class?: string; note?: string
     factors?: { factor: string; months: number; ic_alone: number; t_alone: number; ic_incremental: number; t_incremental: number; status: string }[]

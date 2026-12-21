@@ -222,3 +222,32 @@ export function AllocatorPanel({ desk }: { desk: DailyDesk }) {
     </details>
   )
 }
+
+const EVIDENCE_CLASS: Record<string, string> = {
+  OBSERVED: 'state-enter', FORWARD_SHADOW: 'state-wait', COUNTERFACTUAL: 'state-research',
+  REPLAY: 'state-none', SYNTHETIC: 'state-none', OPERATIONAL: 'state-none',
+}
+
+/** Fourteen fixed questions answered from recorded evidence; each names its evidence class, nothing is guessed. */
+export function IntelligenceBriefPanel({ desk }: { desk: DailyDesk }) {
+  const b = desk.intelligence_brief
+  if (!b?.questions?.length) return null
+  return (
+    <details className="desk-box" data-testid="daily-desk-brief" open>
+      <summary className="desk-eyebrow">DAILY INTELLIGENCE · {b.answered ?? 0} OF {b.questions.length} ANSWERED FROM EVIDENCE</summary>
+      <div className="desk-tablewrap">
+        <table className="desk-table">
+          <thead><tr><th>Question</th><th>Evidence</th><th>Answer</th></tr></thead>
+          <tbody>{b.questions.map((q) => (
+            <tr key={q.id} data-testid={`brief-row-${q.id}`}>
+              <td><b>{q.question}</b></td>
+              <td>{q.evidence.split(' + ').map((e) => (
+                <span key={e} className={`desk-badge ${EVIDENCE_CLASS[e] || 'state-none'}`}>{e.replace('_', ' ')}</span>))}</td>
+              <td className={q.available ? '' : 'desk-muted'}>{q.answer}</td>
+            </tr>))}</tbody>
+        </table>
+      </div>
+      <small className="desk-muted">{b.rule}</small>
+    </details>
+  )
+}

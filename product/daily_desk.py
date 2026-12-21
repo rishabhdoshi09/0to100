@@ -601,6 +601,17 @@ def collect(*, scan: Mapping[str, Any] | None, funnel: Mapping[str, Any] | None 
         research=overnight_research(__import__("os").environ.get("QT_NATIVE_LIFECYCLE_ROOT", "").strip()),
         lifecycle=_read_json(runtime_root() / "research" / "strategy_lifecycle_verification.json", {}))
     desk["data_quality"] = data_quality()
+    try:
+        from product import intelligence_brief, market_intelligence
+        market = market_intelligence.report_cached()
+        desk["market_intelligence"] = {k: market.get(k) for k in ("evidence", "available", "all_rejections", "by_reason_code",
+                                                                  "by_restriction_class", "latest_session", "rules")}
+        desk["intelligence_brief"] = intelligence_brief.build(
+            adaptive=adaptive, market=market, research=desk.get("overnight_research"), allocator=allocator,
+            sufficiency=sufficiency, learning_on_off=desk.get("learning_on_off"), selection=desk.get("scorecard"),
+            closed_trades=[t for t in book.get("closed") or [] if isinstance(t, Mapping)], capital=capital)
+    except Exception as exc:
+        desk["intelligence_brief"] = {"available": False, "text": f"Intelligence brief unavailable ({type(exc).__name__})."}
     return desk
 
 

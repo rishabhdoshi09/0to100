@@ -121,3 +121,21 @@ def report(rows: Sequence[Mapping[str, Any]] | None = None) -> dict[str, Any]:
             "latest_session": missed_and_avoided(rows),
             "rules": {"min_sessions": MIN_SESSIONS, "min_decisions": MIN_DECISIONS,
                       "clustering": "one mean per decision session; t critical value by session count"}}
+
+
+_CACHE: dict[str, Any] = {}
+
+
+def report_cached() -> dict[str, Any]:
+    """``report()`` over the production ledger, recomputed only when the ledger file changed (the desk polls often and
+    the ledger lives on the USB HDD: never a full re-read per poll)."""
+    import os
+    path = FE.ledger_path()
+    try:
+        st = os.stat(path)
+        ident = (str(path), st.st_ino, st.st_size, st.st_mtime_ns)
+    except OSError:
+        return {"evidence": EVIDENCE, "available": False, "text": "Forward evidence ledger not found."}
+    if _CACHE.get("ident") != ident:
+        _CACHE.update(ident=ident, report={**report(FE.load_ledger(path)), "available": True})
+    return _CACHE["report"]
