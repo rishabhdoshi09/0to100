@@ -53,7 +53,7 @@ def test_the_paper_cycle_runs_exploration_entries_then_learning_and_alerts():
     assert "ingest_closed_book(brain.intel_book)" in settle and "notify_paper_cycle" in settle
     assert "resolve_outcomes" in inspect.getsource(jobs.run_outcome_resolution)
     auto = inspect.getsource(paper_autopilot)
-    assert "exploration_max_per_day()" in auto and "_record_exploration(day, decision.symbol)" in auto
+    assert "exploration_max_per_day()" in auto and "_record_exploration(day, decision.symbol" in auto
 
 
 def test_the_fno_loop_runs_options_then_index_futures_under_the_same_gates():
