@@ -11,6 +11,8 @@ from __future__ import annotations
 
 import json
 import os
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any, Mapping, Sequence
@@ -94,6 +96,110 @@ def _write_jsonl(path: Path, rows: Sequence[Mapping[str, Any]]) -> None:
 
 def load_ledger(path: str | Path | None = None) -> list[dict[str, Any]]:
     return _read_jsonl(ledger_path(path))
+
+
+# --------------------------------------------------------------------------------------------- incremental writes --
+# 22 Dec 2026: a paper cycle of 90 rejections used to cost 270 full reads and 90 full atomic rewrites of the ~20 MB
+# ledger (three load_ledger calls and one rewrite per row in freeze_cycle). Freezes are append-only, so new rows are now
+# appended in one durable write per batch, deduplicated against an in-process decision_id -> byte-offset index that is
+# rebuilt only when another process changed the file. Settlement still rewrites (it updates rows), once per batch.
+# Every append and rewrite holds one cross-process writer lock: before, a freeze that landed while a settler was
+# rewriting the file was silently dropped by the rewrite.
+_INDEX: dict[str, tuple[tuple[int, int, int] | None, dict[str, int]]] = {}
+_INDEX_LOCK = threading.RLock()
+
+
+@contextmanager
+def _writer_lock(target: Path):
+    import fcntl
+    target.parent.mkdir(parents=True, exist_ok=True)
+    with _INDEX_LOCK, open(target.with_name(target.name + ".write.lock"), "a+") as fh:
+        fcntl.flock(fh.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(fh.fileno(), fcntl.LOCK_UN)
+
+
+def _identity(path: Path) -> tuple[int, int, int] | None:
+    try:
+        st = os.stat(path)
+    except FileNotFoundError:
+        return None
+    return (st.st_ino, st.st_size, st.st_mtime_ns)
+
+
+def _offsets(target: Path) -> dict[str, int]:
+    """decision_id -> byte offset of its first committed row (one sequential read, only when the file changed)."""
+    ident = _identity(target)
+    hit = _INDEX.get(str(target))
+    if hit is not None and hit[0] == ident:
+        return hit[1]
+    index: dict[str, int] = {}
+    if ident is not None:
+        with open(target, "rb") as fh:
+            pos = 0
+            for raw in fh:
+                line = raw.strip()
+                if line:
+                    try:
+                        payload = json.loads(line)
+                    except Exception:
+                        payload = None
+                    if isinstance(payload, dict):
+                        index.setdefault(str(payload.get("decision_id")), pos)
+                pos += len(raw)
+    _INDEX[str(target)] = (ident, index)
+    return index
+
+
+def _row_at(target: Path, offset: int) -> dict[str, Any] | None:
+    with open(target, "rb") as fh:
+        fh.seek(offset)
+        try:
+            payload = json.loads(fh.readline())
+        except Exception:
+            return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _append_rows(target: Path, rows: Sequence[Mapping[str, Any]]) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Append the rows whose decision_id is new, in one durable write. Returns (written, existing rows for duplicates)."""
+    from core.atomic_io import durable_sync, quarantine_torn_jsonl_tail
+    with _writer_lock(target):
+        if target.exists():
+            quarantine_torn_jsonl_tail(target)                  # never glue a new row onto a power-cut fragment
+        index = _offsets(target)
+        fresh, dupes, seen = [], [], set()
+        for row in rows:
+            did = str(row.get("decision_id"))
+            if did in index:
+                prev = _row_at(target, index[did])
+                dupes.append(prev if prev is not None else dict(row))
+            elif did in seen:
+                dupes.append(dict(row))
+            else:
+                seen.add(did)
+                fresh.append(dict(row))
+        if not fresh:
+            return [], dupes
+        size = target.stat().st_size if target.exists() else 0
+        lines = [(json.dumps(r, default=str) + "\n").encode("utf-8") for r in fresh]
+        fd = os.open(str(target), os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
+        try:
+            data = b"".join(lines)
+            view, done = memoryview(data), 0
+            while done < len(data):
+                done += os.write(fd, view[done:])
+            durable_sync(fd)
+        finally:
+            os.close(fd)
+        pos = size
+        for r, line in zip(fresh, lines):
+            index.setdefault(str(r.get("decision_id")), pos)
+            pos += len(line)
+        _INDEX[str(target)] = (_identity(target), index)
+        return fresh, dupes
 
 
 def real_forward_only(rows: Sequence[Mapping[str, Any]]) -> list[dict[str, Any]]:
@@ -227,8 +333,9 @@ def freeze_observation(
     surfaced: bool = True,
     provenance: str | None = None,
     path: str | Path | None = None,
+    _defer: list | None = None,
 ) -> dict[str, Any] | None:
-    """Freeze a PIT decision. Existing decision_id is left untouched."""
+    """Freeze a PIT decision. Existing decision_id is left untouched (one durable append; no ledger rewrite)."""
     symbol = str(row.get("symbol") or "").strip().upper()
     if not symbol:
         return None
@@ -244,9 +351,10 @@ def freeze_observation(
         as_of=as_of, symbol=symbol, group=group, reason_code=reason, cycle_id=cycle_id,
     )
     target = ledger_path(path)
-    existing = load_ledger(target)
-    for prev in existing:
-        if str(prev.get("decision_id")) == did:
+    index = _offsets(target) if target.exists() else {}
+    if did in index:                                       # fast path: already frozen (re-checked under the lock below)
+        prev = _row_at(target, index[did])
+        if prev is not None and str(prev.get("decision_id")) == did:
             return dict(prev)
     portfolio = row.get("portfolio_authority") if isinstance(row.get("portfolio_authority"), Mapping) else {}
     policy = str(row.get("policy_effect") or (row.get("policy") or {}).get("final_effect") or "NEUTRAL")
@@ -307,9 +415,11 @@ def freeze_observation(
         },
         "not_pnl": not entered,
     }
-    existing.append(payload)
-    _write_jsonl(target, existing)
-    return payload
+    if _defer is not None:
+        _defer.append(payload)
+        return payload
+    written, dupes = _append_rows(target, [payload])
+    return dict(written[0]) if written else dict(dupes[0])
 
 
 def _apply_settlement(
@@ -390,17 +500,19 @@ def attach_settlements(
     settled_at = _now()
     found: dict[str, dict[str, Any]] = {}
     out: list[dict[str, Any]] = []
-    for row in load_ledger(target):
-        key = str(row.get("decision_id"))
-        fields = by_id.get(key)
-        if fields is None:
-            out.append(row)
-            continue
-        updated = _apply_settlement(row, settled_at=settled_at, **fields)
-        found[key] = updated
-        out.append(updated)
-    if found:
-        _write_jsonl(target, out)
+    with _writer_lock(target):                             # no freeze can append between this read and the rewrite
+        for row in load_ledger(target):
+            key = str(row.get("decision_id"))
+            fields = by_id.get(key)
+            if fields is None:
+                out.append(row)
+                continue
+            updated = _apply_settlement(row, settled_at=settled_at, **fields)
+            found[key] = updated
+            out.append(updated)
+        if found:
+            _write_jsonl(target, out)
+            _INDEX.pop(str(target), None)                  # offsets moved
     return found
 
 
@@ -443,12 +555,13 @@ def attach_settlement(
 
 
 def freeze_cycle(cycle: Mapping[str, Any], *, path: str | Path | None = None) -> dict[str, Any]:
+    """Freeze every row of one paper cycle: one index read and one durable append for the whole cycle."""
     cycle = dict(cycle or {})
     as_of = str(cycle.get("as_of") or "")[:10]
     rules_hash = str(cycle.get("rules_hash") or "")
     cycle_id = str(cycle.get("cycle_id") or f"{as_of}:{rules_hash}:{cycle.get('recorded_at') or _now()}")
-    written = 0
-    skipped = 0
+    batch: list[dict[str, Any]] = []
+    total = 0
     for group, entered, surfaced in (
         ("taken", True, True),
         ("rejections", False, True),
@@ -458,7 +571,7 @@ def freeze_cycle(cycle: Mapping[str, Any], *, path: str | Path | None = None) ->
         for row in list(cycle.get(group) or []):
             if not isinstance(row, Mapping):
                 continue
-            before = len(load_ledger(path))
+            total += 1
             freeze_observation(
                 row,
                 cycle_id=cycle_id,
@@ -468,10 +581,7 @@ def freeze_cycle(cycle: Mapping[str, Any], *, path: str | Path | None = None) ->
                 entered=entered,
                 surfaced=surfaced,
                 path=path,
+                _defer=batch,
             )
-            after = len(load_ledger(path))
-            if after > before:
-                written += 1
-            else:
-                skipped += 1
-    return {"cycle_id": cycle_id, "written": written, "skipped_duplicates": skipped}
+    written, _dupes = _append_rows(ledger_path(path), batch) if batch else ([], [])
+    return {"cycle_id": cycle_id, "written": len(written), "skipped_duplicates": total - len(written)}
