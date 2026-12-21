@@ -91,7 +91,7 @@ def test_freeze_is_once_per_session_and_settle_teaches_once(tmp_path):
     before = SV.Service(tmp_path).load().ranker.cohorts
     assert SV.Service(tmp_path).settle(history=hist, calendar=days[:305])["settled"] == 0      # window not over
     done = SV.Service(tmp_path).settle(history=hist, calendar=days[:312])
-    assert done == {"settled": 1, "sessions": [session]}
+    assert {k: done[k] for k in ("settled", "sessions")} == {"settled": 1, "sessions": [session]} and done["recovered"] == []
     assert SV.Service(tmp_path).settle(history=hist, calendar=days[:320])["settled"] == 0      # never twice
     after = SV.Service(tmp_path).load()
     assert after.ranker.cohorts == before + 1 and session not in after.ranker.pending

@@ -170,11 +170,27 @@ class AdaptiveRanker:
 
     # -------------------------------------------------------------- feedback --
     def feedback(self, decision_session: str, y: np.ndarray, *, now: str = "") -> dict | None:
-        """Settled net R for every candidate of one past session (0 for a candidate that never filled)."""
+        """Settled net R for every candidate of one past session (0 for a valid never-filled buy-stop).
+
+        NaN marks an UNKNOWN outcome (missing or invalid data). Unknown outcomes are never labels (22 Dec 2026: they
+        used to become 0R through nan_to_num): every learner and the benchmark are scored on the same known subset,
+        and only known rows reach the learners."""
         c = self.pending.pop(decision_session, None)
         if c is None:
             return None
-        y = np.nan_to_num(np.asarray(y, dtype=float), nan=0.0)
+        y = np.asarray(y, dtype=float)
+        known = np.isfinite(y)
+        if len(y) != len(c["bench"]) or known.sum() < 5:
+            self._log(now or decision_session, "NO_LEARNING", f"session {decision_session}: {int(known.sum())} known outcomes "
+                      f"of {len(y)}; nothing learned")
+            return None
+        if not known.all():
+            keep = np.flatnonzero(known)
+            remap = {int(old): new for new, old in enumerate(keep)}
+            c = dict(c, X=c["X"][keep], bench=c["bench"][keep], final=c["final"][keep],
+                     scores={k: v[keep] for k, v in c["scores"].items()},
+                     order=[remap[int(i)] for i in (c.get("order") or []) if int(i) in remap])
+            y = y[keep]
         k = min(self.cfg.top, len(y))
         row = {"d": decision_session, "regime": c["regime"], "n": len(y), "mean": float(y.mean()) if len(y) else 0.0,
                "influence": c["influence"], "champion": c["champion"], "ic": {}, "top": {}}

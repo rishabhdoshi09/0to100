@@ -48,10 +48,29 @@ def root() -> Path:
 
 
 def _write(path: Path, data: Any) -> None:
+    """Atomic and durable: the data is fsynced before the rename and the directory after it, so a power cut leaves
+    either the old file or the new one, never an empty or torn one (the host loses power repeatedly)."""
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
-    tmp.write_text(json.dumps(data, default=_plain), encoding="utf-8")
+    with tmp.open("w", encoding="utf-8") as fh:
+        fh.write(json.dumps(data, default=_plain))
+        fh.flush()
+        os.fsync(fh.fileno())
     os.replace(tmp, path)
+    _fsync_dir(path.parent)
+
+
+def _fsync_dir(directory: Path) -> None:
+    try:
+        fd = os.open(str(directory), os.O_RDONLY)
+    except OSError:
+        return
+    try:
+        os.fsync(fd)
+    except OSError:
+        pass
+    finally:
+        os.close(fd)
 
 
 def _plain(o):
@@ -146,31 +165,100 @@ def eff_r(fill: float, exit_px: float, stop: float, cost_pct: float) -> float:
     return float(per_budget * ((exit_px - fill) - fill * cost_pct / 100.0))
 
 
+#: Outcome classes (22 Dec 2026). Only VALID_FILL and VALID_NO_FILL are labels: a buy-stop that was never triggered over
+#: a complete, valid window is a real zero-R outcome; anything else is UNKNOWN and must never teach a learner. Before
+#: this, a candidate with no bars (or an invalid plan) settled as an unfilled 0R and was fed to the ranker as a label.
+VALID_FILL, VALID_NO_FILL = "VALID_FILL", "VALID_NO_FILL"
+MISSING_DATA, INVALID_DATA = "MISSING_DATA", "INVALID_DATA"
+INCOMPLETE_HORIZON, PENDING_SETTLEMENT = "INCOMPLETE_HORIZON", "PENDING_SETTLEMENT"
+LABELLED = (VALID_FILL, VALID_NO_FILL)
+OUTCOME_CLASSES = (VALID_FILL, VALID_NO_FILL, MISSING_DATA, INVALID_DATA, INCOMPLETE_HORIZON, PENDING_SETTLEMENT)
+#: A cohort with more unknown outcomes than this teaches nothing (mirrors the freeze-time data-integrity bar).
+MAX_UNKNOWN_SHARE = 0.2
+_LOCAL_KEYS = ("statuses", "y", "filled", "_filled")          # kept in the cohort and the commit log, not in forward.jsonl
+
+
 def settle_plan(plan: Sequence[float], bars: Mapping[str, Sequence[float]] | None, *, stop_mult: float = 1.0,
-                breakeven: bool = True) -> dict:
-    """One candidate under the production rulebook (or the registered lead's variant). No bars: it never traded."""
+                breakeven: bool = True, status: str | None = None) -> dict:
+    """One candidate under the production rulebook (or the registered lead's variant).
+
+    ``status`` is the window status from :func:`bars_window`; anything but COMPLETE is an UNKNOWN outcome (y is NaN),
+    never an unfilled zero."""
     from core.costs import round_trip_cost_pct
     from core.evaluation_spec import simulate_trade
-    entry, stop, target = (float(x) for x in plan)
-    if not bars or not len(bars.get("close", [])) or not (stop < entry < target):
-        return {"filled": False, "y": 0.0, "bars": 0}
+    try:
+        entry, stop, target = (float(x) for x in plan)
+    except (TypeError, ValueError):
+        return {"filled": False, "y": float("nan"), "bars": 0, "status": INVALID_DATA, "why": "unreadable plan"}
+    if not all(math.isfinite(v) for v in (entry, stop, target)) or not (0 < stop < entry < target):
+        return {"filled": False, "y": float("nan"), "bars": 0, "status": INVALID_DATA, "why": "plan is not stop < entry < target"}
+    if status is None:                                         # legacy callers: judge the bars themselves
+        status = "COMPLETE" if bars and len(bars.get("close", [])) >= HORIZON else (MISSING_DATA if not bars else INCOMPLETE_HORIZON)
+    if status != "COMPLETE" or not bars:
+        return {"filled": False, "y": float("nan"), "bars": len((bars or {}).get("close", []) or []),
+                "status": status if status != "COMPLETE" else MISSING_DATA}
     used_stop = entry - stop_mult * (entry - stop)
     res = simulate_trade(entry, used_stop, target, bars["high"], bars["low"], bars["close"], opens=bars["open"],
                          be_pct=None if breakeven else 0.0)
     if not res.filled:
-        return {"filled": False, "y": 0.0, "bars": len(bars["close"])}
+        return {"filled": False, "y": 0.0, "bars": len(bars["close"]), "status": VALID_NO_FILL}
     return {"filled": True, "y": eff_r(res.fill_price, res.exit_price, used_stop, round_trip_cost_pct("CNC")), "outcome": res.outcome,
-            "bars": len(bars["close"])}
+            "bars": len(bars["close"]), "status": VALID_FILL}
 
 
-def bars_after(frame, session: str, n: int = HORIZON) -> dict | None:
+def window_sessions(calendar: Sequence[str], session: str, n: int = HORIZON) -> list[str] | None:
+    """The exact ``n`` exchange sessions after ``session`` (None until all of them have happened)."""
+    days = sorted({str(d)[:10] for d in calendar})
+    if session not in days:
+        return None
+    i = days.index(session)
+    win = days[i + 1:i + 1 + n]
+    return win if len(win) == n else None
+
+
+def bars_window(frame, session: str, window: Sequence[str] | None) -> tuple[dict | None, str]:
+    """Bars for exactly the exchange sessions in ``window``, with a status.
+
+    A missing candle inside the window is MISSING_DATA: the window is never stretched into the session after its end
+    (the old ``head(n)`` read session eleven whenever one bar was absent), and it is never shortened either."""
+    if not window:
+        return None, INCOMPLETE_HORIZON
+    if frame is None or not len(frame):
+        return None, MISSING_DATA
+    by_day, dup = {}, set()
+    for pos, ix in enumerate(frame.index):
+        d = str(ix)[:10]
+        if d in by_day:
+            dup.add(d)
+        by_day.setdefault(d, pos)
+    if dup & set(window):                                      # two bars for one session: which one is real is unknown
+        return None, INVALID_DATA
+    rows = [by_day.get(d) for d in window]
+    if any(r is None for r in rows):
+        return None, MISSING_DATA
+    f = frame.iloc[rows]
+    try:
+        out = {k: f[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close")}
+    except (KeyError, TypeError, ValueError):
+        return None, INVALID_DATA
+    o, h, l, c = out["open"], out["high"], out["low"], out["close"]
+    if not (np.all(np.isfinite(h)) and np.all(np.isfinite(l)) and np.all(np.isfinite(c)) and np.all(np.isfinite(o))):
+        return None, MISSING_DATA
+    if np.any(l <= 0) or np.any(h < l) or np.any(c > h * (1 + 1e-9)) or np.any(c < l * (1 - 1e-9)):
+        return None, INVALID_DATA
+    return out, "COMPLETE"
+
+
+def bars_after(frame, session: str, n: int = HORIZON, *, calendar: Sequence[str] | None = None) -> dict | None:
+    """Compatibility wrapper: the bars of the exact ``n`` calendar sessions after ``session`` (None if any is missing).
+
+    Without a calendar the frame's own dates are the calendar, which cannot detect a missing candle; settlement always
+    passes the exchange calendar."""
     if frame is None or not len(frame):
         return None
-    keep = [str(i)[:10] > session for i in frame.index]
-    f = frame[keep].head(n)
-    if not len(f):
-        return None
-    return {k: f[k].to_numpy(dtype=float) for k in ("open", "high", "low", "close")}
+    cal = calendar if calendar is not None else [str(i)[:10] for i in frame.index]
+    bars, status = bars_window(frame, session, window_sessions(cal, session, n))
+    return bars if status == "COMPLETE" else None
 
 
 def market_regime(frames: Sequence[Any], session: str) -> tuple[str, dict]:
@@ -299,60 +387,125 @@ class Service:
 
     # ----------------------------------------------------------------- settle --
     def settle(self, *, history: Callable[[str], Any], calendar: Sequence[str]) -> dict:
-        """Settle every cohort whose window has ended, oldest first. Safe to call any number of times."""
+        """Settle every cohort whose window has ended, oldest first. Safe to call any number of times.
+
+        Exactly-once learning (22 Dec 2026): per cohort the learner state is committed FIRST (state.json, fsynced, with the
+        settled session and its forward row in ``meta.settle_log``), then the forward row is appended (idempotently), then
+        the cohort file is marked settled. A crash between any two steps is repaired on the next call from the committed
+        state: the learners are never fed a session twice and never lose one (before, a crash after the cohort was marked
+        settled but before the final save silently dropped that session's learning)."""
         days = sorted({str(d)[:10] for d in calendar})
-        pos = {d: i for i, d in enumerate(days)}
-        done = []
+        done, recovered = [], []
         with _lock:
             files = sorted((self.base / "cohorts").glob("*.json")) if (self.base / "cohorts").exists() else []
-            due = []
+            due, pending = [], 0
             for p in files:
                 snap = _read(p)
-                if not snap or snap.get("settled") or snap["session"] not in pos or pos[snap["session"]] + HORIZON >= len(days):
+                if not snap or snap.get("settled"):
                     continue
-                due.append((p, snap))
+                win = window_sessions(days, snap["session"], HORIZON)
+                if win is None:
+                    pending += 1                                       # PENDING_SETTLEMENT: its ten sessions have not all happened
+                    continue
+                due.append((p, snap, win))
             if not due:
-                return {"settled": 0, "pending": sum(1 for p in files if not (_read(p) or {}).get("settled"))}
+                return {"settled": 0, "pending": pending}
             self.load()
-            for p, snap in due:
+            log = self.meta.setdefault("settle_log", {})
+            for p, snap, win in due:
                 session = snap["session"]
-                now = days[pos[session] + HORIZON]
-                res, wide, missing = [], {}, 0
-                for i, sym in enumerate(snap["symbols"]):
-                    try:
-                        bars = bars_after(history(sym), session)
-                    except Exception:
-                        bars = None
-                    missing += bars is None
-                    res.append(settle_plan(snap["plans"][i], bars))
-                    if i in snap["picks"]["lead"]:
-                        wide[i] = settle_plan(snap["plans"][i], bars, stop_mult=1.5, breakeven=False)
-                y = np.asarray([r["y"] for r in res], dtype=float)
-                filled = np.asarray([r["filled"] for r in res], dtype=bool)
-                arms = {k: float(y[v].sum() / TOP) if len(v) else 0.0 for k, v in snap["picks"].items() if k != "lead"}
-                arms["equal_weight"] = float(y.mean())
-                arms["lead"] = float(sum(wide[i]["y"] for i in snap["picks"]["lead"]) / TOP) if snap["picks"]["lead"] else None
-                self.ranker.feedback(session, y, now=now)
-                per = {}
-                for j, s in enumerate(FX.SIGNALS):
-                    sel = np.asarray([s in st for st in snap["setups"]], dtype=bool)
-                    if sel.any():
-                        per[s] = (float(y[sel].mean()), int(sel.sum()))
-                per[LANE] = (arms["adaptive"], TOP)
-                self.monitor.feedback(per, now=now)
-                row = {"session": session, "settled_on": now, "candidates": len(y), "fill_rate": float(filled.mean()), "arms": arms,
-                       "state": snap["state"], "influence": snap["influence"], "regime": snap["regime"], "without_bars": int(missing),
-                       "evidence": FORWARD}
-                if snap.get("fill_p"):
-                    p_fill = np.asarray(snap["fill_p"], dtype=float)
-                    base = float((_read(FILL_MODEL) or {}).get("base_rate") or 0.64)
-                    row["fill_brier"] = {"model": float(((p_fill - filled) ** 2).mean()), "base_rate": float(((base - filled) ** 2).mean())}
-                _append(self.base / "forward.jsonl", row)
-                snap.update({"settled": True, "settled_on": now, "y": [round(float(v), 5) for v in y], "filled": [bool(v) for v in filled]})
-                _write(p, snap)
+                if session in log:                                     # learning already committed: finish the interrupted steps only
+                    row = log[session]
+                    self._append_forward(row)
+                    self._mark_settled(p, snap, row)
+                    recovered.append(session)
+                    continue
+                row, y, statuses = self._outcomes(snap, win, history)
+                if row["admissible"]:
+                    self.ranker.feedback(session, y, now=row["settled_on"])
+                    per = {}
+                    known = np.isfinite(y)
+                    for s in FX.SIGNALS:
+                        sel = np.asarray([s in st for st in snap["setups"]], dtype=bool) & known
+                        if sel.any():
+                            per[s] = (float(y[sel].mean()), int(sel.sum()))
+                    if row["arms"].get("adaptive") is not None:
+                        per[LANE] = (row["arms"]["adaptive"], TOP)
+                    self.monitor.feedback(per, now=row["settled_on"])
+                else:
+                    self.ranker.pending.pop(session, None)              # unknown outcomes teach nothing; the decision is closed
+                    self.ranker._log(row["settled_on"], "NO_LEARNING", f"session {session}: {row['unknown']} of {row['candidates']} "
+                                     "outcomes unknown (missing or invalid data); nothing was learned from it")
+                row["statuses"] = statuses
+                row["y"] = [round(float(v), 5) if math.isfinite(v) else None for v in y]
+                row["filled"] = [bool(v) for v in row.pop("_filled")]
+                log[session] = row
+                for old in sorted(log)[:-120]:                         # bounded: only the recent commits are needed for recovery
+                    log.pop(old, None)
+                self.save()                                            # commit point
+                self._append_forward(row)
+                self._mark_settled(p, snap, row)
                 done.append(session)
-            self.save()
-        return {"settled": len(done), "sessions": done}
+        return {"settled": len(done), "sessions": done, "recovered": recovered, "pending": pending}
+
+    def _outcomes(self, snap: Mapping[str, Any], win: Sequence[str], history: Callable[[str], Any]) -> tuple[dict, np.ndarray, list[str]]:
+        session, now = snap["session"], win[-1]
+        res, wide = [], {}
+        for i, sym in enumerate(snap["symbols"]):
+            try:
+                bars, status = bars_window(history(sym), session, win)
+            except Exception:
+                bars, status = None, MISSING_DATA
+            res.append(settle_plan(snap["plans"][i], bars, status=status))
+            if i in snap["picks"]["lead"]:
+                wide[i] = settle_plan(snap["plans"][i], bars, stop_mult=1.5, breakeven=False, status=status)
+        statuses = [r["status"] for r in res]
+        y = np.asarray([r["y"] for r in res], dtype=float)
+        known = np.isfinite(y)
+        filled = np.asarray([r["filled"] for r in res], dtype=bool)
+        unknown = int((~known).sum())
+        admissible = bool(len(y)) and unknown <= MAX_UNKNOWN_SHARE * len(y) and int(known.sum()) >= 5
+
+        def arm(idx) -> float | None:
+            # R per slot over the slots whose outcome is known: an empty slot or a valid no-fill is a real 0R, an unknown
+            # outcome leaves the slot out (never counted as zero). Identical to the old sum/TOP when nothing is unknown.
+            idx = list(idx)
+            k = sum(1 for i in idx if not known[i])
+            slots = TOP - k
+            return float(sum(y[i] for i in idx if known[i]) / slots) if slots > 0 else None
+        arms = {k: (arm(v) if admissible else None) for k, v in snap["picks"].items() if k != "lead"}
+        arms["equal_weight"] = float(y[known].mean()) if admissible and known.any() else None
+        lead = snap["picks"]["lead"]
+        lead_known = [i for i in lead if math.isfinite(wide[i]["y"])]
+        lead_slots = TOP - (len(lead) - len(lead_known))
+        arms["lead"] = float(sum(wide[i]["y"] for i in lead_known) / lead_slots) if admissible and lead and lead_slots > 0 else None
+        counts = {c: statuses.count(c) for c in OUTCOME_CLASSES if statuses.count(c)}
+        row = {"session": session, "settled_on": now, "window": [win[0], win[-1]], "candidates": len(y),
+               "fill_rate": float(filled[known].mean()) if known.any() else None, "arms": arms,
+               "state": snap["state"], "influence": snap["influence"], "regime": snap["regime"],
+               "without_bars": int(statuses.count(MISSING_DATA)), "unknown": unknown, "outcomes": counts,
+               "admissible": admissible, "evidence": FORWARD, "_filled": filled.tolist()}
+        if snap.get("fill_p") and admissible:
+            p_fill = np.asarray(snap["fill_p"], dtype=float)[known]
+            base = float((_read(FILL_MODEL) or {}).get("base_rate") or 0.64)
+            f = filled[known]
+            row["fill_brier"] = {"model": float(((p_fill - f) ** 2).mean()), "base_rate": float(((base - f) ** 2).mean())}
+        return row, y, statuses
+
+    def _append_forward(self, row: Mapping[str, Any]) -> None:
+        """Append one settled row unless that exact row is already committed (idempotent recovery)."""
+        path = self.base / "forward.jsonl"
+        rows, _ = _forward_sessions(path)
+        clean = {k: v for k, v in row.items() if k not in _LOCAL_KEYS}
+        if any(r.get("session") == clean["session"] for r in rows):
+            return
+        _append(path, clean)
+
+    def _mark_settled(self, path: Path, snap: dict, row: Mapping[str, Any]) -> None:
+        snap = dict(snap)
+        snap.update({"settled": True, "settled_on": row["settled_on"], "window": row.get("window"), "y": row.get("y"),
+                     "filled": row.get("filled"), "statuses": row.get("statuses"), "admissible": row.get("admissible")})
+        _write(path, snap)
 
     # ------------------------------------------------------------------- read --
     def lane(self, session: str) -> dict:
@@ -479,6 +632,16 @@ def _store():
 
 
 def _calendar(store) -> list[str]:
+    """The exchange sessions that actually happened: the validated official archives on disk (holidays excluded).
+
+    Falls back to the longest stored frame only when the archive list is unavailable; that fallback cannot see a
+    session every sampled name missed, so the archive list is preferred."""
+    try:
+        official = [d.isoformat() for d in store._dates_on_disk()]
+    except Exception:
+        official = []
+    if len(official) > HORIZON:
+        return official
     longest: list[str] = []
     for sym in list(store.store_symbols())[:40]:
         frame = store.get_ohlcv(sym, tradable_only=False)
