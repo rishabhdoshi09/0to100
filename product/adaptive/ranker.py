@@ -48,9 +48,10 @@ class Config:
     flip_cosine: float = -0.3                # fast and slow learners pointing in opposite directions
     ew_half_life: float = 15.0
     max_history: int = 800
-    # Optional second detector (product/adaptive/changepoint.py). OFF unless it passes its registered synthetic test.
-    # Saved only when enabled, so a state written with it off stays loadable by builds that predate it.
-    bocd: bool = False
+    # Second detector (product/adaptive/changepoint.py). ADOPTED 22 Dec 2026 after passing its pre-registered synthetic
+    # test (lab/BOCD_PREREG.md; docs/research/bocd_lab_2026-12-22.md). QT_ADAPTIVE_BOCD=0 turns it off. Its settings are
+    # never written into the saved config, so states stay loadable by builds that predate it.
+    bocd: bool = True
     bocd_expected_run: float = 120.0
     bocd_threshold: float = 0.5
 
@@ -113,7 +114,8 @@ class AdaptiveRanker:
         self._pnl = {"final": 0.0, "final_peak": 0.0, "bench": 0.0, "bench_peak": 0.0}
         self.cohorts = 0
         self._bocd = None
-        if self.cfg.bocd:
+        import os
+        if self.cfg.bocd and os.environ.get("QT_ADAPTIVE_BOCD", "1") != "0":
             from product.adaptive.changepoint import OnlineBOCD
             self._bocd = OnlineBOCD(expected_run=self.cfg.bocd_expected_run, threshold=self.cfg.bocd_threshold)
 
@@ -356,9 +358,8 @@ class AdaptiveRanker:
                     "final": np.round(c["final"], 5).tolist(), "scores": {k: np.round(v, 6).tolist() for k, v in c["scores"].items()},
                     "champion": c["champion"], "influence": c["influence"], "order": c.get("order")} for s, c in self.pending.items()}
         cfg = asdict(self.cfg)
-        if not self.cfg.bocd:
-            for k in ("bocd", "bocd_expected_run", "bocd_threshold"):
-                cfg.pop(k, None)
+        for k in ("bocd", "bocd_expected_run", "bocd_threshold"):
+            cfg.pop(k, None)                       # rollback-safe: older builds reject unknown config keys
         extra = {"bocd_state": self._bocd.to_state()} if self._bocd is not None else {}
         return {**extra, "schema": "adaptive-ranker/1", "features": self.features, "config": cfg, "bank": self.bank.dump(),
                 "pending": pend, "history": self.history, "journal": self.journal, "state": self.state, "champion": self.champion,

@@ -40,9 +40,13 @@ def test_state_round_trips_and_nan_is_ignored():
     assert c.update(0.12) == b.update(0.12) and c.n == 4
 
 
-def test_the_ranker_keeps_old_state_compatible_when_the_detector_is_off():
-    off = AdaptiveRanker(["a", "b"], Config()).to_state()
-    assert "bocd" not in off["config"] and "bocd_state" not in off
-    on = AdaptiveRanker(["a", "b"], Config(bocd=True)).to_state()
-    assert on["config"]["bocd"] is True and "bocd_state" in on
-    assert AdaptiveRanker.from_state(on)._bocd is not None and AdaptiveRanker.from_state(off)._bocd is None
+def test_the_detector_is_on_by_default_and_its_settings_never_enter_the_saved_config(monkeypatch):
+    on = AdaptiveRanker(["a", "b"], Config()).to_state()
+    assert not {"bocd", "bocd_expected_run", "bocd_threshold"} & set(on["config"]) and "bocd_state" in on
+    assert AdaptiveRanker.from_state(on)._bocd is not None
+    legacy = dict(on)
+    legacy.pop("bocd_state")
+    assert AdaptiveRanker.from_state(legacy)._bocd is not None                 # an older state gains a fresh detector
+    monkeypatch.setenv("QT_ADAPTIVE_BOCD", "0")
+    off = AdaptiveRanker(["a", "b"], Config())
+    assert off._bocd is None and "bocd_state" not in off.to_state()
