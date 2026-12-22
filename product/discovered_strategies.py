@@ -10,6 +10,11 @@ reassigned):
     {"sources": [{"id": "V6-M1", "predictions": "/…/shadow-research-v6/predictions",
                   "lane": "M1_nse_momentum_score_long", "direction": "LONG", "isin_map": "/…/NSE.json.gz"}]}
 
+A source of type "conditions" (research/daily_discovery.py leads.json) carries validated SELECT conditions instead of a
+book: a desk card is tagged when it meets every condition, computed point in time from its own price history and from
+today's candidate pool (terciles within the pool, market trend/volatility of the pool). A condition the desk cannot
+compute (an unknown attribute) means the lead is not applied: it fails closed.
+
 A prediction file formed after the close of session P (``freeze_session``) is used for the first session after P only
 (point in time: never a later formation, never a stale one). Only LONG lanes whose status is PREDICTED count. Any
 error fails closed to no leads.
@@ -57,7 +62,7 @@ def load_leads(session: str, *, config: Mapping[str, Any] | None = None, previou
             config = json.loads(Path(path).read_text(encoding="utf-8"))
         out: dict[str, dict] = {}
         for src in config.get("sources") or []:
-            if str(src.get("direction") or "").upper() != "LONG":
+            if src.get("type") == "conditions" or str(src.get("direction") or "").upper() != "LONG":
                 continue
             pred = _latest_before(Path(src["predictions"]), session)
             if not pred or (previous_session and str(pred.get("freeze_session")) != previous_session):
@@ -86,3 +91,84 @@ def tag_cards(cards: list[dict], leads: Mapping[str, Mapping[str, Any]]) -> int:
             card["discovered_strategy_detail"] = dict(lead)
             n += 1
     return n
+
+
+_PRICE_ATTRS = ("mom20", "mom120", "dist52", "atrp", "volr", "clv", "gap", "contraction", "deliv", "risk_frac")
+
+
+def tag_condition_cards(cards: list[dict], leads: list[dict], history, *, session: str, pool_size: int = 20) -> int:
+    """Tag cards that satisfy a validated SELECT lead's conditions. ``history(symbol)`` returns bars (index = dates).
+
+    Point in time: only bars dated <= ``session`` are used. Terciles are taken within the scored pool, as in discovery.
+    Returns how many cards were tagged."""
+    import numpy as np
+    import pandas as pd
+    from research.daily_discovery import candidate_features
+    select = [l for l in leads if str(l.get("direction")) == "SELECT" and l.get("conditions")]
+    if not select or not cards:
+        return 0
+
+    def _score(c):
+        try:
+            return float(c.get("score") or 0.0)
+        except (TypeError, ValueError):
+            return 0.0
+    # Discovery measured terciles inside the desk's top-20 pool: match inside the 20 highest-scored cards only.
+    full = cards
+    cards = sorted(cards, key=_score, reverse=True)[:pool_size]
+    feats = []
+    for card in cards:
+        try:
+            frame = history(str(card.get("symbol") or ""))
+        except Exception:
+            frame = None
+        row = {k: float("nan") for k in _PRICE_ATTRS}
+        if frame is not None and len(frame):
+            f = frame[[str(ix)[:10] <= session for ix in frame.index]]
+            if len(f) and str(f.index[-1])[:10] == session:
+                row.update(candidate_features(f))
+        try:
+            e, s = float(card.get("entry")), float(card.get("stop"))
+            row["risk_frac"] = (e - s) / e if e > 0 else float("nan")
+        except (TypeError, ValueError):
+            pass
+        feats.append(row)
+    df = pd.DataFrame(feats)
+    attrs: dict[str, list[str]] = {}
+    for k in _PRICE_ATTRS:
+        pct = df[k].rank(pct=True)
+        attrs[f"{k}_t"] = list(np.where(pct.isna(), "", np.where(pct <= 1 / 3, "LOW", np.where(pct <= 2 / 3, "MID", "HIGH"))))
+    pool_mom = float(np.nanmedian(df["mom20"])) if df["mom20"].notna().any() else float("nan")
+    market = {"market_trend": "UP" if pool_mom > 0 else "DOWN" if pool_mom == pool_mom else ""}
+    tagged = 0
+    for lead in select:
+        conds = [tuple(c) for c in lead["conditions"]]
+        if any(col not in attrs and col not in market for col, _ in conds):
+            continue                                            # an attribute the desk cannot compute: fail closed
+        for i, card in enumerate(cards):
+            if card.get("discovered_strategy"):
+                continue
+            ok = all((attrs[col][i] if col in attrs else market[col]) == val for col, val in conds)
+            if ok:
+                card["discovered_strategy"] = str(lead["id"])
+                card["discovered_strategy_detail"] = {"lead_id": lead["id"], "conditions": lead["conditions"],
+                                                      "validation": lead.get("validation")}
+                tagged += 1
+    return tagged
+
+
+def load_condition_leads(config: Mapping[str, Any] | None = None) -> list[dict]:
+    """Validated leads from every source of type "conditions"; [] on any failure."""
+    try:
+        if config is None:
+            path = os.environ.get("QT_DISCOVERED_LEADS_FILE", "").strip()
+            if not path:
+                return []
+            config = json.loads(Path(path).read_text(encoding="utf-8"))
+        out = []
+        for src in config.get("sources") or []:
+            if src.get("type") == "conditions":
+                out += list((json.loads(Path(src["leads"]).read_text(encoding="utf-8")) or {}).get("leads") or [])
+        return out
+    except Exception:
+        return []

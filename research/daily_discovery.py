@@ -269,6 +269,10 @@ def daily_run(state: str | Path, table: pd.DataFrame, *, budget: int = 60, time_
                "rules": {"fdr_q": FDR_Q, "min_decisions": MIN_DECISIONS, "min_sessions": MIN_SESSIONS,
                          "discovery_end": DISCOVERY_END, "validation_end": VALIDATION_END, "budget": budget}}
     (state / "summary.json").write_text(json.dumps(summary, indent=1, default=str), encoding="utf-8")
+    # Validated leads, in the form product.discovered_strategies reads (type "conditions"): only these ever reach the desk.
+    (state / "leads.json").write_text(json.dumps({"schema": "daily-discovery-leads/1", "evidence": EVIDENCE, "leads": [
+        {"id": f"DD-{v['fingerprint']}", "conditions": v["conditions"], "direction": v["direction"],
+         "validation": v["validation"], "discovery": v["discovery"]} for v in leads]}, indent=1, default=str), encoding="utf-8")
     return summary
 
 

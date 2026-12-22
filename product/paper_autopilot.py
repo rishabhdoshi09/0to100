@@ -1493,8 +1493,12 @@ def _run_reco_paper_cycle(
     else:
         card_list = [dict(c) for c in cards if isinstance(c, Mapping)]
     try:            # registered discovered strategies: tag desk cards a lead picked (the desk's plan is kept)
-        from product.discovered_strategies import load_leads, tag_cards
+        from product.discovered_strategies import load_condition_leads, load_leads, tag_cards, tag_condition_cards
         tag_cards(card_list, load_leads(day))
+        cond_leads = load_condition_leads()
+        if cond_leads:
+            from data import bhavcopy_store as _store
+            tag_condition_cards(card_list, cond_leads, lambda sym: _store.get_ohlcv(sym, tradable_only=False), session=day)
     except Exception:
         pass
 

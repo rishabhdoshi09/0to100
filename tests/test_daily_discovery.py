@@ -70,3 +70,11 @@ def test_features_use_only_bars_up_to_the_session():
     f2.iloc[260:] *= 3.0                                                            # the future changes
     assert DD.candidate_features(f2.iloc[:260]) == a
     assert a["mom20"] == pytest.approx(c[259] / c[239] - 1)
+
+
+def test_validated_leads_are_exported_for_the_desk(tmp_path):
+    DD.daily_run(tmp_path, _table(True), budget=500)
+    out = json.loads((tmp_path / "leads.json").read_text())
+    assert out["schema"] == "daily-discovery-leads/1"
+    assert any(l["conditions"] == [["mom20_t", "HIGH"]] and l["direction"] == "SELECT" and l["id"].startswith("DD-")
+               for l in out["leads"])
