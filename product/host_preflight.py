@@ -783,6 +783,42 @@ def market_endpoints() -> tuple[tuple[str, str, str], ...]:
     )
 
 
+VENDOR_PROBE_KEY = "NSE_EQ|INE002A01018"        # RELIANCE: always listed and liquid
+
+
+def _vendor_history_route(archive_url: str, *, client_factory: Callable[[], Any] | None = None) -> dict[str, Any] | None:
+    """The permitted EOD continuity as the history gate, or None when the normal NSE-archive rule applies.
+
+    Applies only when (a) data.source_permissions refuses the archive URL by policy (UNRESOLVED/PROHIBITED, i.e. the
+    owner has not allowed nse_web) and (b) QT_EOD_VENDOR_FAILOVER=1. It then requires a live, valid Upstox quote; a
+    missing token, a refused request or an empty/invalid answer makes the gate FAIL (fail-closed)."""
+    try:
+        from data import source_permissions as SP
+        allowed, sid, status, _ = SP.decision(archive_url.replace("<session>", "01012026"))
+        from data.eod_failover import vendor_enabled
+    except Exception:
+        return None
+    if allowed or not vendor_enabled():
+        return None
+    out: dict[str, Any] = {"permission": f"{sid} {status}", "usable": False, "evidence": {"probe": VENDOR_PROBE_KEY}}
+    try:
+        client = client_factory() if client_factory else __import__("data.upstox_client", fromlist=["UpstoxClient"]).UpstoxClient()
+        resp = client.quotes([VENDOR_PROBE_KEY], kind="ohlc", interval="1d")
+        data = getattr(resp, "data", resp)
+        rows = data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), dict) else data
+        rows = rows if isinstance(rows, dict) else {}
+        row = next(iter(rows.values()), {}) if isinstance(rows, dict) else {}
+        ohlc = (row.get("live_ohlc") or row.get("ohlc") or row.get("prev_ohlc") or {}) if isinstance(row, dict) else {}
+        close = float(ohlc.get("close") or row.get("last_price") or 0) if isinstance(ohlc, dict) else 0.0
+        if close > 0:
+            out.update(usable=True, detail="permitted vendor EOD route usable (Upstox OHLC answered with a valid close)")
+        else:
+            out["detail"] = "permitted vendor EOD route answered without a valid close"
+    except Exception as exc:
+        out["detail"] = f"permitted vendor EOD route unusable: {type(exc).__name__}: {str(exc)[:120]}"
+    return out
+
+
 _CAPABILITY_RUNNERS: dict[str, Callable[[str], CapabilityProbe]] = {
     "kite_intraday": _kite_intraday_probe,
     "nse_live": _nse_live_probe,
@@ -882,6 +918,17 @@ def probe_market_access(
             ))
             continue
         evidence["failure_class"] = capability.result.failure_class
+        if name == "nse_archive":
+            route = _vendor_history_route(_url)
+            if route is not None:
+                # NSE refused BY SOURCE PERMISSION (owner policy), not by the network, and the host runs the permitted
+                # vendor EOD continuity: the archive is reported, and the vendor route becomes the REQUIRED history gate.
+                checks.append(Check(name, WARN, (f"{description} refused by source permission ({route['permission']}); "
+                                                 "history continuity is the permitted vendor EOD route")[:200], False,
+                                    {**evidence, "replaced_by": "eod_vendor_history"}))
+                checks.append(Check("eod_vendor_history", PASS if route["usable"] else FAIL, route["detail"][:200], True,
+                                    route["evidence"]))
+                continue
         degraded = name in INTRADAY_SOURCES and bool(intraday_source)
         checks.append(Check(
             name,
