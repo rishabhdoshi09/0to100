@@ -1,0 +1,77 @@
+"""Host preflight: when nse_web is refused by source permission and QT_EOD_VENDOR_FAILOVER=1, the permitted vendor EOD
+route is the REQUIRED history gate (25 Dec 2026: cae59cd1 install was blocked by the archive check under the owner's
+no-nse_web policy). Fail-closed in every other case. Synthetic values only (public repo)."""
+from types import SimpleNamespace
+
+import pytest
+
+from product import host_preflight as HP
+
+ARCHIVE = "https://nsearchives.nseindia.com/products/content/sec_bhavdata_full_<session>.csv"
+
+
+class FakeClient:
+    def __init__(self, data=None, exc=None):
+        self.data, self.exc = data, exc
+
+    def quotes(self, keys, kind="quotes", interval=None):
+        if self.exc:
+            raise self.exc
+        return SimpleNamespace(data=self.data)
+
+
+GOOD = {"NSE_EQ:TEST": {"last_price": 100.0, "prev_ohlc": None, "live_ohlc": {"open": 99.0, "high": 101.0, "low": 98.0, "close": 100.0}}}
+
+
+def test_not_applicable_without_vendor_failover(monkeypatch):
+    monkeypatch.delenv("QT_EOD_VENDOR_FAILOVER", raising=False)
+    assert HP._vendor_history_route(ARCHIVE, client_factory=lambda: FakeClient(GOOD)) is None
+
+
+def test_not_applicable_when_nse_is_permitted(monkeypatch):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.setenv("QT_SOURCE_ALLOW", "nse_web")
+    assert HP._vendor_history_route(ARCHIVE, client_factory=lambda: FakeClient(GOOD)) is None
+
+
+@pytest.mark.parametrize("client,usable", [
+    (FakeClient(GOOD), True),
+    (FakeClient({"data": GOOD}), True),
+    (FakeClient({"NSE_EQ:TEST": {"live_ohlc": {"close": 0}}}), False),
+    (FakeClient({}), False),
+    (FakeClient(exc=RuntimeError("401")), False),
+])
+def test_vendor_route_fail_closed(monkeypatch, client, usable):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    r = HP._vendor_history_route(ARCHIVE, client_factory=lambda: client)
+    assert r is not None and r["usable"] is usable and "UNRESOLVED" in r["permission"]
+
+
+def _report(monkeypatch, vendor_usable):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    refused = HP.CapabilityProbe(HP.ProbeResult("nsearchives.nseindia.com", "nsearchives.nseindia.com", False, "OTHER",
+                                                "EgressPermissionBlocked: source permission blocked"),
+                                 HP.CAPABILITY_UNREACHABLE, {})
+    ok = HP.CapabilityProbe(HP.ProbeResult("h", "h", True, "", "ok"), HP.CAPABILITY_USABLE, {})
+    monkeypatch.setitem(HP._CAPABILITY_RUNNERS, "nse_archive", lambda url: refused)
+    monkeypatch.setitem(HP._CAPABILITY_RUNNERS, "kite_intraday", lambda url: ok)
+    monkeypatch.setitem(HP._CAPABILITY_RUNNERS, "nse_live", lambda url: ok)
+    monkeypatch.setattr(HP, "_default_probe", lambda url, timeout=8.0: HP.ProbeResult("h", "h", True, "", "ok"))
+    monkeypatch.setattr(HP, "_vendor_history_route",
+                        lambda url, **k: {"permission": "nse_web UNRESOLVED", "usable": vendor_usable, "detail": "x",
+                                          "evidence": {}})
+    checks, _ = HP.probe_market_access()
+    return {c.name: c for c in checks}
+
+
+def test_archive_becomes_optional_and_vendor_required(monkeypatch):
+    c = _report(monkeypatch, True)
+    assert c["nse_archive"].status == HP.WARN and c["nse_archive"].required is False
+    assert c["eod_vendor_history"].status == HP.PASS and c["eod_vendor_history"].required is True
+
+
+def test_unusable_vendor_blocks(monkeypatch):
+    c = _report(monkeypatch, False)
+    assert c["eod_vendor_history"].status == HP.FAIL and c["eod_vendor_history"].required is True
