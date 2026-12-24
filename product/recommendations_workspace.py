@@ -302,6 +302,7 @@ def card_from_row(
         "stock_quality": scored.get("stock_quality") or "Unmeasured",
         "timing": scored.get("timing") or "Not ready",
         "conflicts": list(scored.get("conflicts") or []),
+        "leads": dict(scored["leads"]) if isinstance(scored.get("leads"), Mapping) else None,
         "deep_confirm": bool(scored.get("deep_confirm")),
         "fundamental_confirmation": scored.get("fundamental_confirmation"),
         "research_decision_coverage": scored.get("research_decision_coverage"),

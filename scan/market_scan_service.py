@@ -474,6 +474,16 @@ def run_whole_market_scan(
     # the product previously lacked.
     payload["requested_universe"] = requested_n
     try:
+        # Replicated lead evidence (PR-2026-12-25-LEADS-ERA): ranks over the scanned universe at the scan session's
+        # close; evidence on cards and frozen decisions only, never an entry rule. Optional: never fails a scan.
+        from data.bhavcopy_store import get_ohlcv as _leads_loader
+        from product.lead_signals import attach_to_records
+        payload["lead_evidence"] = attach_to_records(
+            payload.get("records") or [], names, _leads_loader,
+            session=str((payload.get("provenance") or {}).get("market_session_date") or "") or None)
+    except Exception as exc:
+        payload["lead_evidence"] = {"status": "ERROR", "error": f"{type(exc).__name__}"}
+    try:
         # Provenance of the evidence that judged this scan (one bound snapshot).
         payload["evidence_identity"].update({
             "scanner_evidence_id": str(getattr(scanner, "_evidence_id", "") or ""),

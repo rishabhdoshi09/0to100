@@ -317,6 +317,10 @@ def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> di
         "evidence_edge": {"edge_r": _num(src.get("edge_r")), "edge_lower_r": _num(src.get("edge_lower_r")),
                           "edge_source": src.get("edge_source")},
     }
+    leads = src.get("leads") if isinstance(src.get("leads"), Mapping) else None
+    snap["leads"] = ({k: leads.get(k) for k in ("session", "eligible", "registration", "max5_of_21", "overnight_mean_21",
+                                                "reversal_5", "composite_pct", "quintile", "universe_n")}
+                     if leads else {"available": False})
     snap["available"] = bool(snap["card"]["available"] or snap["thesis"]["available"])
     snap["sha256"] = hashlib.sha256(_json.dumps(snap, sort_keys=True, default=str).encode()).hexdigest()
     return snap

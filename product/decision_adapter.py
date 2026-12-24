@@ -153,6 +153,19 @@ def _evidence(card: Mapping[str, Any], as_of: str) -> dict[str, list[EvidenceIte
                 source="reco_ensemble", as_of=as_of,
             ))
 
+    try:
+        from product.lead_signals import EVIDENCE_CLASS, evidence_item
+        lead = evidence_item(card.get("leads"))
+    except Exception:
+        lead = None
+    if lead is not None:
+        direction = SUPPORTING if lead[0] == "supporting" else CONFLICTING
+        buckets[direction].append(EvidenceItem(
+            id="leads:composite", label=lead[1], direction=direction, detail=lead[2],
+            value=(card.get("leads") or {}).get("composite_pct"), source="lead_signals", as_of=as_of,
+            evidence_class=EVIDENCE_CLASS,
+        ))
+
     dd = str(card.get("dd_status") or card.get("dd_verdict") or "").strip()
     if not dd or dd.lower() in {"unknown", "unavailable", "unmeasured"}:
         buckets[MISSING].append(EvidenceItem(
