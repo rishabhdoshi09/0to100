@@ -124,6 +124,18 @@ SOURCES: tuple[SourceProfile, ...] = (
         use="personal trading interface; not fully automated trading (2(e))", cost="Rs 500/month (Connect)",
         evidence="kite_terms.html 4(b): 'build databases, or otherwise create permanent copies'"),
     SourceProfile(
+        # Official Kite CLI (MIT, 22 Dec 2026), used only through data/kite_cli.py (read-only allowlist).
+        # Zerodha's announcement invites scripted reads ("use the output in your own scripts and
+        # applications") without a Kite Connect subscription; the Kite API terms on permanent copies
+        # still apply to the same content, so retention stays ephemeral.
+        "kite_cli", ("api-mobile.kite.trade",), PERMITTED,
+        ("intraday_quotes", "market_depth", "historical_prices", "option_chains", "instrument_master"),
+        retention="EPHEMERAL: no permanent database unless Zerodha expressly permits (Kite terms 4(b))",
+        use="on-demand personal reads via the owner's own interactive session; never orders",
+        cost="free (no Kite Connect subscription)",
+        evidence="z-connect 'Introducing Kite CLI' 22 Dec 2026 + kite_terms.html 4(b); "
+                 "docs/research/kite_cli_evaluation_2026-12-24.md"),
+    SourceProfile(
         "google_finance", ("www.google.com", "google.com"), UNRESOLVED, ("intraday_quotes",),
         retention="not reviewed", use="not reviewed", cost="free", evidence="scrape fallback; terms not reviewed"),
     SourceProfile(

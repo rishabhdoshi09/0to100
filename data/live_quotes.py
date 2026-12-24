@@ -5,8 +5,8 @@ Policy:
   1. When Kite credentials are available, Kite is authoritative for quote fields.
      Missing/failed Kite data stays unavailable; NSE/Google never overwrite or
      silently substitute the same market field.
-  2. Only when Kite is unavailable do NSE snapshot and Google Finance act as
-     continuity fallbacks.
+  2. Only when Kite is unavailable do the optional Kite CLI session (QT_KITE_CLI=1,
+     data/kite_cli.py), then NSE snapshot and Google Finance act as continuity fallbacks.
 
 Returns {symbol: {price, chg_pct, source, ...}}. Kite rows retain the full useful
 market payload (OHLC, volume, OI, quantities, depth, timestamps) exposed by Kite.
@@ -72,6 +72,55 @@ def _kite_quotes(symbols: list[str]) -> dict[str, dict]:
         return out
     except Exception as exc:
         log.debug("kite_quotes_failed", error=str(exc))
+        return {}
+
+
+def _kite_cli_quotes(symbols: list[str]) -> dict[str, dict]:
+    """Optional continuity source (QT_KITE_CLI=1): the official Kite CLI's own session.
+
+    Same Kite market data as Kite Connect, read through data/kite_cli.py (read-only
+    allowlist, paced at 1 quote request/s, never persisted). Used only when Kite Connect
+    is not the active authority, ahead of the NSE/Google scrapes. Any failure (disabled,
+    missing binary, expired session, circuit open) returns {} so the chain continues.
+    """
+    try:
+        from data import kite_cli
+        if not kite_cli.enabled():
+            return {}
+        cli = kite_cli.default()
+        keyed = {f"NSE:{s.upper()}": s for s in symbols if kite_cli._INSTRUMENT.match(f"NSE:{s.upper()}")}
+        keys = list(keyed)
+        out: dict[str, dict] = {}
+        for i in range(0, len(keys), kite_cli.MAX_QUOTE):
+            res = cli.quote(keys[i:i + kite_cli.MAX_QUOTE])
+            for key, q in res.data.items():
+                sym = keyed.get(key)
+                ltp = float(q.get("last_price") or 0)
+                if not sym or ltp <= 0:
+                    continue
+                o = q.get("ohlc") or {}
+                prev = float(o.get("close") or 0)
+                out[sym] = {
+                    "price": ltp,
+                    "chg_pct": round((ltp - prev) / prev * 100, 2) if prev else 0.0,
+                    "source": "kite_cli",
+                    "open": float(o.get("open") or 0.0), "high": float(o.get("high") or 0.0),
+                    "low": float(o.get("low") or 0.0), "close": prev,
+                    "volume": int(q.get("volume") or 0),
+                    "average_price": float(q.get("average_price") or 0.0),
+                    "last_quantity": int(q.get("last_quantity") or 0),
+                    "buy_quantity": int(q.get("buy_quantity") or 0),
+                    "sell_quantity": int(q.get("sell_quantity") or 0),
+                    "oi": int(q.get("oi") or 0),
+                    "depth": q.get("depth") or {},
+                    "liquidity": kite_cli.liquidity_snapshot(q),
+                    "timestamp": q.get("timestamp"),
+                    "last_trade_time": q.get("last_trade_time"),
+                    "instrument_token": q.get("instrument_token"),
+                }
+        return out
+    except Exception as exc:
+        log.debug("kite_cli_quotes_failed", error=str(exc)[:200])
         return {}
 
 
@@ -157,7 +206,7 @@ def get_live_quotes(symbols: list[str], ttl: float = _QUOTE_TTL_S) -> dict[str, 
         # substitution is allowed while Kite is the active authority.
         provider_chain = ()
     else:
-        provider_chain = (("nse", _nse_quotes), ("google", _google_quotes))
+        provider_chain = (("kite_cli", _kite_cli_quotes), ("nse", _nse_quotes), ("google", _google_quotes))
     for name, fn in provider_chain:
         missing = [s for s in symbols if s not in quotes and s not in fetched]
         if not missing:
