@@ -60,6 +60,7 @@ SOURCES: tuple[tuple[str, tuple[str, ...], str, tuple[str, ...], tuple[str, ...]
     ("upstox_api", ("api.upstox.com", "api-v2.upstox.com", "assets.upstox.com"), PERMITTED, (), ()),
     ("dalalos_api", ("mcp.dalalos.in",), PERMITTED, (), ()),
     ("kite_api", ("api.kite.trade",), PERMITTED, (), ()),
+    ("kite_cli", ("api-mobile.kite.trade",), PERMITTED, (), ()),
     ("google_finance", ("www.google.com", "google.com"), UNRESOLVED, (), ()),
     ("yahoo_finance", ("query1.finance.yahoo.com", "query2.finance.yahoo.com", "finance.yahoo.com",
                        "fc.yahoo.com", "guce.yahoo.com", "consent.yahoo.com"), UNRESOLVED, (), ("yahoo.com",)),
