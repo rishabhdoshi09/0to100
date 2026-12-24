@@ -71,7 +71,14 @@ def main(argv=None) -> int:
                 f = out / "runs" / f"{sc}_{seed}.json"
                 if f.exists():
                     continue
-                r = run_one((sc, seed, False, SESSIONS))
+                import shutil, tempfile
+                work = Path(tempfile.mkdtemp(prefix="avf_"))
+                prev, tempfile.tempdir = tempfile.tempdir, str(work)      # run_one's runtime lives here, removed after
+                try:
+                    r = run_one((sc, seed, False, SESSIONS))
+                finally:
+                    tempfile.tempdir = prev
+                    shutil.rmtree(work, ignore_errors=True)
                 r.pop("_pnl", None)
                 tmp = f.with_suffix(".tmp")
                 tmp.write_text(json.dumps(r, default=str))
