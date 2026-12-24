@@ -29,6 +29,16 @@ FAULTS = {15: "torn_state_file", 25: "duplicate_delivery", 35: "hollow_scan", 45
 HOLLOW = ("symbol", "price", "entry", "stop", "target", "rsi", "avg_vol20")
 
 
+def taught_once(before: int, done: dict, mid: int, twice: dict, after: int) -> bool:
+    """Exactly-once learning across a duplicated settlement delivery.
+
+    ``before``/``mid``/``after`` are the ranker's cohort counts before the first settle, between the two settles and after
+    the second; ``done``/``twice`` are the two settle results. The second delivery must settle, recover and teach nothing,
+    and the first may teach at most one cohort per settled session (inadmissible sessions teach none)."""
+    return (int(twice.get("settled") or 0) == 0 and not twice.get("recovered") and after == mid
+            and 0 <= mid - before <= int(done.get("settled") or 0))
+
+
 def _scan(store: dict):
     import data.bhavcopy_store as BS
     import scan.bulk_fetcher as BF
@@ -191,9 +201,14 @@ def run_one(args: tuple) -> dict:
         before = SV.Service(base).load().ranker.cohorts
         done = SV.Service(base).settle(history=hist, calendar=cal)
         if fault == "duplicate_delivery":
+            # "Taught twice" = the second delivery changes the learners. Settled SESSIONS and taught COHORTS are different
+            # counts: an inadmissible session (fewer than 5 known outcomes) settles but teaches nothing, so the first settle
+            # may teach fewer cohorts than it settles (24 Dec 2026: the old check `after == before + settled` flagged that
+            # as double teaching; reproduced on bear seed 1, cohort 2032-03-03 with 2 candidates, forward ledger exact).
+            mid = SV.Service(base).load().ranker.cohorts
             twice = SV.Service(base).settle(history=hist, calendar=cal)
             after = SV.Service(base).load().ranker.cohorts
-            ok2 = twice.get("settled") == 0 and after == before + int(done.get("settled") or 0)
+            ok2 = taught_once(before, done, mid, twice, after)
             check(ok2, f"{session}: a cohort taught the learners twice")
             faults.append({"session": session, "fault": fault, "handled": bool(ok and ok2), "how": "second freeze and second settlement were no-ops"})
         if fault == "torn_state_file":
