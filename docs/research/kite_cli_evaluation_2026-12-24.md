@@ -55,7 +55,7 @@ and error rates per command. The benchmark writes metrics only.
 | 5-level depth | Yes [doc] | Yes | Yes | Partial (website) | No | — |
 | Historical daily | Yes, documented span 2,000 d/request; depth [pending-login] | Yes, "several years" [terms] | Since 2000 (documented, not measured) | Bhavcopy since 2010 (held) | No prices | **Bhavcopy store: 1,780 sessions, CA-adjusted on read** |
 | Historical intraday | minute…60minute; depth [pending-login] | Same API | Minute since 2022 (documented); gaps measured 21 Dec (69/90 names had no bars) | No | No | Private Upstox minute bars (selected days) |
-| Futures / OI history | `--oi`, `--continuous` [doc] | Same API | Yes | F&O bhavcopy | No | F&O bhavcopy (held) |
+| Futures / OI history | `--oi`, `--continuous` [doc] (current contracts; no permanent copies) | Same API | Current contracts only; **expired-contract history refused for the Analytics Token (HTTP 401 UDAPI1149, measured 25 Dec)** | F&O bhavcopy (ToU: no automated collection) | No | **None held** (corrected 25 Dec: the 24 Dec draft wrongly said held) |
 | Option chain snapshot | Yes (`options chain`, ≤25 strikes/side, OI, bid/ask) [doc] | Build from quotes | Yes | Website only | No | — |
 | Instrument master | Public NDJSON with **ISIN** [measured] | CSV, no ISIN | NSE_EQ\|ISIN keys | Symbol lists | — | `instruments_cache.csv` |
 | Delisted / survivorship | No (current only) [measured] | No | Partial (recent only) | Bhavcopy keeps them | 0/40 delisted [measured 13 Dec] | universe_history.json (703 delisted) |
