@@ -92,9 +92,8 @@ def probe(year: int, out: Path, client=None) -> dict:
             res["status"] = "CANDIDATE_REJECTED_NO_2026_PARITY"
     out.mkdir(parents=True, exist_ok=True)
     f = out / f"candidate_{year}.json"
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(res, indent=1))
-    tmp.replace(f)
+    from core.atomic_io import atomic_write_text
+    atomic_write_text(f, json.dumps(res, indent=1))
     return res
 
 

@@ -80,9 +80,8 @@ def main(argv=None) -> int:
                     tempfile.tempdir = prev
                     shutil.rmtree(work, ignore_errors=True)
                 r.pop("_pnl", None)
-                tmp = f.with_suffix(".tmp")
-                tmp.write_text(json.dumps(r, default=str))
-                tmp.replace(f)
+                from core.atomic_io import atomic_write_text
+                atomic_write_text(f, json.dumps(r, default=str))
     rows = [json.loads(p.read_text()) for p in sorted((out / "runs").glob("*.json"))]
     res = summarise(rows)
     (out / "summary.json").write_text(json.dumps(res, indent=1, default=str))

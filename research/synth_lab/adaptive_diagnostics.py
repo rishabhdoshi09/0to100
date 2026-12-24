@@ -119,8 +119,8 @@ def main(argv=None) -> int:
             if f.exists():
                 continue
             r = one(sc, seed)
-            f.with_suffix(".tmp").write_text(json.dumps(r, default=str))
-            f.with_suffix(".tmp").replace(f)
+            from core.atomic_io import atomic_write_text
+            atomic_write_text(f, json.dumps(r, default=str))
     runs = [json.loads(p.read_text()) for p in sorted((out / "runs").glob("*.json"))]
     s = summarise(runs)
     (out / "summary.json").write_text(json.dumps(s, indent=1, default=str))

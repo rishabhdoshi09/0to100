@@ -8,8 +8,8 @@ costs. So this module produces EVIDENCE, never a trade: a card in the worst quin
 best quintile a SUPPORTING one, and every frozen decision records the values so the overlay can be evaluated on settled
 counterfactual outcomes before it is ever allowed to change an entry.
 
-Point in time: values use bars up to and including the scan session's close, the frozen definitions in
-``research.native_discovery.primitives`` and its eligibility rule (trailing 20-session median turnover ≥ ₹1 crore).
+Point in time: values use bars up to and including the scan session's close, the frozen definitions of
+``research.native_discovery.primitives`` (re-implemented here, equality tested) and its eligibility rule (trailing 20-session median turnover ≥ ₹1 crore).
 Ranks are taken over the eligible names of that session only.
 """
 from __future__ import annotations
@@ -47,9 +47,38 @@ def _wide(frames: Mapping[str, pd.DataFrame]) -> dict[str, pd.DataFrame] | None:
     return {k: v.reindex(idx) for k, v in wide.items()}
 
 
+def _rolling_topk_mean(x: pd.DataFrame, window: int, k: int, chunk: int = 250) -> pd.DataFrame:
+    """Same arithmetic as research.native_discovery.primitives._rolling_topk_mean (frozen; equality is tested).
+    Product code does not import the research package: its static closure is part of research code identity."""
+    arr = x.to_numpy(dtype=float)
+    T, N = arr.shape
+    out = np.full((T, N), np.nan)
+    if T < window:
+        return pd.DataFrame(out, index=x.index, columns=x.columns)
+    for c0 in range(0, N, chunk):
+        sub = arr[:, c0:c0 + chunk]
+        win = np.lib.stride_tricks.sliding_window_view(sub, window, axis=0)
+        filled = np.where(np.isnan(win), -np.inf, win)
+        top = np.sort(filled, axis=2)[:, :, -k:]
+        valid = np.isfinite(top).all(axis=2) & (np.isfinite(win).sum(axis=2) >= window - 3)
+        m = np.where(valid, np.where(np.isfinite(top), top, 0).mean(axis=2), np.nan)
+        out[window - 1:, c0:c0 + chunk] = m
+    return pd.DataFrame(out, index=x.index, columns=x.columns)
+
+
+def compute(name: str, wide: Mapping[str, pd.DataFrame]) -> pd.DataFrame:
+    """The three replicated primitives, identical to research.native_discovery.primitives.compute (tested)."""
+    if name == "overnight_mean_21":
+        return wide["gap_ret"].rolling(21, min_periods=15).mean()
+    if name == "reversal_5":
+        return -np.log1p(wide["ret"]).rolling(5, min_periods=5).sum()
+    if name == "max5_of_21":
+        return _rolling_topk_mean(wide["ret"], 21, 5)
+    raise KeyError(name)
+
+
 def lead_scores(frames: Mapping[str, pd.DataFrame], session: str | None = None) -> dict[str, dict[str, Any]]:
     """{symbol: lead evidence} for the latest common session (or ``session``) of ``frames``."""
-    from research.native_discovery import primitives as PR
     wide = _wide(frames)
     if wide is None:
         return {}
@@ -61,7 +90,7 @@ def lead_scores(frames: Mapping[str, pd.DataFrame], session: str | None = None) 
     day = wide["ret"].index[-1]
     med = wide["turnover_lacs"].rolling(20, min_periods=15).median().iloc[-1]
     eligible = (med >= 100.0) & wide["ret"].iloc[-1].notna()
-    raw = {name: PR.compute(name, wide).iloc[-1] for name, _ in LEADS}
+    raw = {name: compute(name, wide).iloc[-1] for name, _ in LEADS}
     names = eligible[eligible].index
     if len(names) < MIN_ELIGIBLE:
         return {}
