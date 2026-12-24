@@ -75,6 +75,8 @@ def run(panel: str, end: str) -> dict:
     if end >= RESERVE:
         raise SystemExit("end date inside the protected holdout")
     returns, wide = PR.load_panel(panel, end)
+    for k in wide:                                   # one session dtype everywhere (panels store timestamps)
+        wide[k].index = pd.to_datetime(wide[k].index)
     el = PR.eligible(wide).assign(v=True).pivot(index="date", columns="symbol", values="v")
     el = el.reindex(index=wide["ret"].index, columns=wide["ret"].columns).fillna(False).astype(bool)
     feats = {name: d * PR.compute(name, wide) for name, d in LEADS}
