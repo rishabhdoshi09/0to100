@@ -784,6 +784,7 @@ def market_endpoints() -> tuple[tuple[str, str, str], ...]:
 
 
 VENDOR_PROBE_KEY = "NSE_EQ|INE002A01018"        # RELIANCE: always listed and liquid
+VENDOR_MAX_AGE_DAYS = 7                         # covers the longest NSE holiday stretch plus a weekend
 
 
 def _vendor_history_route(archive_url: str, *, client_factory: Callable[[], Any] | None = None) -> dict[str, Any] | None:
@@ -810,10 +811,22 @@ def _vendor_history_route(archive_url: str, *, client_factory: Callable[[], Any]
         row = next(iter(rows.values()), {}) if isinstance(rows, dict) else {}
         ohlc = (row.get("live_ohlc") or row.get("ohlc") or row.get("prev_ohlc") or {}) if isinstance(row, dict) else {}
         close = float(ohlc.get("close") or row.get("last_price") or 0) if isinstance(ohlc, dict) else 0.0
-        if close > 0:
-            out.update(usable=True, detail="permitted vendor EOD route usable (Upstox OHLC answered with a valid close)")
-        else:
+        token = str(row.get("instrument_token") or "") if isinstance(row, dict) else ""
+        ts = ohlc.get("ts") if isinstance(ohlc, dict) else None
+        from datetime import datetime as _dt, timedelta as _td, timezone as _tz
+        from core.market_clock import today_ist
+        session = (_dt.fromtimestamp(float(ts) / 1000.0, tz=_tz(_td(hours=5, minutes=30))).date()
+                   if isinstance(ts, (int, float)) and ts > 0 else None)
+        out["evidence"].update({"session": session.isoformat() if session else None, "instrument_ok": token == VENDOR_PROBE_KEY})
+        age = (today_ist() - session).days if session else None
+        if close <= 0:
             out["detail"] = "permitted vendor EOD route answered without a valid close"
+        elif token != VENDOR_PROBE_KEY:
+            out["detail"] = "permitted vendor EOD route answered for a different instrument"
+        elif age is None or age < 0 or age > VENDOR_MAX_AGE_DAYS:
+            out["detail"] = f"permitted vendor EOD route answered with a stale or undated session ({session})"
+        else:
+            out.update(usable=True, detail=f"permitted vendor EOD route usable (valid close for session {session})")
     except Exception as exc:
         out["detail"] = f"permitted vendor EOD route unusable: {type(exc).__name__}: {str(exc)[:120]}"
     return out

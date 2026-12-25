@@ -20,7 +20,13 @@ class FakeClient:
         return SimpleNamespace(data=self.data)
 
 
-GOOD = {"NSE_EQ:TEST": {"last_price": 100.0, "prev_ohlc": None, "live_ohlc": {"open": 99.0, "high": 101.0, "low": 98.0, "close": 100.0}}}
+import time as _time
+NOW_MS = int(_time.time() * 1000)
+GOOD = {"NSE_EQ:TEST": {"last_price": 100.0, "instrument_token": "NSE_EQ|INE002A01018", "prev_ohlc": None,
+                        "live_ohlc": {"open": 99.0, "high": 101.0, "low": 98.0, "close": 100.0, "ts": NOW_MS}}}
+STALE = {"NSE_EQ:TEST": {**GOOD["NSE_EQ:TEST"], "live_ohlc": {**GOOD["NSE_EQ:TEST"]["live_ohlc"], "ts": NOW_MS - 30 * 86400000}}}
+OTHER = {"NSE_EQ:TEST": {**GOOD["NSE_EQ:TEST"], "instrument_token": "NSE_EQ|INE000X00000"}}
+UNDATED = {"NSE_EQ:TEST": {**GOOD["NSE_EQ:TEST"], "live_ohlc": {"close": 100.0}}}
 
 
 def test_not_applicable_without_vendor_failover(monkeypatch):
@@ -37,9 +43,12 @@ def test_not_applicable_when_nse_is_permitted(monkeypatch):
 @pytest.mark.parametrize("client,usable", [
     (FakeClient(GOOD), True),
     (FakeClient({"data": GOOD}), True),
-    (FakeClient({"NSE_EQ:TEST": {"live_ohlc": {"close": 0}}}), False),
+    (FakeClient({"NSE_EQ:TEST": {"instrument_token": "NSE_EQ|INE002A01018", "live_ohlc": {"close": 0, "ts": NOW_MS}}}), False),
     (FakeClient({}), False),
     (FakeClient(exc=RuntimeError("401")), False),
+    (FakeClient(STALE), False),
+    (FakeClient(OTHER), False),
+    (FakeClient(UNDATED), False),
 ])
 def test_vendor_route_fail_closed(monkeypatch, client, usable):
     monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")

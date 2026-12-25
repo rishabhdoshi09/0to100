@@ -596,7 +596,7 @@ class Service:
                 "REDUCE": "The adaptive ranking trails the benchmark, not conclusively; it has half its influence.",
                 "ROLLED_BACK": "The adaptive ranking trailed the benchmark conclusively; the benchmark ordering is in control.",
                 "SAFETY_STOP": f"Safety stop: {r['stop_reason']}. The benchmark ordering is in control."}[r["state"]]
-        return {"available": True, "session": session, "state": r["state"], "influence": r["influence"], "champion": r["champion"],
+        return {"available": True, "session": session, "settlement": settlement_status(self.base), "state": r["state"], "influence": r["influence"], "champion": r["champion"],
                 "champion_text": r["learners"].get(r["champion"], ""), "text": text, "cohorts_learned": r["cohorts_learned"],
                 "warm_start": self.meta.get("warm_start"), "today": today, "changed": changed, "learned": learned[::-1],
                 "stopped_working": stopped, "strategy_events": m["journal"][-8:][::-1], "strategy_counts": m["counts"],
@@ -684,10 +684,7 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     hol = CAL.load_holidays()
     covered = CAL.covered_years(hol)
     if level is None:
-        from data import eod_failover as EF
-        from core.runtime_paths import logs_dir
-        lg = logs or logs_dir()
-        level = lambda d: EF.session_level(lg, d)                         # noqa: E731
+        level = _confirmed_vendor_level(logs)
     from core.market_clock import today_ist
     end = today or today_ist()
     off = set(official)
@@ -708,11 +705,43 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     confirmed = [x.isoformat() in off or (x.year >= first_cov and level(x) in ("OFFICIAL", "VENDOR_FINAL"))
                  for x in sessions]
     last = max((i for i, c in enumerate(confirmed) if c), default=-1)
-    cal = [x.isoformat() for x in sessions[:last + 1]]
-    unconfirmed = {x.isoformat() for x, c in zip(sessions[:last + 1], confirmed) if not c}
+    # Repair grace (review M2): an unconfirmed session within REPAIR_HORIZON sessions of the last confirmed one may still
+    # be finalised (one late name keeps a whole session provisional), so the calendar WAITS before it instead of
+    # withholding it; only older unconfirmed sessions are treated as permanent gaps (bars withheld, never stretched).
+    young = [i for i in range(max(0, last - REPAIR_HORIZON + 1), last + 1) if not confirmed[i]]
+    end_i = (min(young) - 1) if young else last
+    cal = [x.isoformat() for x in sessions[:end_i + 1]]
+    unconfirmed = {x.isoformat() for x, c in zip(sessions[:end_i + 1], confirmed[:end_i + 1]) if not c}
     return cal, unconfirmed, {"verified_sessions": len(sessions), "calendar_end": cal[-1] if cal else None,
                               "pending_tail": len(sessions) - len(cal), "unconfirmed_interior": sorted(unconfirmed),
+                              "awaiting_repair": [sessions[i].isoformat() for i in young],
                               "first_uncovered_year": uncovered}
+
+
+REPAIR_HORIZON = 3
+
+
+def _confirmed_vendor_level(logs=None):
+    """Level function for settlement (review M1): a vendor session counts as VENDOR_FINAL only when failover is on AND the
+    store has merged exactly the current final file (eod_failover.applied sha256 == file sha256, level VENDOR_FINAL).
+    Otherwise the bars the settling process reads may be missing or still provisional, so the session is unconfirmed."""
+    from data import eod_failover as EF
+    from core.runtime_paths import logs_dir
+    lg = logs or logs_dir()
+    enabled = EF.vendor_enabled()
+    held = EF.applied(lg) if enabled else {}
+
+    def level(d):
+        lv = EF.session_level(lg, d)
+        if lv == "OFFICIAL":
+            return lv
+        if lv != "VENDOR_FINAL" or not enabled:
+            return "UNCONFIRMED" if lv == "VENDOR_FINAL" else lv
+        rec = held.get(d.isoformat()) or {}
+        path = EF.vendor_day_file(lg, d)
+        ok = path is not None and rec.get("level") == "VENDOR_FINAL" and rec.get("sha256") == EF._csv_sha(path)
+        return "VENDOR_FINAL" if ok else "UNCONFIRMED"
+    return level
 
 
 def _withhold(frame, days: set[str]):
@@ -722,14 +751,42 @@ def _withhold(frame, days: set[str]):
     return frame[keep]
 
 
+def _record_settlement_status(base, out: Mapping[str, Any], diag: Mapping[str, Any]) -> None:
+    """Persist why cohorts are (not) settling (review M3: the job discarded on_close's result), for the desk/summary."""
+    try:
+        from core.atomic_io import atomic_write_text
+        why = []
+        if diag.get("first_uncovered_year"):
+            why.append(f"cohorts needing {diag['first_uncovered_year']} sessions wait for a VERIFIED {diag['first_uncovered_year']} "
+                       "NSE holiday calendar")
+        if diag.get("awaiting_repair"):
+            why.append(f"{len(diag['awaiting_repair'])} recent session(s) await price finalisation")
+        if diag.get("unconfirmed_interior"):
+            why.append(f"{len(diag['unconfirmed_interior'])} older session(s) never confirmed: windows through them teach nothing")
+        rec = {"checked_utc": datetime.now(timezone.utc).isoformat(), "settled": out.get("settled"),
+               "pending": out.get("pending"), "calendar": dict(diag), "why_pending": why}
+        atomic_write_text(Path(base) / "settlement_status.json", json.dumps(rec, indent=1, default=str))
+    except Exception:
+        pass
+
+
+def settlement_status(base=None) -> dict:
+    p = Path(base or Service().base) / "settlement_status.json"
+    try:
+        return json.loads(p.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
 def on_close() -> dict:
     try:
         store = _store()
         cal, unconfirmed, diag = settlement_calendar(store)
         if not cal:
             return {"settled": 0, "reason": diag.get("reason") or "NO_VERIFIED_CONFIRMED_SESSIONS", "calendar": diag}
-        out = Service().settle(history=lambda s: _withhold(store.get_ohlcv(s, tradable_only=False), unconfirmed),
-                               calendar=cal)
+        svc = Service()
+        out = svc.settle(history=lambda s: _withhold(store.get_ohlcv(s, tradable_only=False), unconfirmed), calendar=cal)
+        _record_settlement_status(svc.base, out, diag)
         return {**out, "calendar": diag}
     except Exception as exc:
         return {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
