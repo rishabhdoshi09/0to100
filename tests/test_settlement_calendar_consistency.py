@@ -98,3 +98,56 @@ def test_archives_starting_years_before_the_verified_year_do_not_empty_the_calen
     assert cal[:4] == early and cal[-1] == "2026-12-24" and not unconfirmed
     assert window_sessions(cal, "2026-12-08") == sessions("2026-12-09", "2026-12-22")[:10]
     assert window_sessions(cal, "2025-12-30") == ["2025-12-31"] + sessions("2026-01-01", "2026-01-20")[:9]
+
+
+def test_recent_unconfirmed_session_waits_for_repair_instead_of_being_withheld():
+    """Review M2: one late name keeps a session provisional; within the repair horizon the calendar waits."""
+    official = sessions("2026-11-02", "2026-12-18")
+    lv = {"2026-12-21": "VENDOR_PROVISIONAL", "2026-12-22": "VENDOR_FINAL", "2026-12-23": "VENDOR_FINAL"}
+    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 23),
+                                                 level=lambda d: lv.get(d.isoformat(), "MISSING"))
+    assert cal[-1] == "2026-12-18" and "2026-12-21" not in unconfirmed and diag["awaiting_repair"] == ["2026-12-21"]
+    later = dict(lv, **{"2026-12-24": "VENDOR_FINAL", "2026-12-28": "VENDOR_FINAL", "2026-12-29": "VENDOR_FINAL"})
+    cal2, unconfirmed2, _ = settlement_calendar(Store(official), today=date(2026, 12, 29),
+                                                level=lambda d: later.get(d.isoformat(), "MISSING"))
+    assert "2026-12-21" in unconfirmed2 and cal2[-1] == "2026-12-29"    # past the horizon: a permanent gap, withheld
+
+
+def test_vendor_final_counts_only_when_failover_is_on_and_the_store_merged_that_file(monkeypatch, tmp_path):
+    """Review M1: the decision file alone does not prove the settling process holds final bars."""
+    from product.adaptive import service as SV
+    from data import eod_failover as EF
+    d = date(2026, 12, 22)
+    f = tmp_path / "f.csv"
+    f.write_text("x")
+    monkeypatch.setattr(EF, "session_level", lambda lg, day: "VENDOR_FINAL")
+    monkeypatch.setattr(EF, "vendor_day_file", lambda lg, day: f)
+    monkeypatch.setattr(EF, "_csv_sha", lambda p: "SHA_NOW")
+    monkeypatch.delenv("QT_EOD_VENDOR_FAILOVER", raising=False)
+    assert SV._confirmed_vendor_level(tmp_path)(d) == "UNCONFIRMED"          # failover off
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.setattr(EF, "applied", lambda lg: {d.isoformat(): {"level": "VENDOR_FINAL", "sha256": "SHA_OLD"}})
+    assert SV._confirmed_vendor_level(tmp_path)(d) == "UNCONFIRMED"          # store merged an older file
+    monkeypatch.setattr(EF, "applied", lambda lg: {d.isoformat(): {"level": "VENDOR_PROVISIONAL", "sha256": "SHA_NOW"}})
+    assert SV._confirmed_vendor_level(tmp_path)(d) == "UNCONFIRMED"          # merged while still provisional
+    monkeypatch.setattr(EF, "applied", lambda lg: {d.isoformat(): {"level": "VENDOR_FINAL", "sha256": "SHA_NOW"}})
+    assert SV._confirmed_vendor_level(tmp_path)(d) == "VENDOR_FINAL"
+
+
+def test_on_close_wiring_persists_why_cohorts_wait(monkeypatch, tmp_path):
+    """Review m3/M3: on_close uses settlement_calendar + withholding and persists the status the desk reads."""
+    from product.adaptive import service as SV
+    official = sessions("2026-11-02", "2026-12-24")
+
+    class S(Store):
+        def get_ohlcv(self, sym, tradable_only=False):
+            return None
+    monkeypatch.setattr(SV, "_store", lambda: S(official))
+    monkeypatch.setattr(SV, "root", lambda: tmp_path)
+    monkeypatch.setattr(SV, "_confirmed_vendor_level", lambda logs=None: (lambda d: "MISSING"))
+    import core.market_clock as MC
+    monkeypatch.setattr(MC, "today_ist", lambda: date(2027, 1, 6))
+    out = SV.on_close()
+    assert out["calendar"]["first_uncovered_year"] == 2027
+    st = SV.settlement_status(tmp_path)
+    assert st and any("2027" in w for w in st["why_pending"])
