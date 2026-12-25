@@ -663,13 +663,68 @@ def on_scan(scan: Mapping[str, Any] | None) -> dict:
         return {"frozen": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
 
 
+def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[list[str], set[str], dict]:
+    """(calendar, unconfirmed, diagnostics) for settlement: VERIFIED exchange sessions whose prices are CONFIRMED.
+
+    25 Dec 2026: the observed calendar came from official archives on disk only, so with nse_web refused (vendor EOD
+    sessions live in logs/bhav_vendor) it froze at the last official file and adaptive learning stalled silently; and a
+    session missing from the data could never appear in the calendar, so a window could stretch over it.
+    Now:
+    - sessions come from the verified exchange calendar (research nse_calendar) and stop at the first UNVERIFIED year,
+      so windows into it stay pending, like every other evaluation path;
+    - a session counts once its prices are confirmed (OFFICIAL archive or VENDOR_FINAL); the calendar ends before the
+      first trailing unconfirmed session, so a provisional close never settles a window (it waits for finalisation);
+    - an older verified session that never became confirmed stays IN the calendar and is returned in ``unconfirmed``:
+      its bars are withheld, so a window through it is MISSING_DATA (teaches nothing) and is never stretched."""
+    from datetime import date as _date, timedelta as _td
+    from research.intelligence.data import nse_calendar as CAL
+    official = sorted(d.isoformat() for d in store._dates_on_disk())
+    if not official:
+        return [], set(), {"reason": "NO_OFFICIAL_HISTORY"}
+    hol = CAL.load_holidays()
+    covered = CAL.covered_years(hol)
+    if level is None:
+        from data import eod_failover as EF
+        from core.runtime_paths import logs_dir
+        lg = logs or logs_dir()
+        level = lambda d: EF.session_level(lg, d)                         # noqa: E731
+    from core.market_clock import today_ist
+    end = today or today_ist()
+    off = set(official)
+    sessions, uncovered = [], None
+    d = _date.fromisoformat(official[0])
+    while d <= end:
+        if d.year not in covered:
+            uncovered = d.year
+            break
+        if CAL.is_session(d, hol):
+            sessions.append(d)
+        d += _td(days=1)
+    confirmed = [x.isoformat() in off or level(x) in ("OFFICIAL", "VENDOR_FINAL") for x in sessions]
+    last = max((i for i, c in enumerate(confirmed) if c), default=-1)
+    cal = [x.isoformat() for x in sessions[:last + 1]]
+    unconfirmed = {x.isoformat() for x, c in zip(sessions[:last + 1], confirmed) if not c}
+    return cal, unconfirmed, {"verified_sessions": len(sessions), "calendar_end": cal[-1] if cal else None,
+                              "pending_tail": len(sessions) - len(cal), "unconfirmed_interior": sorted(unconfirmed),
+                              "first_uncovered_year": uncovered}
+
+
+def _withhold(frame, days: set[str]):
+    if frame is None or not days or not len(frame):
+        return frame
+    keep = [str(ix)[:10] not in days for ix in frame.index]
+    return frame[keep]
+
+
 def on_close() -> dict:
     try:
         store = _store()
-        cal = _calendar(store)
+        cal, unconfirmed, diag = settlement_calendar(store)
         if not cal:
-            return {"settled": 0, "reason": "NO_OFFICIAL_HISTORY"}
-        return Service().settle(history=lambda s: store.get_ohlcv(s, tradable_only=False), calendar=cal)
+            return {"settled": 0, "reason": diag.get("reason") or "NO_VERIFIED_CONFIRMED_SESSIONS", "calendar": diag}
+        out = Service().settle(history=lambda s: _withhold(store.get_ohlcv(s, tradable_only=False), unconfirmed),
+                               calendar=cal)
+        return {**out, "calendar": diag}
     except Exception as exc:
         return {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
 
