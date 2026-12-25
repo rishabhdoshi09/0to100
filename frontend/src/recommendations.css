@@ -896,3 +896,9 @@
   font-size: 15px;
   line-height: 1.5;
 }
+
+/* product/card_truth.py headline: invalidated / retired / exploration cards */
+.reco-truth { margin: 8px 0; padding: 8px 12px; border-radius: 6px; border: 1px solid currentColor; }
+.reco-truth.is-avoid { color: #b42318; }
+.reco-truth.is-shadow, .reco-truth.is-exploration { color: #8a6d00; }
+.reco-truth.is-validated { color: #067647; }
