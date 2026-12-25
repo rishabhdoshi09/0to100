@@ -1,3 +1,4 @@
+import { entryView, evidenceLabel } from './entryView'
 import './recommendations.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { money, pct, relativeAge, words } from './format'
@@ -49,15 +50,11 @@ function toneClass(value?: string | null): string {
 }
 
 function buyZoneLabel(card: RecommendationCard): { label: string; value: string } {
-  const lo = card.buy_zone_low
-  const hi = card.buy_zone_high
-  if (lo != null && hi != null && lo !== hi) {
-    return { label: 'Buy Zone', value: `${money(lo, 2)} – ${money(hi, 2)}` }
-  }
-  if (lo != null || card.entry != null) {
-    return { label: 'Entry', value: money(lo ?? card.entry, 2) }
-  }
-  return { label: 'Entry', value: '—' }
+  const view = entryView(card)
+  if (!view) return { label: 'Entry', value: '—' }
+  return view.range
+    ? { label: 'Buy Zone', value: `${money(view.low, 2)} – ${money(view.high, 2)}` }
+    : { label: 'Entry', value: money(view.low, 2) }
 }
 
 function StatusChip({ label, value }: { label: string; value?: string | null }) {
@@ -84,7 +81,7 @@ function CaseMemoryBox({ memory }: { memory?: RecommendationCase | null }) {
       {similar?.found && similar.line ? <p>{similar.line}</p> : null}
       {edge && edge.profile && edge.profile !== 'UNKNOWN' ? <p>{edge.line}</p> : null}
       {quality?.score != null ? (
-        <p className="reco-case-invalid">{quality.label || 'Setup Quality'}: {quality.score}/100 — not a win probability.</p>
+        <p className="reco-case-invalid">Case memory score: {quality.score}/100 — not a win probability.</p>
       ) : null}
       {invalidation.length > 0 ? (
         <p className="reco-case-invalid">What proves it wrong: {invalidation[0]}</p>
@@ -126,7 +123,7 @@ function CardTile({
             <strong>{card.target != null ? money(card.target, 2) : '—'}</strong>
           </div>
           <div>
-            <span>Stop</span>
+            <span>Plan stop</span>
             <strong>{card.stop != null ? money(card.stop, 2) : '—'}</strong>
           </div>
           <div><span>Pooled profit estimate</span><strong>
@@ -240,7 +237,7 @@ function DecisionSheet({
 }) {
   const [showEvidence, setShowEvidence] = useState(false)
   const zone = buyZoneLabel(card)
-  const upside = card.upside_to_target_pct ?? card.upside_from_entry_pct
+  const plan = entryView(card)
   const risk = (card.risk_tier || 'Medium').toLowerCase()
   const points = (card.key_points && card.key_points.length > 0)
     ? card.key_points
@@ -300,13 +297,13 @@ function DecisionSheet({
           <strong>{card.target != null ? money(card.target, 2) : '—'}</strong>
         </div>
         <div>
-          <span>Stop</span>
+          <span>Plan stop</span>
           <strong>{card.stop != null ? money(card.stop, 2) : '—'}</strong>
         </div>
         <div>
-          <span>Potential upside</span>
-          <strong className={upside != null && upside < 0 ? 'neg' : ''}>
-            {upside != null ? pct(upside) : '—'}
+          <span>{plan?.range ? 'Gross return from zone at target' : 'Gross return from entry at target'}</span>
+          <strong className={plan?.downside ? 'neg' : ''}>
+            {plan?.text ?? '—'}
           </strong>
         </div>
       </div>
@@ -321,7 +318,7 @@ function DecisionSheet({
         <StatusChip label="Thesis" value={card.primary_thesis} />
         <StatusChip label="Stock quality" value={card.stock_quality} />
         <StatusChip label="Timing" value={card.timing} />
-        <StatusChip label="Setup Quality" value={card.setup_quality != null ? `${Math.round(card.setup_quality)}/100` : '—'} />
+        <StatusChip label="Card setup quality" value={card.setup_quality != null ? `${Math.round(card.setup_quality)}/100` : '—'} />
         <StatusChip label="Expected payoff" value={card.expected_payoff} />
         <StatusChip label="Coverage" value={card.evidence_coverage != null ? `${Math.round(card.evidence_coverage)}%` : (card.research_decision_coverage != null ? `${Math.round(card.research_decision_coverage)}%` : '—')} />
         <StatusChip label="Freshness" value={card.freshness || card.price_tag || 'Saved scan'} />
@@ -355,7 +352,8 @@ function DecisionSheet({
       ) : null}
       {card.stop_plan?.text ? (
         <p className="reco-pick-note" data-testid="stop-plan">
-          <strong>Stop plan:</strong> {card.stop_plan.text}
+          <strong>{card.stop_plan.recommended_stop != null && card.stop != null && card.stop_plan.recommended_stop !== card.stop
+            ? 'Alternative stop analysis (separate from plan)' : 'Stop analysis'}</strong>{' · '} {card.stop_plan.text}
           {card.stop_plan.trail ? <> · {card.stop_plan.trail}</> : null}
           {card.stop_plan.time_stop ? <> · {card.stop_plan.time_stop}</> : null}
         </p>
@@ -391,13 +389,13 @@ function DecisionSheet({
           <p className="reco-pick-note">
             {card.evidence_scorecard.score == null ? 'INSUFFICIENT EVIDENCE' : `${card.evidence_scorecard.score}/100`}
             {' · coverage '}
-            {card.evidence_scorecard.coverage_pct ?? 0}%
+            {card.evidence_scorecard.coverage_pct == null ? 'unknown' : `${card.evidence_scorecard.coverage_pct}%`}
             {' · missing is unknown, not zero.'}
           </p>
           <ul>
             {(card.evidence_scorecard.components || []).map((item) => (
               <li key={item.id}>
-                {item.label}: {item.score == null ? 'Unmeasured' : `${item.score}/${item.max_points ?? ''}`}
+                {item.label}: {evidenceLabel(item.score, item.max_points)}
                 {item.coverage_pct != null ? ` · coverage ${item.coverage_pct}%` : ''}
               </li>
             ))}
