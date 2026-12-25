@@ -1,0 +1,28 @@
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "max_lottery_avoid", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["code"], "from": "PROPOSED", "note": "", "skill_id": "max_lottery_avoid", "to": "IMPLEMENTED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["prereg"], "from": "IMPLEMENTED", "note": "", "skill_id": "max_lottery_avoid", "to": "EXPERIMENTAL"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["replication"], "from": "EXPERIMENTAL", "note": "out-of-era 2014-19, one look; NOT economically validated", "skill_id": "max_lottery_avoid", "to": "REPLICATED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "overnight_drift_avoid", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["code"], "from": "PROPOSED", "note": "", "skill_id": "overnight_drift_avoid", "to": "IMPLEMENTED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["prereg"], "from": "IMPLEMENTED", "note": "", "skill_id": "overnight_drift_avoid", "to": "EXPERIMENTAL"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["replication"], "from": "EXPERIMENTAL", "note": "out-of-era 2014-19, one look; NOT economically validated", "skill_id": "overnight_drift_avoid", "to": "REPLICATED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "short_term_reversal", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["code"], "from": "PROPOSED", "note": "", "skill_id": "short_term_reversal", "to": "IMPLEMENTED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["prereg"], "from": "IMPLEMENTED", "note": "", "skill_id": "short_term_reversal", "to": "EXPERIMENTAL"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["replication"], "from": "EXPERIMENTAL", "note": "out-of-era 2014-19, one look; NOT economically validated", "skill_id": "short_term_reversal", "to": "REPLICATED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "lead_composite_rank", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["code"], "from": "PROPOSED", "note": "", "skill_id": "lead_composite_rank", "to": "IMPLEMENTED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["prereg"], "from": "IMPLEMENTED", "note": "", "skill_id": "lead_composite_rank", "to": "EXPERIMENTAL"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["replication"], "from": "EXPERIMENTAL", "note": "out-of-era 2014-19, one look; NOT economically validated", "skill_id": "lead_composite_rank", "to": "REPLICATED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "vol_adj_momentum", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["code"], "from": "PROPOSED", "note": "", "skill_id": "vol_adj_momentum", "to": "IMPLEMENTED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["prereg"], "from": "IMPLEMENTED", "note": "WHAT/WHEN pre-registration (exploratory stage)", "skill_id": "vol_adj_momentum", "to": "EXPERIMENTAL"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "scanner_setups", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["evidence"], "from": "PROPOSED", "note": "negative expectancy; kept only as a benchmark", "skill_id": "scanner_setups", "to": "RETIRED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "fo_directional_options", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "evidence_kinds": ["evidence"], "from": "PROPOSED", "note": "no direction skill; new entries blocked pending pre-frozen revised config + >=30 prospective shadow trades", "skill_id": "fo_directional_options", "to": "RETIRED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "probability_engine", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "decision_truth", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "fundamental_quality", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "earnings_quality_forensics", "to": "PROPOSED"}
+{"at": "2026-12-25T04:06:22+00:00", "skill_id": "delivery_accumulation", "to": "PROPOSED"}
