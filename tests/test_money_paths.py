@@ -6297,3 +6297,64 @@ def test_executable_entry_is_max_of_entry_and_last_inside_band():
     assert executable_entry({"entry": 100.0, "cmp": 100.05}) == pytest.approx(100.05)
     assert executable_entry({"entry": 100.0, "cmp": 99.0}) == pytest.approx(100.0)
     assert executable_entry({"entry": 100.0, "cmp": 105.0}) == pytest.approx(100.0)  # decide() refuses this case
+# ── Owner directive 25 Dec 2026: new F&O entries BLOCKED unless QT_FNO_NEW_ENTRIES=1 (fail-closed) ──────────────────
+
+def _fno_worker_in_entry_window(tmp_path, monkeypatch):
+    import json as _json
+    from datetime import datetime as _dt
+    from types import SimpleNamespace as _NS
+    from zoneinfo import ZoneInfo
+    from operations import market_ops as mo
+    from operations.store import OperationStore
+    from research.intelligence.data import nse_calendar as cal
+    from research.autonomy import schedules as SCH
+    from product import fo_runtime, fo_paper_runtime
+    from data import nfo_market, fno_universe
+    monkeypatch.setenv("QT_RUNTIME_ROOT", str(tmp_path))
+    monday = _dt(2026, 10, 5, 10, 30, tzinfo=ZoneInfo("Asia/Kolkata"))
+    monkeypatch.setattr(cal, "_now_ist", lambda: monday)
+    monkeypatch.setattr(cal, "is_session", lambda *_a, **_k: True)
+    monkeypatch.setattr(SCH, "entries_allowed_by_clock", lambda *_a, **_k: True)
+    report = _NS(source="zerodha_kite", total_instrument_rows=2, total_future_contracts=1, index_future_contracts=0,
+                 unique_stock_underlyings=1, mapped_underlyings=1, underlyings=[_NS(symbol="TEST")], exclusions=[])
+    client = _NS(instruments=lambda exchange: [{"exchange": exchange}])
+    monkeypatch.setattr(nfo_market.NfoMarketDataClient, "from_config", lambda: client)
+    monkeypatch.setattr(fno_universe, "build_fno_universe", lambda *a, **k: report)
+    monkeypatch.setattr(fo_runtime, "run_fo_directional_scan",
+                        lambda *a, **k: {"available": True, "candidates": [], "as_of": "2026-10-05"})
+    seen = {}
+
+    def cycle(directional, **kwargs):
+        seen["allow_new_entries"] = kwargs.get("allow_new_entries")
+        return {"available": True, "cycle_ran": True, "new_entries_allowed": bool(kwargs.get("allow_new_entries"))}
+
+    monkeypatch.setattr(fo_paper_runtime, "run_fo_paper_cycle", cycle)
+    try:
+        from alerts.telegram_notifier import TelegramNotifier
+        monkeypatch.setattr(TelegramNotifier, "notify_fno", lambda self, d, p: {"reason": "sent"})
+    except Exception:
+        pass
+    store = OperationStore(tmp_path / "jobs.db")
+    queued, _ = store.enqueue("FNO_REFRESH", lane="fno")
+    try:
+        mo.MarketOperationsWorker(store)._run_fno(queued)
+    except Exception:
+        pass
+    return seen
+
+
+def test_fno_new_entries_blocked_by_default_in_the_entry_window(tmp_path, monkeypatch):
+    monkeypatch.delenv("QT_FNO_NEW_ENTRIES", raising=False)
+    seen = _fno_worker_in_entry_window(tmp_path, monkeypatch)
+    assert seen.get("allow_new_entries") is False      # the cycle still runs: open positions are managed/exited
+
+
+def test_fno_new_entries_only_with_explicit_opt_in(tmp_path, monkeypatch):
+    from operations.market_ops import fno_new_entries_enabled
+    for v in ("", "0", "true", "yes", " 2"):
+        monkeypatch.setenv("QT_FNO_NEW_ENTRIES", v)
+        assert fno_new_entries_enabled() is False
+    monkeypatch.setenv("QT_FNO_NEW_ENTRIES", "1")
+    assert fno_new_entries_enabled() is True
+    seen = _fno_worker_in_entry_window(tmp_path, monkeypatch)
+    assert seen.get("allow_new_entries") is True
