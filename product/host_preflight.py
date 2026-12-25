@@ -819,8 +819,16 @@ def _vendor_history_route(archive_url: str, *, client_factory: Callable[[], Any]
                    if isinstance(ts, (int, float)) and ts > 0 else None)
         out["evidence"].update({"session": session.isoformat() if session else None, "instrument_ok": token == VENDOR_PROBE_KEY})
         age = (today_ist() - session).days if session else None
-        if close <= 0:
-            out["detail"] = "permitted vendor EOD route answered without a valid close"
+        import math as _m
+        bar = [ohlc.get(k) for k in ("open", "high", "low", "close", "volume")] if isinstance(ohlc, dict) else []
+        try:
+            o, hi, lo, cl, vol = (float(v) for v in bar) if len(bar) == 5 and all(v is not None for v in bar) else (None,) * 5
+        except (TypeError, ValueError):
+            o = hi = lo = cl = vol = None
+        valid_bar = (o is not None and all(_m.isfinite(v) for v in (o, hi, lo, cl, vol)) and min(o, hi, lo, cl) > 0
+                     and hi >= max(o, cl, lo) and lo <= min(o, cl) and vol > 0)
+        if close <= 0 or not _m.isfinite(close) or not valid_bar:
+            out["detail"] = "permitted vendor EOD route answered without a valid OHLC bar (finite, consistent, volume > 0)"
         elif token != VENDOR_PROBE_KEY:
             out["detail"] = "permitted vendor EOD route answered for a different instrument"
         elif age is None or age < 0 or age > VENDOR_MAX_AGE_DAYS:

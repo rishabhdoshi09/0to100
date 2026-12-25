@@ -62,3 +62,17 @@ def test_a_paper_decision_carries_its_shown_prediction_outside_its_identity():
     d = AutopilotDecision(symbol="INFY", decision="WATCH", reason_code="LOW_QUALITY_SETUP", card=dict(CARD))
     assert d.as_dict()["prediction"]["thesis"]["p"] == 0.38
     assert "prediction" not in json.dumps(_decision_fingerprint_evidence(d, as_of="2026-12-18", snapshot_id="s", regime="RISK_ON"))
+
+
+def test_invalid_probabilities_are_never_recorded_as_probabilities():
+    """25 Dec independent simulation: -0.5, 1.1, 70 and True were recorded as calibrated probabilities."""
+    from product.forward_evidence import prediction_snapshot
+    for bad in (-0.5, 1.1, 70, True, float("inf")):
+        a = prediction_snapshot({"trade_quality": {"win_probability": bad,
+                                                   "win_probability_source": "ACTIVE_FORWARD_PROVEN_MODEL"}})
+        assert a["calibrated_model"] == {"available": False, "p": None} and a["thesis"]["available"] is False
+        assert "thesis" in a.get("rejected_invalid_probability", {})
+    for ok in (0, 0.2, 1):
+        a = prediction_snapshot({"trade_quality": {"win_probability": ok,
+                                                   "win_probability_source": "ACTIVE_FORWARD_PROVEN_MODEL"}})
+        assert a["calibrated_model"]["p"] == ok

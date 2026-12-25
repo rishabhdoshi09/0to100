@@ -216,3 +216,58 @@ def test_an_empty_calendar_is_never_silent(monkeypatch, tmp_path):
     assert out["settled"] == 0
     st = SV.settlement_status(tmp_path)
     assert st and any(w.startswith("SETTLEMENT STALLED") for w in st["why_pending"])
+
+
+def test_official_day_counts_only_when_this_store_holds_official_rows():
+    """Review A-M1: an official archive landing for a day the store merged from the vendor is not yet confirmed."""
+    official = sessions("2026-11-02", "2026-12-24")
+
+    class Held(Store):
+        def __init__(self, off, vendor_days):
+            super().__init__(off)
+            self.v = set(vendor_days)
+
+        def vendor_merged_sha(self, d):
+            return "VSHA" if d.isoformat() in self.v else None
+    cal, _, diag = settlement_calendar(Held(official, {"2026-12-23"}), today=date(2026, 12, 24),
+                                       level=lambda d: "MISSING")
+    assert "2026-12-23" not in cal and cal[-1] == "2026-12-22"       # store still holds vendor rows: waits
+    cal2, _, _ = settlement_calendar(Held(official, set()), today=date(2026, 12, 24), level=lambda d: "MISSING")
+    assert cal2[-1] == "2026-12-24"                                  # re-merged from the archive: confirmed
+
+
+def test_no_verified_year_falls_back_to_official_archives_only(monkeypatch):
+    """Review N-M2: without any verified year the calendar is the official archive list (never vendor days)."""
+    official = sessions("2026-11-02", "2026-12-18")
+    monkeypatch.setattr(CAL, "covered_years", lambda hol, manifest=None: set())
+    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 24),
+                                                 level=lambda d: "VENDOR_FINAL")
+    assert cal == official and diag["official_only"] is True and not unconfirmed
+
+
+def test_read_day_hashes_the_parsed_bytes_and_tags_the_source(monkeypatch, tmp_path):
+    """Review A-m1: the recorded sha256 is of exactly the bytes that were parsed."""
+    import hashlib
+    import data.bhavcopy_store as BS
+    d = date(2026, 12, 22)
+    body = ("SYMBOL,SERIES,DATE1,PREV_CLOSE,OPEN_PRICE,HIGH_PRICE,LOW_PRICE,LAST_PRICE,CLOSE_PRICE,AVG_PRICE,TTL_TRD_QNTY,"
+            "TURNOVER_LACS,NO_OF_TRADES,DELIV_QTY,DELIV_PER\nTEST,EQ,22-Dec-2026,10,10,11,9,10.5,10.5,10.2,100,1,5,,\n")
+    vp = tmp_path / "vendor.csv"
+    vp.write_text(body)
+    monkeypatch.setattr(BS, "_day_path", lambda day: tmp_path / "absent.csv")
+    monkeypatch.setattr(BS, "_vendor_day_path", lambda day: vp)
+    f = BS._read_day(d)
+    assert f is not None and f.attrs["qt_source"] == "vendor"
+    assert f.attrs["qt_sha256"] == hashlib.sha256(body.encode()).hexdigest()
+    off = tmp_path / "official.csv"
+    off.write_text(body)
+    monkeypatch.setattr(BS, "_day_path", lambda day: off)
+    g = BS._read_day(d)
+    assert g.attrs["qt_source"] == "official" and g.attrs["qt_sha256"] is None
+
+
+def test_a_trailing_wait_states_its_reason(tmp_path):
+    """Review A-m2."""
+    from product.adaptive import service as SV
+    SV._record_settlement_status(tmp_path, {"settled": 0}, {"pending_tail": 3, "awaiting_repair": []})
+    assert any("trailing session" in w for w in SV.settlement_status(tmp_path)["why_pending"])

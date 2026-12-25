@@ -336,18 +336,23 @@ def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
     stock moved to trade-for-trade keeps continuous history; ``ordinary=False`` is EQ only.
     """
     path = _day_path(d)
+    source = "official"
     if not path.exists():
         path = _vendor_day_path(d)
+        source = "vendor"
         if path is None:
             return None
     try:
+        import hashlib
+        import io
+        raw = path.read_bytes()                 # one read: the parsed bytes are the hashed bytes (review A-m1)
         # Some NSE archives aren't valid UTF-8 (stray high bytes) — a plain read
         # throws and we silently LOSE that trading day. latin-1 decodes every byte,
         # so retry with it before giving up (the columns we need are ASCII).
         try:
-            df = pd.read_csv(path, dtype=str)
+            df = pd.read_csv(io.BytesIO(raw), dtype=str)
         except Exception:
-            df = pd.read_csv(path, dtype=str, encoding="latin-1")
+            df = pd.read_csv(io.BytesIO(raw), dtype=str, encoding="latin-1")
         df.columns = [c.strip().upper() for c in df.columns]
         if "QT_PROVENANCE" in df.columns:
             # In-band label of acceptance-fixture archives (no official archive has this column):
@@ -387,7 +392,10 @@ def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
             out["deliv_per"] = pd.to_numeric(
                 df["DELIV_PER"].str.strip().replace("-", None), errors="coerce")
         out["date"] = pd.Timestamp(d)
-        return out.dropna(subset=["close"])
+        res = out.dropna(subset=["close"])
+        res.attrs["qt_source"] = source
+        res.attrs["qt_sha256"] = hashlib.sha256(raw).hexdigest() if source == "vendor" else None
+        return res
     except Exception as exc:
         log.debug("bhav_parse_failed", day=str(d), error=str(exc))
         return None
@@ -546,12 +554,8 @@ def _full_build(available: list[date]) -> int:
             new_store[sym] = frame
         else:
             new_pending[sym] = frame
-    merged = {}
-    for d in parsed_days:                           # vendor sessions this rebuild read (official files win)
-        vp = _vendor_day_path(d)
-        if vp is not None and not _day_path(d).exists():
-            from data import eod_failover as _EF
-            merged[d.isoformat()] = _EF._csv_sha(vp) or ""
+    merged = {d.isoformat(): f.attrs.get("qt_sha256") or "" for d, f in zip(parsed_days, frames)
+              if f.attrs.get("qt_source") == "vendor"}   # vendor sessions this rebuild read, hashed from the parsed bytes
     with _lock:
         _store = new_store
         _pending = new_pending
@@ -627,13 +631,11 @@ def _incremental_append(new_days: list[date]) -> None:
         _store_last_day = newest if _store_last_day is None else max(_store_last_day, newest)
         # a re-append of a session already held (a vendor day finalized) replaces its rows, never adds a session
         _store_sessions += sum(1 for d, _ in parsed if pd.Timestamp(d).value not in held_before)
-        for d, _ in parsed:                         # what THIS store now holds for each appended session
-            vp = _vendor_day_path(d)
-            if vp is not None and not _day_path(d).exists():
-                from data import eod_failover as _EF
-                _VENDOR_MERGED[d.isoformat()] = _EF._csv_sha(vp) or ""
+        for d, f in parsed:                         # what THIS store now holds for each appended session
+            if f.attrs.get("qt_source") == "vendor":
+                _VENDOR_MERGED[d.isoformat()] = f.attrs.get("qt_sha256") or ""
             else:
-                _VENDOR_MERGED.pop(d.isoformat(), None)
+                _VENDOR_MERGED.pop(d.isoformat(), None)   # official rows replaced the vendor rows (review A-M1)
         _bump_revision_locked()
     if dropped:
         log.warning("bhav_store_overlay_rows_dropped", rows=dropped,
@@ -732,6 +734,10 @@ def build_store(days: int = DEFAULT_DAYS, progress=None, should_stop=None) -> in
 
     available = [d for d in candidates if _is_valid_archive(_day_path(d), d)]
     vendor, refreshed = _vendor_candidates([d for d in candidates if d not in set(available)])
+    with _lock:
+        held_vendor = set(_VENDOR_MERGED)
+    superseded = [d for d in available if d.isoformat() in held_vendor]   # an official archive arrived (review A-M1)
+    refreshed = sorted(set(refreshed) | set(superseded))
     available = sorted(set(available) | set(vendor))
     if len(available) < _MIN_DAYS:
         log.warning("bhav_insufficient_history", have=len(available))
