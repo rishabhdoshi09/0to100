@@ -58,8 +58,8 @@ TERMINAL = {"UDAPI100011": "NOT_SERVED", "UDAPI100060": "NOT_FOUND", "HTTP_404":
 
 # (variant id, kind, params, cadence days)
 VARIANTS: tuple[tuple[str, str, dict, int], ...] = (
-    ("is_q", "income-statement", {"time_period": "quarterly", "fs": "true"}, 7),
-    ("is_y", "income-statement", {"time_period": "yearly"}, 30),
+    ("is_q", "income-statement", {"time_period": "quarterly"}, 7),
+    ("is_y", "income-statement", {"time_period": "yearly", "fs": "true"}, 30),
     ("bs", "balance-sheet", {"fs": "true"}, 30),
     ("cf", "cash-flow", {}, 30),
     ("ratios", "key-ratios", {}, 7),
@@ -67,6 +67,9 @@ VARIANTS: tuple[tuple[str, str, dict, int], ...] = (
     ("ca", "corporate-actions", {}, 7),
 )
 TERMINAL_RECHECK_DAYS = 90
+# Measured 25 Dec 2026: a consolidated statement can come back with empty histories while the standalone one is
+# served (19 of 50 pilot names), and the full_statement lines (EPS) of a *quarterly* request are ANNUAL periods.
+STATEMENT_VARIANTS = frozenset({"is_q", "is_y", "bs", "cf"})
 
 # Probed 25 Dec 2026 (one request each, RELIANCE): not served to the Analytics Token without further parameters.
 NOT_SERVED_KINDS = {
@@ -79,6 +82,7 @@ FIELDS: dict[str, str] = {
     "revenue_q": "quarterly", "operating_profit_q": "quarterly", "net_profit_q": "quarterly",
     "eps_basic_q": "quarterly", "eps_diluted_q": "quarterly", "operating_margin_q": "quarterly",
     "net_margin_q": "quarterly",
+    "eps_basic_y": "annual", "eps_diluted_y": "annual", "operating_margin_y": "annual", "net_margin_y": "annual",
     "revenue_y": "annual", "operating_profit_y": "annual", "net_profit_y": "annual",
     "operating_cash_flow_y": "annual", "investing_cash_flow_y": "annual", "financing_cash_flow_y": "annual",
     "total_assets": "balance_sheet", "total_liabilities": "balance_sheet", "current_liabilities": "balance_sheet",
@@ -157,6 +161,15 @@ def _latest(history: Any) -> tuple[str | None, Any]:
     return (best["period"], best.get("value")) if best else (None, None)
 
 
+def _cadence(history: Any) -> str | None:
+    """'_q' or '_y' from the spacing of the period labels themselves (never from what was requested)."""
+    ends = sorted({period_end(h.get("period")) for h in history or [] if isinstance(h, dict)} - {None}, reverse=True)
+    if len(ends) < 2:
+        return None
+    gap = (datetime.fromisoformat(ends[0]) - datetime.fromisoformat(ends[1])).days
+    return "_q" if 80 <= gap <= 100 else "_y" if 350 <= gap <= 380 else None
+
+
 def _rec(value, *, period, units, prov: Mapping, identity: Mapping, statement_type=None, publication_date=None,
          clock_source=None, derived_from=None, extra=None) -> dict:
     out = {"value": value, "period": period, "period_end": period_end(period) if period else None,
@@ -179,10 +192,11 @@ def normalise(variant: str, data: Any, prov: Mapping, identity: Mapping) -> dict
     out: dict[str, dict] = {}
     if variant in ("is_q", "is_y") and isinstance(data, dict):
         units, st = data.get("units_in"), data.get("type")
-        suffix = "_q" if variant == "is_q" else "_y"
+        asked = "_q" if variant == "is_q" else "_y"
         for item in data.get("income_statement") or []:
             if isinstance(item, dict) and item.get("category") in ("revenue", "operating_profit", "net_profit"):
                 p, v = _latest(item.get("history"))
+                suffix = _cadence(item.get("history")) or asked
                 if p is not None and num(v) is not None:
                     out[item["category"] + suffix] = _rec(num(v), period=p, units=units, prov=prov,
                                                           identity=identity, statement_type=st)
@@ -191,18 +205,20 @@ def normalise(variant: str, data: Any, prov: Mapping, identity: Mapping) -> dict
             key = {"eps - basic": "eps_basic", "eps - diluted": "eps_diluted"}.get(name)
             if key:
                 p, v = _latest(item.get("history"))
-                if p is not None and num(v) is not None:
+                suffix = _cadence(item.get("history"))           # quarterly requests carry ANNUAL fs lines
+                if suffix is None and p is not None and variant == "is_y":
+                    suffix = "_y"
+                if p is not None and num(v) is not None and suffix:
                     out[key + suffix] = _rec(num(v), period=p, units="INR per share", prov=prov, identity=identity,
                                              statement_type=st)
-        rev = out.get("revenue" + suffix)
-        for src, dst in (("operating_profit", "operating_margin"), ("net_profit", "net_margin")):
-            r = out.get(src + suffix)
-            if rev and r and rev["period"] == r["period"] and rev["value"]:
-                out[dst + suffix] = _rec(round(100.0 * r["value"] / rev["value"], 4), period=r["period"], units="%",
-                                         prov=prov, identity=identity, statement_type=st,
-                                         derived_from=(src + suffix, "revenue" + suffix))
-        if variant == "is_y":
-            out = {k: v for k, v in out.items() if k in FIELDS}
+        for suffix in ("_q", "_y"):
+            rev = out.get("revenue" + suffix)
+            for src, dst in (("operating_profit", "operating_margin"), ("net_profit", "net_margin")):
+                r = out.get(src + suffix)
+                if rev and r and rev["period"] == r["period"] and rev["value"]:
+                    out[dst + suffix] = _rec(round(100.0 * r["value"] / rev["value"], 4), period=r["period"],
+                                             units="%", prov=prov, identity=identity, statement_type=st,
+                                             derived_from=(src + suffix, "revenue" + suffix))
     elif variant == "cf" and isinstance(data, dict):
         for item in data.get("cash_flow") or []:
             cat = (item or {}).get("category")
@@ -273,7 +289,7 @@ def normalise(variant: str, data: Any, prov: Mapping, identity: Mapping) -> dict
                                                "events": events, "parse_issues": issues,
                                                "period_note": "events listed by the provider; no history window "
                                                               "stated"})
-    return out
+    return {k: v for k, v in out.items() if k in FIELDS}
 
 
 def normalise_pledge(js: Mapping, identity: Mapping, endpoint: str, retrieved_at: str, sha: str) -> dict[str, dict]:
@@ -346,7 +362,8 @@ def due_variants(rec: dict | None, now: datetime) -> list[tuple[str, str, dict]]
         if v and v.get("retrieved_at"):
             age = now - datetime.fromisoformat(v["retrieved_at"])
             status = v.get("status")
-            if status in ("OK", "EMPTY") and age < timedelta(days=days):
+            retry_standalone = (status == "EMPTY" and vid in STATEMENT_VARIANTS and not v.get("standalone_tried"))
+            if status in ("OK", "EMPTY") and age < timedelta(days=days) and not retry_standalone:
                 continue
             if status in ("NOT_SERVED", "NOT_FOUND") and age < timedelta(days=TERMINAL_RECHECK_DAYS):
                 continue
@@ -431,43 +448,67 @@ def collect(store: Store, client, members: Sequence[Mapping], *, budget: int, no
         todo = due_variants(rec, now or utcnow())
         changed = False
         for vid, kind, params in todo:
-            if rep["requests"] >= budget:
-                break
-            rep["requests"] += 1
-            t = (now or utcnow()).isoformat()
-            try:
-                r = client.fundamentals(m["isin"], kind, **params)
-            except U.UpstoxRefused as exc:
-                rep["stopped"] = f"refused: {type(exc).__name__}"
-                break
-            except U.UpstoxError as exc:
-                code = exc.code or "ERROR"
-                status = TERMINAL.get(code, "ERROR")
-                rep["status"][f"{vid}:{code}"] = rep["status"].get(f"{vid}:{code}", 0) + 1
-                rec["variants"][vid] = {"kind": kind, "params": params, "retrieved_at": t, "status": status,
-                                        "code": code, "http_status": exc.status}
-                changed = True
-                transport = transport + 1 if code == "TRANSPORT" else 0
-                if code in STOP_CODES or transport >= max_transport_errors:
-                    rep["stopped"] = code
+            prior = rec["variants"].get(vid) or {}
+            tries = [dict(params)]
+            if vid in STATEMENT_VARIANTS:
+                standalone = dict(params, type="standalone")
+                tries = [standalone, dict(params)] if prior.get("statement_type_used") == "standalone" else \
+                    [dict(params), standalone]
+            outcome = None                     # the first try that gave fields
+            last, made = None, []
+            for p in tries:
+                if rep["requests"] >= budget or rep["stopped"]:
                     break
-                continue
-            transport = 0
-            prov = dict(r.provenance or {})
-            empty = r.data in (None, [], {}) or (isinstance(r.data, dict) and not any(r.data.values()))
-            sha = store.put_raw({"provenance": prov, "data": r.data})
-            fields = {} if empty else normalise(vid, r.data, prov, identity)
-            for k in [k for k, v in rec["fields"].items() if v.get("variant") == vid]:
-                del rec["fields"][k]                                  # replaced as a set: no stale leftovers
-            for k, v in fields.items():
-                v["variant"] = vid
-                rec["fields"][k] = v
-            status = "EMPTY" if empty else "OK"
-            rec["variants"][vid] = {"kind": kind, "params": params, "status": status, "raw_sha256": sha,
-                                    "retrieved_at": prov.get("completed_at") or t, "n_fields": len(fields),
-                                    "pit_status": "CURRENT_REVISED_UNDATED"}
-            rep["status"][f"{vid}:{status}"] = rep["status"].get(f"{vid}:{status}", 0) + 1
+                rep["requests"] += 1
+                made.append(p.get("type", "default"))
+                t = (now or utcnow()).isoformat()
+                try:
+                    r = client.fundamentals(m["isin"], kind, **p)
+                except U.UpstoxRefused as exc:
+                    rep["stopped"] = f"refused: {type(exc).__name__}"
+                    break
+                except U.UpstoxError as exc:
+                    code = exc.code or "ERROR"
+                    rep["status"][f"{vid}:{code}"] = rep["status"].get(f"{vid}:{code}", 0) + 1
+                    transport = transport + 1 if code == "TRANSPORT" else 0
+                    if code in STOP_CODES or transport >= max_transport_errors:
+                        rep["stopped"] = code
+                    if last is None:
+                        last = ("ERR", p, code, exc.status, t)
+                    break                              # fall back to standalone only on an EMPTY answer
+                transport = 0
+                prov = dict(r.provenance or {})
+                sha = store.put_raw({"provenance": prov, "data": r.data})
+                empty = r.data in (None, [], {}) or (isinstance(r.data, dict) and not any(r.data.values()))
+                fields = {} if empty else normalise(vid, r.data, prov, identity)
+                last = ("OK", p, sha, prov, fields, t)
+                if fields:
+                    outcome = last
+                    break
+            if last is None:
+                break                                             # budget or stop before any request
+            got = outcome or last
+            if got[0] == "ERR":
+                _, p, code, http, t = got
+                rec["variants"][vid] = {"kind": kind, "params": p, "retrieved_at": t,
+                                        "status": TERMINAL.get(code, "ERROR"), "code": code, "http_status": http}
+            else:
+                _, p, sha, prov, fields, t = got
+                for k in [k for k, v in rec["fields"].items() if v.get("variant") == vid]:
+                    del rec["fields"][k]                          # replaced as a set: no stale leftovers
+                for k, v in fields.items():
+                    v["variant"] = vid
+                    rec["fields"][k] = v
+                status = "OK" if fields else "EMPTY"
+                rec["variants"][vid] = {"kind": kind, "params": p, "status": status, "raw_sha256": sha,
+                                        "retrieved_at": prov.get("completed_at") or t, "n_fields": len(fields),
+                                        "pit_status": "CURRENT_REVISED_UNDATED",
+                                        "statement_type_used": p.get("type", "default"),
+                                        "standalone_tried": "standalone" in made}
+                rep["status"][f"{vid}:{status}"] = rep["status"].get(f"{vid}:{status}", 0) + 1
             changed = True
+            if rep["stopped"]:
+                break
         if pledge is not None and not rep["stopped"]:
             pv = rec["variants"].get("pledge")
             fresh = pv and pv.get("retrieved_at") and (now or utcnow()) - datetime.fromisoformat(
@@ -495,6 +536,32 @@ def collect(store: Store, client, members: Sequence[Mapping], *, budget: int, no
             rep["companies_touched"] += 1
     rep["finished_at"] = utcnow().isoformat()
     return rep
+
+
+def renormalise(store: Store) -> dict:
+    """Recompute every field from the stored raw responses (no request): used after a normaliser fix."""
+    n = changed = 0
+    for rec in store.iter_companies():
+        n += 1
+        identity = {"isin": rec["isin"], "symbol": rec.get("symbol")}
+        before = json.dumps(rec, sort_keys=True)
+        for vid, v in (rec.get("variants") or {}).items():
+            if not v.get("raw_sha256"):
+                continue
+            raw = json.loads(gzip.decompress((store.root / "raw" / f"{v['raw_sha256']}.json.gz").read_bytes()))
+            data = raw.get("data")
+            empty = data in (None, [], {}) or (isinstance(data, dict) and not any(data.values()))
+            fields = {} if empty else normalise(vid, data, raw.get("provenance") or {}, identity)
+            for k in [k for k, f in rec["fields"].items() if f.get("variant") == vid]:
+                del rec["fields"][k]
+            for k, f in fields.items():
+                f["variant"] = vid
+                rec["fields"][k] = f
+            v.update(status="OK" if fields else "EMPTY", n_fields=len(fields))
+        if json.dumps(rec, sort_keys=True) != before:
+            store.save(rec)
+            changed += 1
+    return {"companies": n, "rewritten": changed}
 
 
 def dalalos_pledge_fetcher(ledger_dir: Path = DALALOS_LEDGER, cap: int = DALALOS_LIFETIME_CAP):
@@ -628,7 +695,7 @@ def _universe(store: Store, client, args) -> dict:
 def main(argv=None) -> int:
     from data import upstox_client as U
     ap = argparse.ArgumentParser(prog="python -m research.sources.fundamentals_collector")
-    ap.add_argument("cmd", choices=("collect", "report"))
+    ap.add_argument("cmd", choices=("collect", "report", "renormalise"))
     ap.add_argument("--root", default=str(DEFAULT_ROOT))
     ap.add_argument("--universe", default=str(DEFAULT_UNIVERSE))
     ap.add_argument("--bhav-dir", default=str(DEFAULT_BHAV_DIR))
@@ -640,6 +707,9 @@ def main(argv=None) -> int:
     a = ap.parse_args(argv)
     store = Store(a.root)
     client = U.UpstoxClient(limiter=U.RateLimiter(share=UPSTOX_SHARE))
+    if a.cmd == "renormalise":
+        print(json.dumps(renormalise(store)))
+        return 0
     universe = _universe(store, client, a)
     if a.cmd == "collect":
         members = pilot_sample(universe["members"]) if a.pilot else ordered(universe["members"])
