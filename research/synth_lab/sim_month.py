@@ -45,6 +45,41 @@ def month_scenarios():
     ]
 
 
+def month_scenarios_v2():
+    """Acceptance set (26 Dec): the five regimes plus stress regimes with their events INSIDE the month."""
+    from research.synth_lab.market import Scenario
+    return month_scenarios() + [
+        Scenario("month_gaps", events=(("gaps", 0, 0.03),), note="large overnight gaps through stops and triggers"),
+        Scenario("month_illiquid", events=(("illiquid", 5, 0.02),), note="volume collapses in half the names from session 5"),
+        Scenario("month_false_breakouts", signal=((0, 0.0),), events=(("fakeout", 0, 0.06),),
+                 note="breakouts on volume that reverse; no planted signal"),
+        Scenario("month_crash", events=(("crash", 10, -0.09),), note="one-session 9% fall on session 10, then high volatility"),
+    ]
+
+
+SKILL_ARMS = ("benchmark", "adaptive", "lane", "equal_weight")
+
+
+def skill_metrics(rs: list[dict]) -> dict:
+    """Selection skill and confidence honesty from the pipeline's own per-slot R arms (no new assumptions).
+    selection_skill_r = lane R per slot - equal-weight R per slot (what choosing names added);
+    false_confidence = runs whose learner ends in TRUST although the market had no planted signal."""
+    import numpy as np
+    def arm(k):
+        xs = [r.get("r_per_slot", {}).get(k) for r in rs if r.get("classification") != "ENGINEERING_DEFECT"]
+        xs = [x for x in xs if x is not None]
+        return float(np.mean(xs)) if xs else None
+    a = {k: arm(k) for k in SKILL_ARMS}
+    skill = (a["lane"] - a["equal_weight"]) if a["lane"] is not None and a["equal_weight"] is not None else None
+    adapt = (a["adaptive"] - a["benchmark"]) if a["adaptive"] is not None and a["benchmark"] is not None else None
+    return {"r_per_slot": a, "selection_skill_r": skill, "adaptive_minus_fixed_r": adapt,
+            "trust_end_states": sum(1 for r in rs if str(r.get("final_state")) == "TRUST"),
+            "capital_entries_per_session": (float(np.mean([r.get("entries", 0) / max(1, r.get("sessions") or 1) for r in rs])) if rs else None)}
+
+
+NO_SIGNAL = {"month_random", "month_false_breakouts"}
+
+
 def classify(run: dict) -> str:
     if run.get("violations"):
         return "ENGINEERING_DEFECT"
@@ -83,7 +118,10 @@ def summarize(runs: list[dict]) -> dict:
             "win_rate": (float(np.mean([x > 0 for x in rr])) if rr else None),
             "entries_mean": float(np.mean([r["entries"] for r in rs])),
             "final_states": sorted({str(r["final_state"]) for r in rs}),
+            **skill_metrics(rs),
         }
+        if name in NO_SIGNAL:
+            by[name]["false_confidence_runs"] = by[name]["trust_end_states"]
     return by
 
 
@@ -94,13 +132,15 @@ def main() -> int:
     ap.add_argument("--sessions", type=int, default=MONTH_SESSIONS)
     ap.add_argument("--scenarios", default="")
     ap.add_argument("--out", required=True)
+    ap.add_argument("--set", choices=("v1", "v2"), default="v1", help="v1 = registered month set; v2 = acceptance set")
     a = ap.parse_args()
     os.environ.setdefault("QT_RUNTIME_ROOT", tempfile.mkdtemp(prefix="qt_simmonth_rt_"))
     from data import egress_guard
     egress_guard.install()
     from research.synth_lab.pipeline import EVIDENCE, run_one
     want = {s for s in a.scenarios.split(",") if s}
-    scen = [s for s in month_scenarios() if not want or s.name in want]
+    pool = month_scenarios_v2() if a.set == "v2" else month_scenarios()
+    scen = [s for s in pool if not want or s.name in want]
     jobs = [(sc, seed, faulty, a.sessions, FAULTS_MONTH) for sc in scen for seed in range(1, a.seeds + 1)
             for faulty in (False, True)]
     with ProcessPoolExecutor(max_workers=a.workers) as ex:
@@ -109,7 +149,7 @@ def main() -> int:
     eng = sum(1 for r in runs if r["classification"] == "ENGINEERING_DEFECT")
     report = {"evidence_class": EVIDENCE, "run_utc": datetime.now(timezone.utc).isoformat(),
               "what_ran": "production scanner, adaptive service, concentration gate and paper book; one month per regime",
-              "config": {"seeds": a.seeds, "sessions": a.sessions, "fault_sessions": FAULTS_MONTH,
+              "config": {"set": a.set, "seeds": a.seeds, "sessions": a.sessions, "fault_sessions": FAULTS_MONTH,
                          "flat_band_pct": FLAT_BAND_PCT},
               "runs": len(runs), "engineering_defect_runs": eng,
               "economic_loss_runs": sum(1 for r in runs if r["classification"] == "ECONOMIC_LOSS"),
@@ -118,6 +158,8 @@ def main() -> int:
                                                    "month_result_pct", "paper_pnl_pct", "unrealized_pnl_pct",
                                                    "costs_pct", "entries", "closed_trades", "max_drawdown_pct",
                                                    "exit_reasons", "final_state", "violations")} for r in runs],
+              "not_measured": "missed winners / avoided losers and probability calibration need per-candidate outcomes the "
+                              "pipeline does not emit; capital utilisation is approximated by entries per session",
               "limits": "Daily bars; one month cannot show skill; the learner barely settles inside a month (10-session "
                         "labels), so the fixed rule orders most lanes. Synthetic P&L says nothing about real markets."}
     out = Path(a.out)
