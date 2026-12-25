@@ -40,3 +40,21 @@ def test_summary_separates_defect_runs_from_trade_statistics():
     by = SM.summarize(runs)["a"]
     assert by["classes"] == {"ENGINEERING_DEFECT": 1, "ECONOMIC_LOSS": 1}
     assert by["closed_trades"] == 1 and by["mean_r"] == -1.0      # the defect run's trades are excluded
+
+
+def test_v2_acceptance_set_extends_v1_with_in_month_stress_events():
+    v1 = {s.name for s in SM.month_scenarios()}
+    v2 = SM.month_scenarios_v2()
+    assert v1 <= {s.name for s in v2} and len(v2) == len(v1) + 4
+    for s in v2:
+        assert all(at < SM.MONTH_SESSIONS for _k, at, _p in s.events)
+
+
+def test_skill_metrics_use_only_non_defect_runs_and_flag_false_confidence():
+    good = _run(r_per_slot={"benchmark": 0.1, "adaptive": 0.2, "lane": 0.3, "equal_weight": 0.1}, final_state="TRUST", sessions=22, entries=11)
+    bad = _run(violations=["x"], r_per_slot={"benchmark": 9, "adaptive": 9, "lane": 9, "equal_weight": 0}, sessions=22, entries=0)
+    m = SM.skill_metrics([dict(good, classification=SM.classify(good)), dict(bad, classification=SM.classify(bad))])
+    assert abs(m["selection_skill_r"] - 0.2) < 1e-12 and abs(m["adaptive_minus_fixed_r"] - 0.1) < 1e-12
+    assert m["trust_end_states"] == 1
+    by = SM.summarize([dict(good, scenario="month_random")])
+    assert by["month_random"]["false_confidence_runs"] == 1
