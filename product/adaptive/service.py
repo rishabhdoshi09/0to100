@@ -692,11 +692,13 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
 
     def _official_held(x) -> bool:                   # official on disk AND this store holds its rows (review A-M1)
         return x.isoformat() in off and not (callable(holds_vendor) and holds_vendor(x))
-    if not covered:                                  # no verified year: official archives only (each file proves a session)
-        cal = [x for x in official if _official_held(_date.fromisoformat(x))]
-        return cal, set(), {"reason": "EXCHANGE_CALENDAR_UNAVAILABLE", "calendar_end": cal[-1] if cal else None,
-                            "pending_tail": 0, "unconfirmed_interior": [], "awaiting_repair": [],
-                            "first_uncovered_year": None, "official_only": True}
+    if not covered:
+        # No verified year (e.g. a holiday amendment broke the digest): STALL. Review R4-M1: an "official files only"
+        # calendar drops vendor-served and not-yet-re-merged sessions, so windows silently stretch. Waiting is safe;
+        # settle_log keeps every cohort pending until a verified calendar returns.
+        return [], set(), {"reason": "EXCHANGE_CALENDAR_UNAVAILABLE: no VERIFIED_COMPLETE calendar year",
+                           "calendar_end": None, "pending_tail": 0, "unconfirmed_interior": [], "awaiting_repair": [],
+                           "first_uncovered_year": None, "stalled": True}
     first_cov = min(covered)
     # Years before the first verified year: the official archives themselves are the sessions (each file proves one).
     prefix = [_date.fromisoformat(x) for x in official if _date.fromisoformat(x).year < first_cov]
