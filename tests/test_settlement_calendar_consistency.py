@@ -88,3 +88,13 @@ def test_unverified_year_stays_pending():
     cal, _, diag = settlement_calendar(Store(official), today=date(2027, 1, 15), level=lambda d: "VENDOR_FINAL")
     assert diag["first_uncovered_year"] == 2027 and cal[-1] <= "2026-12-31"
     assert window_sessions(cal, "2026-12-24") is None                # needs January 2027 sessions
+
+
+def test_archives_starting_years_before_the_verified_year_do_not_empty_the_calendar():
+    """Production archives start in 2019 while only 2026 is verified: the calendar must not be empty (25 Dec bug)."""
+    early = ["2019-01-01", "2019-01-02", "2025-12-30", "2025-12-31"]
+    official = early + sessions("2026-01-01", "2026-12-24")
+    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 24), level=lambda d: "MISSING")
+    assert cal[:4] == early and cal[-1] == "2026-12-24" and not unconfirmed
+    assert window_sessions(cal, "2026-12-08") == sessions("2026-12-09", "2026-12-22")[:10]
+    assert window_sessions(cal, "2025-12-30") == ["2025-12-31"] + sessions("2026-01-01", "2026-01-20")[:9]
