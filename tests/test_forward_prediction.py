@@ -76,3 +76,14 @@ def test_invalid_probabilities_are_never_recorded_as_probabilities():
         a = prediction_snapshot({"trade_quality": {"win_probability": ok,
                                                    "win_probability_source": "ACTIVE_FORWARD_PROVEN_MODEL"}})
         assert a["calibrated_model"]["p"] == ok
+
+
+def test_misordered_probability_intervals_are_rejected_not_attached():
+    """Simulation package rec. 3: interval ordering is checked before anything is recorded."""
+    from product.forward_evidence import prediction_snapshot
+    bad = prediction_snapshot({"win_probability": {"p_win": 0.5, "low_80": 0.7, "high_80": 0.6},
+                               "trade_quality": {"win_probability": 0.4, "win_probability_lower_95": 0.6}})
+    assert bad["card"]["low_80"] is None and bad["card"]["high_80"] is None and bad["card"]["p"] == 0.5
+    assert bad["thesis"]["lower_95"] is None and set(bad["rejected_invalid_probability"]) >= {"card_interval", "thesis_interval"}
+    ok = prediction_snapshot({"win_probability": {"p_win": 0.5, "low_80": 0.4, "high_80": 0.6}})
+    assert ok["card"]["low_80"] == 0.4 and "rejected_invalid_probability" not in ok

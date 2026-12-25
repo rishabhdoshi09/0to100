@@ -328,6 +328,17 @@ def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> di
     }
     rejected = {k: repr(v)[:20] for k, v in (("card", wp.get("p_win")), ("thesis", tq.get("win_probability")))
                 if v is not None and _prob(v) is None}
+    # Interval ordering (simulation package rec. 3): bounds that do not bracket the point estimate are not attached.
+    c = snap["card"]
+    if (c["low_80"] is not None or c["high_80"] is not None) and not (
+            c["low_80"] is not None and c["high_80"] is not None and c["low_80"] <= c["high_80"]
+            and (c["p"] is None or c["low_80"] <= c["p"] <= c["high_80"])):
+        rejected["card_interval"] = f"{c['low_80']!r}..{c['high_80']!r} p={c['p']!r}"[:40]
+        c["low_80"] = c["high_80"] = None
+    t = snap["thesis"]
+    if t["lower_95"] is not None and t["p"] is not None and t["lower_95"] > t["p"]:
+        rejected["thesis_interval"] = f"lower_95={t['lower_95']!r} > p={t['p']!r}"[:40]
+        t["lower_95"] = None
     if rejected:
         snap["rejected_invalid_probability"] = rejected          # never silently dropped, never recorded as a probability
     snap["available"] = bool(snap["card"]["available"] or snap["thesis"]["available"])
