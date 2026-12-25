@@ -206,6 +206,20 @@ def settle_plan(plan: Sequence[float], bars: Mapping[str, Sequence[float]] | Non
             "bars": len(bars["close"]), "status": VALID_FILL}
 
 
+def label_contract_id(stop_mult: float = 1.0, breakeven: bool = True) -> str:
+    """Which trade contract produced a label (product.trade_contract). The learner's labels are the
+    RULEBOOK_COUNTERFACTUAL_10D contract: a buy-stop resting ten sessions, held to the tenth session after the
+    signal; NOT the paper execution contract. Variants (registered lead stop multiple / no trail) are tagged as
+    such so they are never pooled with the base contract. (settle_plan's output is pinned and unchanged; readers that
+    pool labels compare this id.)"""
+    from product.trade_contract import RULEBOOK_COUNTERFACTUAL_10D as C
+    if float(stop_mult) == 1.0 and breakeven:
+        return C.contract_id
+    return C.derive(name="RULEBOOK_COUNTERFACTUAL_10D_VARIANT",
+                    breakeven_trigger_pct=C.breakeven_trigger_pct if breakeven else None,
+                    note=f"stop_mult={float(stop_mult)}").contract_id
+
+
 def window_sessions(calendar: Sequence[str], session: str, n: int = HORIZON) -> list[str] | None:
     """The exact ``n`` exchange sessions after ``session`` (None until all of them have happened)."""
     days = sorted({str(d)[:10] for d in calendar})

@@ -966,13 +966,23 @@ def evaluate_candidate(
     # happened (the backtest and forward tracker both require the high to
     # reach entry). Wait for a later cycle in which price has crossed it.
     last = _f(row.get("cmp") or row.get("price"))
-    if row.get("lane") == EXPLORATION and (last is None or not 0 < last < float("inf")):
+    # TradeContract PAPER_PRODUCTION_EOD (25 Dec): every lane fills only at a price the market offers, inside
+    # [entry, entry * (1 + ENTRY_FILL_TOLERANCE)]. Without a usable price there is no fill to record, and a
+    # market already above the band would have been an entry at the card price the market no longer offered.
+    if last is None or not 0 < last < float("inf"):
         return AutopilotDecision(symbol, WAIT, WAIT_FOR_ENTRY, "no usable market price for paper entry", row)
-    if last is not None and last > 0 and entry > last * (1.0 + ENTRY_FILL_TOLERANCE):
+    if entry > last * (1.0 + ENTRY_FILL_TOLERANCE):
         return AutopilotDecision(
             symbol, WAIT, WAIT_FOR_ENTRY,
             f"entry {entry:.2f} not traded yet (last {last:.2f}); buy-stop pending", row,
         )
+    if last > entry * (1.0 + ENTRY_FILL_TOLERANCE):
+        return AutopilotDecision(
+            symbol, WAIT, ENTRY_TOO_EXTENDED,
+            f"market {last:.2f} above the entry band {entry:.2f}..{entry * (1.0 + ENTRY_FILL_TOLERANCE):.2f};"
+            " no fill at the card entry", row,
+        )
+    fill_px = max(entry, last)   # the executable price (see executable_entry): sizing and the fill use it
 
     vol = _f(row.get("volume_ratio"))
     if vol is not None and vol < MIN_VOLUME_RATIO:
@@ -1073,7 +1083,7 @@ def evaluate_candidate(
                 risk_capital() if callable(risk_capital)
                 else getattr(book, "capital", 0.0) or 0.0
             ),
-            entry=entry,
+            entry=fill_px,
             stop=stop,
             requested_risk_pct=_risk_pct_for(card),
             max_risk_fraction=risk_fraction,
@@ -1323,6 +1333,19 @@ def _freeze_taken_decision(
 
 
 
+def executable_entry(card: dict) -> float:
+    """The paper fill price: max(card entry, last traded price) — a buy-stop fills at the trigger or worse, never
+    better than the market offered (TradeContract PAPER_PRODUCTION_EOD). decide() already refused a price outside
+    the band, so this is at most ENTRY_FILL_TOLERANCE above the entry."""
+    entry = _f(card.get("entry")) or _f(card.get("entry_price"))
+    last = _f(card.get("cmp")) or _f(card.get("price"))
+    if entry is None or entry <= 0:
+        return float(last or 0.0)
+    if last is not None and 0 < last < float("inf") and last <= entry * (1.0 + ENTRY_FILL_TOLERANCE):
+        return float(max(entry, last))
+    return float(entry)
+
+
 def _intent_for(decision: AutopilotDecision, *, as_of: str, snapshot_id: str):
     from research.intelligence.schemas import TradeIntent
     ident = _identity()
@@ -1339,7 +1362,7 @@ def _intent_for(decision: AutopilotDecision, *, as_of: str, snapshot_id: str):
         event_ts=as_of,
         cycle_id=f"reco:{as_of}",
         symbol=decision.symbol,
-        intended_entry=float(_f(card.get("entry")) or _f(card.get("cmp")) or 0.0),
+        intended_entry=executable_entry(card),
         intended_risk_pct=_risk_pct_for(card),
         stop_price=float(_f(card.get("stop")) or 0.0),
         target_price=float(_f(card.get("target")) or 0.0),
