@@ -19,7 +19,7 @@ def _table(planted: bool, seed: int = 0):
         for i in range(20):
             mom = rng.random()
             y = rng.normal(-0.05, 0.6) + (0.35 if planted and mom > 2 / 3 else 0.0)
-            rows.append({"session": s, "symbol": f"S{i}", "y": y, "mom20_t": "HIGH" if mom > 2 / 3 else "MID" if mom > 1 / 3 else "LOW",
+            rows.append({"session": s, "symbol": f"S{i}", "y": y, "label_end": str((d + pd.offsets.BDay(10)).date()), "mom20_t": "HIGH" if mom > 2 / 3 else "MID" if mom > 1 / 3 else "LOW",
                          "state": "RESEARCH ONLY", "rank_bucket": "R1_5" if i < 5 else "R6_10" if i < 10 else "R11_20",
                          "market_trend": "UP" if rng.random() > 0.5 else "DOWN", "market_vol": "LOW"})
     return pd.DataFrame(rows)
@@ -33,7 +33,7 @@ def test_a_planted_conditional_effect_is_discovered_and_validated_once(tmp_path)
     assert all(l["direction"] == "SELECT" or l["conditions"] != [["mom20_t", "HIGH"]] for l in out["leads"])
     again = DD.daily_run(tmp_path, t, budget=500)
     assert again["evaluated_today"] == 0 and again["validated_total"] == out["validated_total"]   # nothing re-tested
-    vals = [json.loads(x) for x in (tmp_path / "validations.jsonl").read_text().splitlines()]
+    vals = [json.loads(x) for x in (tmp_path / DD.VALIDATIONS).read_text().splitlines()]
     assert len({v["fingerprint"] for v in vals}) == len(vals)                                       # validation used once
 
 
@@ -48,7 +48,7 @@ def test_noise_yields_no_lead_and_the_budget_bounds_each_run(tmp_path):
 
 
 def test_outcome_is_unknown_for_incomplete_windows_and_zero_for_a_valid_no_fill():
-    idx = pd.bdate_range("2025-01-01", periods=11)
+    idx = pd.bdate_range("2025-01-01", periods=10)                                 # exactly the ten window sessions
     fwd = pd.DataFrame({"open": 100.0, "high": 101.0, "low": 99.0, "close": 100.5}, index=idx)
     assert DD.buy_stop_outcome(fwd, 105.0, 95.0, 120.0) == 0.0                     # never reached the entry
     assert np.isnan(DD.buy_stop_outcome(fwd.iloc[:5], 105.0, 95.0, 120.0))         # window not complete
