@@ -331,6 +331,8 @@ def _fetch_nse_equity_list() -> dict:
     import io
     import requests
     import pandas as pd
+    from data.source_permissions import require
+    require(url)                      # defence in depth: raises SourcePermissionBlocked when refused
     resp = requests.get(url, headers=headers, timeout=15)
     resp.raise_for_status()
     df = pd.read_csv(io.StringIO(resp.text), dtype=str)
