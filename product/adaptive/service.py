@@ -691,16 +691,22 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     from core.market_clock import today_ist
     end = today or today_ist()
     off = set(official)
-    sessions, uncovered = [], None
-    d = _date.fromisoformat(official[0])
+    if not covered:
+        return [], set(), {"reason": "EXCHANGE_CALENDAR_UNAVAILABLE"}
+    first_cov = min(covered)
+    # Years before the first verified year: the official archives themselves are the sessions (each file proves one).
+    prefix = [_date.fromisoformat(x) for x in official if _date.fromisoformat(x).year < first_cov]
+    sessions, uncovered = list(prefix), None
+    d = max(_date(first_cov, 1, 1), _date.fromisoformat(official[0]))
     while d <= end:
-        if d.year not in covered:
+        if d.year not in covered:                                      # an unverified year after the verified span
             uncovered = d.year
             break
         if CAL.is_session(d, hol):
             sessions.append(d)
         d += _td(days=1)
-    confirmed = [x.isoformat() in off or level(x) in ("OFFICIAL", "VENDOR_FINAL") for x in sessions]
+    confirmed = [x.isoformat() in off or (x.year >= first_cov and level(x) in ("OFFICIAL", "VENDOR_FINAL"))
+                 for x in sessions]
     last = max((i for i, c in enumerate(confirmed) if c), default=-1)
     cal = [x.isoformat() for x in sessions[:last + 1]]
     unconfirmed = {x.isoformat() for x, c in zip(sessions[:last + 1], confirmed) if not c}
