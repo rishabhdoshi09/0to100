@@ -684,7 +684,7 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     hol = CAL.load_holidays()
     covered = CAL.covered_years(hol)
     if level is None:
-        level = _confirmed_vendor_level(logs)
+        level = _confirmed_vendor_level(logs, store=store)
     from core.market_clock import today_ist
     end = today or today_ist()
     off = set(official)
@@ -710,6 +710,8 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     # withholding it; only older unconfirmed sessions are treated as permanent gaps (bars withheld, never stretched).
     young = [i for i in range(max(0, last - REPAIR_HORIZON + 1), last + 1) if not confirmed[i]]
     end_i = (min(young) - 1) if young else last
+    while end_i >= 0 and not confirmed[end_i]:                       # never end the calendar on a withheld session
+        end_i -= 1
     cal = [x.isoformat() for x in sessions[:end_i + 1]]
     unconfirmed = {x.isoformat() for x, c in zip(sessions[:end_i + 1], confirmed[:end_i + 1]) if not c}
     return cal, unconfirmed, {"verified_sessions": len(sessions), "calendar_end": cal[-1] if cal else None,
@@ -718,10 +720,20 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
                               "first_uncovered_year": uncovered}
 
 
-REPAIR_HORIZON = 3
+def _repair_horizon() -> int:
+    """Grace = the vendor repair window + 1 (review N-M3: a session finalised on any repair retry must not have closed
+    its cohorts as NO_LEARNING first)."""
+    try:
+        from data.eod_failover import REPAIR_LOOKBACK_SESSIONS
+        return int(REPAIR_LOOKBACK_SESSIONS) + 1
+    except Exception:
+        return 11
 
 
-def _confirmed_vendor_level(logs=None):
+REPAIR_HORIZON = _repair_horizon()
+
+
+def _confirmed_vendor_level(logs=None, store=None):
     """Level function for settlement (review M1): a vendor session counts as VENDOR_FINAL only when failover is on AND the
     store has merged exactly the current final file (eod_failover.applied sha256 == file sha256, level VENDOR_FINAL).
     Otherwise the bars the settling process reads may be missing or still provisional, so the session is unconfirmed."""
@@ -737,9 +749,16 @@ def _confirmed_vendor_level(logs=None):
             return lv
         if lv != "VENDOR_FINAL" or not enabled:
             return "UNCONFIRMED" if lv == "VENDOR_FINAL" else lv
-        rec = held.get(d.isoformat()) or {}
         path = EF.vendor_day_file(lg, d)
-        ok = path is not None and rec.get("level") == "VENDOR_FINAL" and rec.get("sha256") == EF._csv_sha(path)
+        if path is None:
+            return "UNCONFIRMED"
+        current = EF._csv_sha(path)
+        mine = getattr(store, "vendor_merged_sha", None)
+        if callable(mine):                         # review N-M1: what THIS process's store merged, not applied.json
+            ok = mine(d) == current
+        else:                                      # no per-store record available: the shared record (weaker)
+            rec = held.get(d.isoformat()) or {}
+            ok = rec.get("level") == "VENDOR_FINAL" and rec.get("sha256") == current
         return "VENDOR_FINAL" if ok else "UNCONFIRMED"
     return level
 
@@ -756,6 +775,8 @@ def _record_settlement_status(base, out: Mapping[str, Any], diag: Mapping[str, A
     try:
         from core.atomic_io import atomic_write_text
         why = []
+        if diag.get("stalled"):
+            why.append("SETTLEMENT STALLED: " + str(out.get("reason") or out.get("error") or "no calendar"))
         if diag.get("first_uncovered_year"):
             why.append(f"cohorts needing {diag['first_uncovered_year']} sessions wait for a VERIFIED {diag['first_uncovered_year']} "
                        "NSE holiday calendar")
@@ -783,13 +804,20 @@ def on_close() -> dict:
         store = _store()
         cal, unconfirmed, diag = settlement_calendar(store)
         if not cal:
-            return {"settled": 0, "reason": diag.get("reason") or "NO_VERIFIED_CONFIRMED_SESSIONS", "calendar": diag}
+            out = {"settled": 0, "reason": diag.get("reason") or "NO_VERIFIED_CONFIRMED_SESSIONS"}
+            _record_settlement_status(Service().base, out, {**diag, "stalled": True})      # review N-M2: never silent
+            return {**out, "calendar": diag}
         svc = Service()
         out = svc.settle(history=lambda s: _withhold(store.get_ohlcv(s, tradable_only=False), unconfirmed), calendar=cal)
         _record_settlement_status(svc.base, out, diag)
         return {**out, "calendar": diag}
     except Exception as exc:
-        return {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        out = {"settled": 0, "error": f"{type(exc).__name__}: {exc}"[:200]}
+        try:
+            _record_settlement_status(Service().base, out, {"stalled": True})
+        except Exception:
+            pass
+        return out
 
 
 def lane_for(session: str) -> dict:
