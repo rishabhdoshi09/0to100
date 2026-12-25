@@ -6255,3 +6255,45 @@ def test_macro_news_missing_stale_or_duplicated_is_never_neutral():
     assert macro_pulse(dup)["themes"] == []                                           # one story cannot corroborate itself
     calm = _fresh_news([{"headline": "Reliance Q2 profit up 18%", "summary": "earnings"}])
     assert macro_pulse(calm)["mood"] == "NEUTRAL" and macro_pulse(calm)["available"] is True
+
+
+# ── TradeContract PAPER_PRODUCTION_EOD: paper fills only at a price the market offered (25 Dec 2026) ──────────────
+# Defect found by the trade-contract audit: the main autopilot lane opened a position at the CARD entry while the
+# market traded well above it (decision only refused entry > last; intent used card["entry"]). A fill the market
+# never offered makes every paper P&L optimistic by the gap.
+
+def _fill_band_cycle(card_over):
+    from research.auto_research.paper_book import PaperBook
+    from tests.test_paper_autopilot_money_path import _cycle, _eligible_card
+    book = PaperBook(capital=100_000)
+    out = _cycle(book, [_eligible_card(**card_over)])
+    return book, out
+
+
+def test_paper_fill_refused_when_market_ran_above_entry_band():
+    from product.paper_autopilot import ENTRY_TOO_EXTENDED
+    book, out = _fill_band_cycle({"entry": 100.0, "cmp": 103.0})
+    assert not book.open
+    assert out["waits"][0]["reason_code"] == ENTRY_TOO_EXTENDED
+
+
+def test_paper_fill_refused_without_a_market_price():
+    from product.paper_autopilot import WAIT_FOR_ENTRY
+    book, out = _fill_band_cycle({"entry": 100.0, "cmp": None})
+    assert not book.open
+    assert out["waits"][0]["reason_code"] == WAIT_FOR_ENTRY
+
+
+def test_paper_fill_inside_band_is_priced_at_the_market_not_the_card():
+    book, _out = _fill_band_cycle({"entry": 100.0, "cmp": 100.08})
+    assert len(book.open) == 1
+    pos = next(iter(book.open.values()))
+    entry = float(getattr(pos, "entry_price", None) or pos["entry_price"])
+    assert entry >= 100.08 - 1e-9          # never better than the last traded price (slippage may add more)
+
+
+def test_executable_entry_is_max_of_entry_and_last_inside_band():
+    from product.paper_autopilot import executable_entry
+    assert executable_entry({"entry": 100.0, "cmp": 100.05}) == pytest.approx(100.05)
+    assert executable_entry({"entry": 100.0, "cmp": 99.0}) == pytest.approx(100.0)
+    assert executable_entry({"entry": 100.0, "cmp": 105.0}) == pytest.approx(100.0)  # decide() refuses this case
