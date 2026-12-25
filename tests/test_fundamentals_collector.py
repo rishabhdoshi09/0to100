@@ -58,6 +58,8 @@ class Fake:
 
     def fundamentals(self, isin, kind, **params):
         key = f"{kind}:{params['time_period']}" if kind == "income-statement" else kind
+        if params.get("type"):
+            key += "@" + params["type"]
         self.calls.append((isin, key))
         if key in self.fail:
             code, status = self.fail[key]
@@ -235,3 +237,44 @@ def test_collector_never_fetches_outside_the_upstox_client():
     src = open(C.__file__).read()
     assert "import requests" not in src and "urlopen" not in src
     assert "from data import egress_guard" in src
+
+
+def test_eps_cadence_comes_from_the_period_labels_not_the_request():
+    q = _payloads()["income-statement:quarterly"]
+    q["full_statement"] = [{"particular": "EPS - Basic", "history": _hist(9.0, 8.0, periods=("Mar 2026", "Mar 2025"))}]
+    f = C.normalise("is_q", q, PROV, ID)
+    assert "eps_basic_q" not in f and f["eps_basic_y"]["value"] == 9.0 and f["eps_basic_y"]["period"] == "Mar 2026"
+    assert f["revenue_q"]["period"] == "Sep 2026"
+    y = C.normalise("is_y", {"type": "standalone", "units_in": "crore", "income_statement": [
+        {"category": "revenue", "history": _hist(70.0, 60.0, periods=("Mar 2026", "Mar 2025"))},
+        {"category": "net_profit", "history": _hist(7.0, 6.0, periods=("Mar 2026", "Mar 2025"))}]}, PROV, ID)
+    assert y["revenue_y"]["statement_type"] == "standalone" and y["net_margin_y"]["value"] == 10.0
+
+
+def test_empty_consolidated_statement_falls_back_to_standalone_and_remembers_it(tmp_path):
+    st = C.Store(tmp_path / "f")
+    fake = Fake()
+    empty = {"type": "consolidated", "units_in": "crore", "time_period": "quarterly",
+             "income_statement": [{"category": "revenue", "history": []}]}
+    fake.p["income-statement:quarterly@standalone"] = dict(fake.p["income-statement:quarterly"], type="standalone")
+    fake.p["income-statement:quarterly"] = empty
+    rep = C.collect(st, fake, _members(1), budget=100, now=NOW)
+    assert rep["requests"] == len(C.VARIANTS) + 1
+    rec = st.load("INE000A01011")
+    assert rec["fields"]["revenue_q"]["statement_type"] == "standalone"
+    assert rec["variants"]["is_q"]["statement_type_used"] == "standalone"
+    nxt = Fake()
+    nxt.p["income-statement:quarterly@standalone"] = fake.p["income-statement:quarterly@standalone"]
+    C.collect(st, nxt, _members(1), budget=100, now=NOW + timedelta(days=8))
+    assert ("INE000A01011", "income-statement:quarterly@standalone") in nxt.calls
+    assert ("INE000A01011", "income-statement:quarterly") not in nxt.calls      # remembered: one request
+
+
+def test_renormalise_rebuilds_fields_from_raw_without_requests(tmp_path):
+    st = C.Store(tmp_path / "f")
+    C.collect(st, Fake(), _members(1), budget=100, now=NOW)
+    rec = st.load("INE000A01011")
+    rec["fields"]["revenue_q"]["value"] = -1.0
+    st.save(rec)
+    assert C.renormalise(st) == {"companies": 1, "rewritten": 1}
+    assert st.load("INE000A01011")["fields"]["revenue_q"]["value"] == 200.0
