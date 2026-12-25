@@ -56,7 +56,9 @@ def _scan(store: dict):
 
 
 def run_one(args: tuple) -> dict:
-    scenario, seed, with_faults, sessions = args
+    scenario, seed, with_faults, sessions = args[:4]
+    schedule = args[4] if len(args) > 4 and args[4] else FAULTS        # sim_month passes a compressed schedule
+    scenario_name = getattr(scenario, "name", scenario)
     import logging
     logging.disable(logging.WARNING)
     import numpy as np
@@ -67,7 +69,7 @@ def run_one(args: tuple) -> dict:
     from research.synth_lab import market as M
 
     mk = M.make(scenario, seed, sessions=sessions)
-    base = Path(tempfile.mkdtemp(prefix=f"synth_{scenario}_{seed}_"))
+    base = Path(tempfile.mkdtemp(prefix=f"synth_{scenario_name}_{seed}_"))
     names = sorted(mk.frames)
     sector = {s: f"SECTOR{j % 10}" for j, s in enumerate(names)}
     indexed = {s: f.set_index("date") for s, f in mk.frames.items()}
@@ -88,7 +90,7 @@ def run_one(args: tuple) -> dict:
         i = mk.first_eval + e
         day = mk.days[i]
         session = str(day.date())
-        fault = FAULTS.get(e) if with_faults else None
+        fault = schedule.get(e) if with_faults else None
         cut = {s: f.iloc[: i + 1] for s, f in indexed.items()}
         hist = lambda s, cut=cut: cut.get(s)                                   # noqa: E731
         bars = {s: tuple(float(f[k].iloc[-1]) for k in ("open", "high", "low", "close")) for s, f in cut.items()}
@@ -244,7 +246,16 @@ def run_one(args: tuple) -> dict:
     curve = np.asarray(book.equity_curve, dtype=float)
     dd = float(((np.maximum.accumulate(curve) - curve) / np.maximum.accumulate(curve)).max()) if len(curve) > 1 else 0.0
     state = SV.Service(base).summary()
-    return {"scenario": scenario, "seed": seed, "faults_injected": with_faults, "unseen": mk.scenario.unseen, "note": mk.scenario.note,
+    marks = {}
+    for p in book.open.values():
+        op, hi, lo, cl = bars.get(p.symbol, (float("nan"),) * 4)
+        marks[p.symbol] = (cl - p.entry_price) * p.qty if math.isfinite(cl) else float("nan")
+    unrealized = float(sum(v for v in marks.values() if math.isfinite(v)))
+    costs = float(sum((t.exit_price - t.entry_price) * t.qty - t.pnl for t in closed))   # gross minus net
+    return {"scenario": scenario_name, "seed": seed,
+            "unrealized_pnl_pct": round(100.0 * unrealized / CAPITAL, 3), "costs_pct": round(100.0 * costs / CAPITAL, 4),
+            "closed_r": [round(float(t.realized_R), 4) for t in closed],
+            "exit_reasons": sorted({str(t.exit_reason) for t in closed}), "faults_injected": with_faults, "unseen": mk.scenario.unseen, "note": mk.scenario.note,
             "sessions": sessions, "frozen": len(frozen_sessions), "settled": int(fwd.get("sessions_settled") or 0),
             "entries": entries_total, "refused_by_limits": refused, "refusal_reasons": why, "closed_trades": len(closed), "open_at_end": len(book.open),
             "paper_pnl_pct": round(100.0 * float(book.realized_pnl) / CAPITAL, 3), "max_drawdown_pct": round(100.0 * dd, 3),
