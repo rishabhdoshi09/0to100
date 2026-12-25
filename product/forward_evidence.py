@@ -266,6 +266,15 @@ def _num(x: Any) -> float | None:
     return v if v == v and v not in (float("inf"), float("-inf")) else None
 
 
+def _prob(x: Any) -> float | None:
+    """A probability only if it is a finite real in [0, 1]; bools, percentages (70) and out-of-range values are rejected
+    (25 Dec 2026: an independent simulation showed -0.5, 1.1, 70 and True recorded as calibrated probabilities)."""
+    if isinstance(x, bool):
+        return None
+    v = _num(x)
+    return v if v is not None and 0.0 <= v <= 1.0 else None
+
+
 def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> dict[str, Any]:
     """The probabilities the desk SHOWED at decision time, recorded beside the frozen decision (18 Dec 2026).
 
@@ -284,10 +293,10 @@ def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> di
     src = {**card, **{k: v for k, v in row.items() if k != "card"}}
     wp = src.get("win_probability")
     wp = wp if isinstance(wp, Mapping) else ({"p_win": wp} if _num(wp) is not None else {})
-    card_p = _num(wp.get("p_win"))
+    card_p = _prob(wp.get("p_win"))
     tq = src.get("trade_quality") if isinstance(src.get("trade_quality"), Mapping) else (
         src.get("quality") if isinstance(src.get("quality"), Mapping) else {})
-    th_p = _num(tq.get("win_probability"))
+    th_p = _prob(tq.get("win_probability"))
     th_src = str(tq.get("win_probability_source") or "INSUFFICIENT_EVIDENCE")
     try:
         from product.win_probability import HISTORICAL_WEIGHT, LIVE_HALF_LIFE_DAYS, LIVE_WEIGHT, PRIOR_ALPHA, PRIOR_BETA
@@ -300,14 +309,14 @@ def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> di
         "recorded_at": now or _now(),
         "outcome_definition": "P(trade R > 0) under the evidence source's own exit rule",
         "card": {"available": card_p is not None, "p": card_p,
-                 "low_80": _num(wp.get("low_80")), "high_80": _num(wp.get("high_80")),
+                 "low_80": _prob(wp.get("low_80")), "high_80": _prob(wp.get("high_80")),
                  "effective_n": _num(wp.get("effective_n")), "label": wp.get("label"),
                  "sources": [{"source": x.get("source"), "n": _num(x.get("n"))} for x in (wp.get("sources") or [])
                              if isinstance(x, Mapping)],
                  "model_version": card_model,
                  "horizon": "pooled: each source's own exit rule (descriptive, not a calibrated forecast)"},
         "thesis": {"available": th_p is not None, "p": th_p, "source": th_src,
-                   "lower_95": _num(tq.get("win_probability_lower_95")),
+                   "lower_95": _prob(tq.get("win_probability_lower_95")),
                    "shrunk_expectancy_R": _num(tq.get("shrunk_expectancy_R")), "lower_95_R": _num(tq.get("lower_95_R")),
                    "effective_n": _num(tq.get("effective_n")),
                    "model_version": f"product.trading_thesis:{tq.get('thesis_hash') or src.get('thesis_hash') or 'unknown'}",
@@ -317,6 +326,10 @@ def prediction_snapshot(row: Mapping[str, Any], *, now: str | None = None) -> di
         "evidence_edge": {"edge_r": _num(src.get("edge_r")), "edge_lower_r": _num(src.get("edge_lower_r")),
                           "edge_source": src.get("edge_source")},
     }
+    rejected = {k: repr(v)[:20] for k, v in (("card", wp.get("p_win")), ("thesis", tq.get("win_probability")))
+                if v is not None and _prob(v) is None}
+    if rejected:
+        snap["rejected_invalid_probability"] = rejected          # never silently dropped, never recorded as a probability
     snap["available"] = bool(snap["card"]["available"] or snap["thesis"]["available"])
     snap["sha256"] = hashlib.sha256(_json.dumps(snap, sort_keys=True, default=str).encode()).hexdigest()
     return snap

@@ -688,8 +688,15 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
     from core.market_clock import today_ist
     end = today or today_ist()
     off = set(official)
-    if not covered:
-        return [], set(), {"reason": "EXCHANGE_CALENDAR_UNAVAILABLE"}
+    holds_vendor = getattr(store, "vendor_merged_sha", None)
+
+    def _official_held(x) -> bool:                   # official on disk AND this store holds its rows (review A-M1)
+        return x.isoformat() in off and not (callable(holds_vendor) and holds_vendor(x))
+    if not covered:                                  # no verified year: official archives only (each file proves a session)
+        cal = [x for x in official if _official_held(_date.fromisoformat(x))]
+        return cal, set(), {"reason": "EXCHANGE_CALENDAR_UNAVAILABLE", "calendar_end": cal[-1] if cal else None,
+                            "pending_tail": 0, "unconfirmed_interior": [], "awaiting_repair": [],
+                            "first_uncovered_year": None, "official_only": True}
     first_cov = min(covered)
     # Years before the first verified year: the official archives themselves are the sessions (each file proves one).
     prefix = [_date.fromisoformat(x) for x in official if _date.fromisoformat(x).year < first_cov]
@@ -702,7 +709,7 @@ def settlement_calendar(store, *, today=None, logs=None, level=None) -> tuple[li
         if CAL.is_session(d, hol):
             sessions.append(d)
         d += _td(days=1)
-    confirmed = [x.isoformat() in off or (x.year >= first_cov and level(x) in ("OFFICIAL", "VENDOR_FINAL"))
+    confirmed = [_official_held(x) or (x.year >= first_cov and level(x) in ("OFFICIAL", "VENDOR_FINAL"))
                  for x in sessions]
     last = max((i for i, c in enumerate(confirmed) if c), default=-1)
     # Repair grace (review M2): an unconfirmed session within REPAIR_HORIZON sessions of the last confirmed one may still
@@ -745,15 +752,15 @@ def _confirmed_vendor_level(logs=None, store=None):
 
     def level(d):
         lv = EF.session_level(lg, d)
-        if lv == "OFFICIAL":
-            return lv
+        mine = getattr(store, "vendor_merged_sha", None)
+        if lv == "OFFICIAL":                       # review A-M1: the store may still hold the earlier vendor rows
+            return "UNCONFIRMED" if (callable(mine) and mine(d)) else lv
         if lv != "VENDOR_FINAL" or not enabled:
             return "UNCONFIRMED" if lv == "VENDOR_FINAL" else lv
         path = EF.vendor_day_file(lg, d)
         if path is None:
             return "UNCONFIRMED"
         current = EF._csv_sha(path)
-        mine = getattr(store, "vendor_merged_sha", None)
         if callable(mine):                         # review N-M1: what THIS process's store merged, not applied.json
             ok = mine(d) == current
         else:                                      # no per-store record available: the shared record (weaker)
@@ -780,6 +787,9 @@ def _record_settlement_status(base, out: Mapping[str, Any], diag: Mapping[str, A
         if diag.get("first_uncovered_year"):
             why.append(f"cohorts needing {diag['first_uncovered_year']} sessions wait for a VERIFIED {diag['first_uncovered_year']} "
                        "NSE holiday calendar")
+        if diag.get("pending_tail") and not diag.get("awaiting_repair"):
+            why.append(f"{diag['pending_tail']} trailing session(s) not confirmed in this store yet (vendor final not merged "
+                       "or a vendor outage); settlement waits")
         if diag.get("awaiting_repair"):
             why.append(f"{len(diag['awaiting_repair'])} recent session(s) await price finalisation")
         if diag.get("unconfirmed_interior"):
