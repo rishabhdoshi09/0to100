@@ -58,7 +58,8 @@ def build_trade_plan(symbol: str, entry: float, stop: float, target: float | Non
                      capital: float, risk_pct: float = 0.01, regime_factor: float = 1.0,
                      sizer=None, portfolio_report=None, correlated_with=None,
                      effective_bets_before: int | None = None,
-                     effective_bets_after: int | None = None) -> TradePlan:
+                     effective_bets_after: int | None = None,
+                     last_price: float | None = None) -> TradePlan:
     """Compose a risk-first plan. `sizer` / `portfolio_report` are injected (default to the canonical
     functions) so this is deterministic in tests. `regime_factor` scales the risk budget (e.g. 0.5 in
     a weak tape). `correlated_with` is the list of ALREADY-OPEN symbols this candidate correlates with
@@ -69,6 +70,22 @@ def build_trade_plan(symbol: str, entry: float, stop: float, target: float | Non
     suggested_risk_pct = round(max(0.0, float(risk_pct) * float(regime_factor)), 6)
 
     per_share_risk = entry - stop
+    try:
+        last = float(last_price) if last_price not in (None, "") else None
+    except (TypeError, ValueError):
+        last = None
+    # A setup whose last price is already at/below its stop has hit its own
+    # invalidation (card_truth.SETUP_INVALIDATED): no size, no "Buy" wording.
+    if last is not None and last > 0 and per_share_risk > 0 and last <= stop:
+        return TradePlan(symbol=symbol, tradeable=False,
+                         reason="setup invalidated: last price is at or below the stop",
+                         entry=entry, stop=stop, target=target, qty=0, invested=0.0, rupee_risk=0.0,
+                         capped=False, pct_of_capital=0.0, risk_pct_of_capital=0.0,
+                         reward_risk=None, invalidation_pct=round(per_share_risk / entry * 100, 2),
+                         suggested_risk_pct=suggested_risk_pct,
+                         open_risk_pct_before=None, open_risk_pct_after=None, heat_verdict=OK,
+                         summary=(f"No trade plan: last price {last:g} is already at or below the "
+                                  f"stop {stop:g}, so the setup is invalidated."))
     # honest untradeable states — never fabricate a size
     if entry <= 0 or per_share_risk <= 0:
         return TradePlan(symbol=symbol, tradeable=False,
@@ -143,7 +160,9 @@ def build_trade_plan(symbol: str, entry: float, stop: float, target: float | Non
 
 def _summarize(symbol, qty, rupee_risk, risk_pct_cap, pct_cap, rr, capped, before, after,
                verdict, corr_status, correlated, suggested_risk_pct, base_risk_pct, regime_factor):
-    parts = [f"Buy {qty} {symbol}: risking ₹{rupee_risk:,.0f} "
+    # Sizing arithmetic only. Whether to act is the decision's job; this text
+    # must not read as a Buy instruction on a WATCH card.
+    parts = [f"Size if entered: {qty} {symbol}, risking ₹{rupee_risk:,.0f} "
              f"({risk_pct_cap:.2f}% of capital) to hold ₹{pct_cap:,.1f}% of capital."]
     if rr is not None:
         parts.append(f"Reward:risk is {rr:.2f}R to target.")
@@ -197,4 +216,5 @@ def plan_for_candidate(candidate: dict, *, capital: float, risk_pct: float = 0.0
                             candidate.get("target"), capital=capital, risk_pct=risk_pct,
                             regime_factor=regime_factor, portfolio_report=portfolio_risk_report,
                             correlated_with=correlated, effective_bets_before=bets_before,
-                            effective_bets_after=bets_after)
+                            effective_bets_after=bets_after,
+                            last_price=candidate.get("price") or candidate.get("cmp"))

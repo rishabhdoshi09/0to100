@@ -341,6 +341,10 @@ def decision_board(
         workspace, market_state=market_state, sector_state=sector_state
     )
     ranked = rank(decisions)
+    # Same live-signal inputs the Recommendations card pools, so the board and
+    # the card show ONE win-probability estimate for a symbol, not two.
+    live_inputs = {str(c.get("symbol") or "").upper(): c.get("win_inputs")
+                   for c in _cards(workspace) if isinstance(c.get("win_inputs"), Mapping)}
 
     counts: dict[str, int] = {}
     gaps: dict[str, int] = {}
@@ -378,7 +382,10 @@ def decision_board(
         try:
             from product.win_probability import estimate_win_probability
 
-            payload["win_probability"] = estimate_win_probability(historical=intelligence)
+            payload["win_probability"] = estimate_win_probability(
+                historical=intelligence,
+                live=live_inputs.get(str(decision.symbol or "").upper()),
+            )
         except Exception:
             payload["win_probability"] = None
         if demotion:

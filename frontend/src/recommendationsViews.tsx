@@ -1,6 +1,7 @@
 import './recommendations.css'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { money, pct, relativeAge, words } from './format'
+import { planReward, truthLabel } from './cardTruth'
 import {
   fetchMarketReportsWorkspace,
   fetchRecommendationsWorkspace,
@@ -111,7 +112,7 @@ function CardTile({
       <button type="button" className="reco-pick-hit" onClick={() => onSelect(card)}>
         <div className="reco-pick-row1">
           <span className={`reco-buy ${badgeClass(card.action_badge)}`}>{recoCanonicalDecision(card)}</span>
-          <span className="reco-opp">{card.reco_tier_label || card.opportunity_label || 'WATCH'}</span>
+          <span className="reco-opp">{truthLabel(card)}</span>
         </div>
         <h3 className="reco-pick-name">{card.company || card.symbol}</h3>
         <p className="reco-pick-sub">{card.symbol} · {card.primary_thesis || card.setup_label || card.category_label}</p>
@@ -155,9 +156,9 @@ function EvidencePanel({ card }: { card: RecommendationCard }) {
     ['Sample size', panel.sample_size != null ? String(panel.sample_size) : 'Below 30 — no claim'],
     ['Conservative EV', panel.ev_lb_pct != null ? pct(panel.ev_lb_pct) : 'Unproven'],
     ['Headline EV', panel.ev_pct != null ? pct(panel.ev_pct) : '—'],
-    ['Win rate', panel.p_win != null ? `${panel.p_win}%` : '—'],
+    ['Tracked-signal hit rate', panel.p_win != null ? `${panel.p_win}% (signal outcomes, not this card's estimate)` : '—'],
     ['Confidence', panel.confidence || '—'],
-    ['Score', panel.score != null ? String(Math.round(panel.score)) : '—'],
+    ['Scanner score', panel.score != null ? `${Math.round(panel.score)}/100 (ranking, not a probability)` : '—'],
     ['RSI', panel.rsi != null ? panel.rsi.toFixed(1) : '—'],
     ['Volume', panel.volume_ratio != null ? `${panel.volume_ratio.toFixed(1)}×` : '—'],
     ['Coverage', panel.fundamental_coverage != null ? `${panel.fundamental_coverage}%` : '—'],
@@ -240,7 +241,11 @@ function DecisionSheet({
 }) {
   const [showEvidence, setShowEvidence] = useState(false)
   const zone = buyZoneLabel(card)
-  const upside = card.upside_to_target_pct ?? card.upside_from_entry_pct
+  const truth = card.decision_truth
+  const invalidated = truth?.setup_state === 'INVALIDATED'
+  // Plan reward is entry→target, the same basis as reward:risk. Never fall
+  // back to CMP-vs-entry, which is a distance, not upside.
+  const upside = planReward(card)
   const risk = (card.risk_tier || 'Medium').toLowerCase()
   const points = (card.key_points && card.key_points.length > 0)
     ? card.key_points
@@ -258,7 +263,7 @@ function DecisionSheet({
         <div className="reco-pick-identity">
           <div className="reco-pick-row1">
             <span className={`reco-buy ${badgeClass(card.action_badge)}`}>{recoCanonicalDecision(card)}</span>
-            <span className="reco-opp">{card.reco_tier_label || card.opportunity_label || 'WATCH'}</span>
+            <span className="reco-opp">{truthLabel(card)}</span>
             <span className={`reco-risk-chip ${risk}`}>{card.risk_tier} Risk</span>
           </div>
           <h2>{card.company || card.symbol}</h2>
@@ -289,6 +294,11 @@ function DecisionSheet({
           </div>
         ) : null}
       </header>
+      {truth && truth.classification !== 'WATCH' && truth.headline ? (
+        <p className={`reco-truth is-${truth.classification.toLowerCase()}`} data-testid="decision-truth">
+          <strong>{truth.classification}</strong> · {truth.headline}
+        </p>
+      ) : null}
       <CaseMemoryBox memory={card.case} />
       <div className="reco-sheet-kpis">
         <div>
@@ -304,15 +314,16 @@ function DecisionSheet({
           <strong>{card.stop != null ? money(card.stop, 2) : '—'}</strong>
         </div>
         <div>
-          <span>Potential upside</span>
+          <span>{truth ? 'Plan reward (entry→target)' : 'Potential upside'}</span>
           <strong className={upside != null && upside < 0 ? 'neg' : ''}>
-            {upside != null ? pct(upside) : '—'}
+            {invalidated ? 'Invalidated' : upside != null ? pct(upside) : '—'}
           </strong>
         </div>
       </div>
       {card.cmp != null ? (
         <p className="reco-sheet-cmp">
           Current price {money(card.cmp, 2)}
+          {truth?.levels?.cmp_vs_entry_pct != null ? ` · ${pct(truth.levels.cmp_vs_entry_pct)} vs entry` : ''}
           {card.price_tag ? ` · ${card.price_tag}` : ''}
         </p>
       ) : null}
@@ -397,7 +408,8 @@ function DecisionSheet({
           <ul>
             {(card.evidence_scorecard.components || []).map((item) => (
               <li key={item.id}>
-                {item.label}: {item.score == null ? 'Unmeasured' : `${item.score}/${item.max_points ?? ''}`}
+                {item.label}: {item.score == null ? 'Unmeasured' : `${item.score}/100`}
+                {item.max_points != null ? ` · weight ${item.max_points} pts` : ''}
                 {item.coverage_pct != null ? ` · coverage ${item.coverage_pct}%` : ''}
               </li>
             ))}
