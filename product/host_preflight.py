@@ -809,24 +809,35 @@ def _vendor_history_route(archive_url: str, *, client_factory: Callable[[], Any]
         rows = data.get("data") if isinstance(data, dict) and isinstance(data.get("data"), dict) else data
         rows = rows if isinstance(rows, dict) else {}
         row = next(iter(rows.values()), {}) if isinstance(rows, dict) else {}
-        ohlc = (row.get("live_ohlc") or row.get("ohlc") or row.get("prev_ohlc") or {}) if isinstance(row, dict) else {}
-        close = float(ohlc.get("close") or row.get("last_price") or 0) if isinstance(ohlc, dict) else 0.0
         token = str(row.get("instrument_token") or "") if isinstance(row, dict) else ""
-        ts = ohlc.get("ts") if isinstance(ohlc, dict) else None
         from datetime import datetime as _dt, timedelta as _td, timezone as _tz
         from core.market_clock import today_ist
-        session = (_dt.fromtimestamp(float(ts) / 1000.0, tz=_tz(_td(hours=5, minutes=30))).date()
-                   if isinstance(ts, (int, float)) and ts > 0 else None)
+        import math as _m
+
+        def _leg(ohlc):
+            """(valid_bar, close, session) for one bar; review R4-m1: each leg is tried, a zero-volume pre-open live
+            bar no longer hides a valid previous-session bar."""
+            if not isinstance(ohlc, dict) or not ohlc:
+                return False, 0.0, None
+            ts = ohlc.get("ts")
+            session = (_dt.fromtimestamp(float(ts) / 1000.0, tz=_tz(_td(hours=5, minutes=30))).date()
+                       if isinstance(ts, (int, float)) and not isinstance(ts, bool) and ts > 0 else None)
+            bar = [ohlc.get(k) for k in ("open", "high", "low", "close", "volume")]
+            try:
+                o, hi, lo, cl, vol = (float(v) for v in bar) if all(v is not None for v in bar) else (None,) * 5
+            except (TypeError, ValueError):
+                o = hi = lo = cl = vol = None
+            ok = (o is not None and all(_m.isfinite(v) for v in (o, hi, lo, cl, vol)) and min(o, hi, lo, cl) > 0
+                  and hi >= max(o, cl, lo) and lo <= min(o, cl) and vol > 0)
+            return ok, (cl if ok else 0.0), session
+
+        legs = [_leg(row.get(k)) for k in ("live_ohlc", "ohlc", "prev_ohlc")] if isinstance(row, dict) else []
+        fresh = [lg for lg in legs if lg[0] and lg[2] is not None
+                 and 0 <= (today_ist() - lg[2]).days <= VENDOR_MAX_AGE_DAYS]
+        valid = [lg for lg in legs if lg[0]]
+        valid_bar, close, session = (fresh or valid or [(False, 0.0, None)])[0]
         out["evidence"].update({"session": session.isoformat() if session else None, "instrument_ok": token == VENDOR_PROBE_KEY})
         age = (today_ist() - session).days if session else None
-        import math as _m
-        bar = [ohlc.get(k) for k in ("open", "high", "low", "close", "volume")] if isinstance(ohlc, dict) else []
-        try:
-            o, hi, lo, cl, vol = (float(v) for v in bar) if len(bar) == 5 and all(v is not None for v in bar) else (None,) * 5
-        except (TypeError, ValueError):
-            o = hi = lo = cl = vol = None
-        valid_bar = (o is not None and all(_m.isfinite(v) for v in (o, hi, lo, cl, vol)) and min(o, hi, lo, cl) > 0
-                     and hi >= max(o, cl, lo) and lo <= min(o, cl) and vol > 0)
         if close <= 0 or not _m.isfinite(close) or not valid_bar:
             out["detail"] = "permitted vendor EOD route answered without a valid OHLC bar (finite, consistent, volume > 0)"
         elif token != VENDOR_PROBE_KEY:

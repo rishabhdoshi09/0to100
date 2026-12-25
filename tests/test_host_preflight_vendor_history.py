@@ -96,3 +96,22 @@ def test_vendor_bar_must_be_a_valid_ohlc_bar(monkeypatch, bad):
     row = {**GOOD["NSE_EQ:TEST"], "live_ohlc": {**GOOD["NSE_EQ:TEST"]["live_ohlc"], "volume": 1000.0, **bad}}
     r = HP._vendor_history_route(ARCHIVE, client_factory=lambda: FakeClient({"NSE_EQ:TEST": row}))
     assert r["usable"] is False
+
+
+def test_zero_volume_preopen_live_bar_falls_back_to_valid_previous_bar(monkeypatch):
+    """Review R4-m1: a pre-open live bar (volume 0) must not hide a valid previous-session bar."""
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    row = {"instrument_token": "NSE_EQ|INE002A01018", "last_price": 100.0,
+           "live_ohlc": {"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 0, "ts": NOW_MS},
+           "prev_ohlc": {"open": 99.0, "high": 101.0, "low": 98.0, "close": 100.0, "volume": 1000, "ts": NOW_MS - 86400000}}
+    r = HP._vendor_history_route(ARCHIVE, client_factory=lambda: FakeClient({"NSE_EQ:TEST": row}))
+    assert r["usable"] is True
+
+
+def test_every_leg_invalid_still_blocks(monkeypatch):
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.delenv("QT_SOURCE_ALLOW", raising=False)
+    bad = {"open": 100.0, "high": 100.0, "low": 100.0, "close": 100.0, "volume": 0, "ts": NOW_MS}
+    row = {"instrument_token": "NSE_EQ|INE002A01018", "live_ohlc": bad, "ohlc": bad, "prev_ohlc": bad}
+    assert HP._vendor_history_route(ARCHIVE, client_factory=lambda: FakeClient({"NSE_EQ:TEST": row}))["usable"] is False

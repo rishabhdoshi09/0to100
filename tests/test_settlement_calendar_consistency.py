@@ -236,13 +236,22 @@ def test_official_day_counts_only_when_this_store_holds_official_rows():
     assert cal2[-1] == "2026-12-24"                                  # re-merged from the archive: confirmed
 
 
-def test_no_verified_year_falls_back_to_official_archives_only(monkeypatch):
-    """Review N-M2: without any verified year the calendar is the official archive list (never vendor days)."""
-    official = sessions("2026-11-02", "2026-12-18")
+def test_no_verified_year_stalls_instead_of_stretching(monkeypatch):
+    """Review R4-M1: without any verified year the calendar STALLS (empty, reason recorded); an official-files-only
+    calendar dropped vendor-served sessions (R4a) and not-yet-re-merged official days (R4b), stretching windows."""
     monkeypatch.setattr(CAL, "covered_years", lambda hol, manifest=None: set())
-    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 24),
+    official = sessions("2026-11-02", "2026-12-18") + sessions("2026-12-28", "2026-12-31")
+    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 31),
                                                  level=lambda d: "VENDOR_FINAL")
-    assert cal == official and diag["official_only"] is True and not unconfirmed
+    assert cal == [] and not unconfirmed and diag["stalled"] is True
+    assert "EXCHANGE_CALENDAR_UNAVAILABLE" in diag["reason"]
+
+    class Held(Store):
+        def vendor_merged_sha(self, d):
+            return "sha-prov" if d.isoformat() == "2026-12-10" else None
+    cal2, _, _ = settlement_calendar(Held(sessions("2026-11-02", "2026-12-24")), today=date(2026, 12, 24),
+                                     level=lambda d: "MISSING")
+    assert cal2 == []
 
 
 def test_read_day_hashes_the_parsed_bytes_and_tags_the_source(monkeypatch, tmp_path):
