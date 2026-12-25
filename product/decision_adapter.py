@@ -109,8 +109,38 @@ def _state(card: Mapping[str, Any]) -> str:
     return WAIT
 
 
+def _truth_state(card: Mapping[str, Any], state: str, truth: Mapping[str, Any]) -> str:
+    """The canonical card truth can only demote: an invalidated setup or
+    inconsistent levels is AVOID, a retired strategy is never a BUY."""
+    from product import card_truth as CT
+
+    if truth.get("classification") == CT.AVOID and truth.get("setup_state") in {
+        CT.SETUP_INVALIDATED, CT.SETUP_LEVELS_INVALID,
+    }:
+        return AVOID
+    if state == BUY and truth.get("strategy_status") == CT.STRATEGY_RETIRED:
+        return WATCH
+    return state
+
+
 def _evidence(card: Mapping[str, Any], as_of: str) -> dict[str, list[EvidenceItem]]:
     buckets: dict[str, list[EvidenceItem]] = {SUPPORTING: [], CONFLICTING: [], MISSING: []}
+
+    from product import card_truth as CT
+
+    truth = card.get("decision_truth") if isinstance(card.get("decision_truth"), Mapping) else CT.assess(card)
+    if truth.get("setup_state") in {CT.SETUP_INVALIDATED, CT.SETUP_LEVELS_INVALID}:
+        buckets[CONFLICTING].append(EvidenceItem(
+            id="setup:" + str(truth.get("setup_state")).lower(),
+            label=str(truth.get("headline") or truth.get("classification_reason") or ""),
+            direction=CONFLICTING, source="card_truth", as_of=as_of,
+        ))
+    if truth.get("strategy_status") == CT.STRATEGY_RETIRED:
+        buckets[CONFLICTING].append(EvidenceItem(
+            id="strategy:retired", label="Strategy edge retired",
+            direction=CONFLICTING, detail=str(truth.get("strategy_detail") or ""),
+            source="card_truth", as_of=as_of,
+        ))
 
     for method in card.get("methods") or []:
         if not isinstance(method, Mapping):
@@ -197,7 +227,10 @@ def decision_from_card(
 ) -> Decision:
     """Build the canonical Decision this card represents."""
     as_of = str(card.get("scan_scanned_at") or "")
-    buckets = _evidence(card, as_of)
+    from product.card_truth import assess
+
+    truth = card.get("decision_truth") if isinstance(card.get("decision_truth"), Mapping) else assess(card)
+    buckets = _evidence({**card, "decision_truth": truth}, as_of)
     entry = _f(card.get("entry"))
     stop = _f(card.get("stop"))
     target = _f(card.get("target"))
@@ -212,7 +245,7 @@ def decision_from_card(
 
     return Decision(
         symbol=str(card.get("symbol") or ""),
-        state=_state(card),
+        state=_truth_state(card, _state(card), truth),
         setup=str(card.get("primary_thesis") or card.get("setup_label") or ""),
         score=_f(_first(card, "score", "conviction")),
         calibrated_confidence=_f(card.get("calibrated_confidence")),
@@ -276,7 +309,10 @@ def decision_from_card(
         provenance={"built_from": "recommendation_card", "scan_scanned_at": as_of,
                     "committee_decision": card.get("canonical_decision"),
                     "committee_decision_id": card.get("decision_id"),
-                    "decision_truth_status": card.get("decision_truth_status")},
+                    "decision_truth_status": card.get("decision_truth_status"),
+                    "card_classification": truth.get("classification"),
+                    "setup_state": truth.get("setup_state"),
+                    "strategy_status": truth.get("strategy_status")},
         generated_at=generated_at or as_of or "",
     )
 

@@ -1215,7 +1215,33 @@ export type RecommendationEvidencePanel = {
   provenance?: string
 }
 
+/** product/card_truth.py — one canonical truth block per card. */
+export type CardDecisionTruth = {
+  classification: 'AVOID' | 'SHADOW' | 'VALIDATED' | 'EXPLORATION' | 'WATCH'
+  classification_reason?: string
+  actionable?: boolean
+  setup_state?: 'ACTIVE' | 'INVALIDATED' | 'LEVELS_INVALID' | 'LEVELS_INCOMPLETE'
+  strategy_status?: 'ACTIVE' | 'DEGRADED' | 'RETIRED' | 'UNKNOWN'
+  strategy_detail?: string
+  headline?: string
+  levels?: {
+    entry?: number | null
+    stop?: number | null
+    target?: number | null
+    cmp?: number | null
+    plan_reward_pct?: number | null
+    plan_risk_pct?: number | null
+    reward_risk?: number | null
+    cmp_vs_entry_pct?: number | null
+    cmp_to_target_pct?: number | null
+  }
+  advisory_stop?: { value: number; authoritative: false; note?: string } | null
+}
+
 export type RecommendationCard = {
+  decision_truth?: CardDecisionTruth | null
+  plan_reward_pct?: number | null
+  cmp_vs_entry_pct?: number | null
   symbol: string
   company: string
   category_id: string

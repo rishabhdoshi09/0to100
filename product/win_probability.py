@@ -77,8 +77,13 @@ def estimate_win_probability(
     hist = dict(historical or {})
     h_rate, h_n = _rate(hist.get("positive_rate")), _f(hist.get("effective_n") or hist.get("raw_n"))
     if h_rate is not None and h_n and h_n > 0:
-        sources.append({"source": "HISTORICAL_REPLAY", "rate": h_rate, "n": h_n,
-                        "weight": HISTORICAL_WEIGHT})
+        src = {"source": "HISTORICAL_REPLAY", "rate": h_rate, "n": h_n, "weight": HISTORICAL_WEIGHT}
+        lanes = hist.get("evidence_lane_counts")
+        if isinstance(lanes, Mapping) and lanes:
+            # The analog pool is usually mostly forward counterfactuals, not
+            # replay: say what it is instead of calling all of it "replay".
+            src["lanes"] = {str(k): v for k, v in lanes.items()}
+        sources.append(src)
 
     lv = dict(live or {})
     l_rate, l_n = _rate(lv.get("p_win")), _f(lv.get("ev_n_eff") or lv.get("ev_n"))
@@ -127,7 +132,16 @@ def estimate_win_probability(
         label = "THIN"
     names = {"HISTORICAL_REPLAY": "historical replay", "LIVE_SIGNALS": "tracked signals",
              "FORWARD_PAPER": "forward paper"}
-    basis = ", ".join(f"{names[s['source']]} {s['rate']:.0%} (n={s['n']:.0f})" for s in sources)
+    def _name(src: Mapping[str, Any]) -> str:
+        lanes = src.get("lanes") or {}
+        if src["source"] == "HISTORICAL_REPLAY" and lanes:
+            total = sum(float(v or 0) for v in lanes.values())
+            replay = float(lanes.get("HISTORICAL_REPLAY") or 0)
+            if total > 0 and replay < total / 2:
+                return "research analogs (mostly forward counterfactual)"
+        return names[src["source"]]
+
+    basis = ", ".join(f"{_name(s)} {s['rate']:.0%} (n={s['n']:.0f})" for s in sources)
     return {
         "p_win": round(p, 4),
         "low_80": round(low, 4),

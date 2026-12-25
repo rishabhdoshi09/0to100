@@ -191,6 +191,7 @@ def _attach_authority(payload: dict, *, scan_payload: dict | None = None) -> dic
         evidence_scorecard,
     )
     from product.strategy_catalog import decorate_card
+    from product.card_truth import reconcile_card
 
     for category in payload.get("categories") or []:
         if not isinstance(category, dict):
@@ -227,6 +228,9 @@ def _attach_authority(payload: dict, *, scan_payload: dict | None = None) -> dic
             )
             card["evidence_panel"] = panel
             card.update(decorate_card(card))
+            # Last step: one canonical truth block (levels, scales, state) so
+            # every field on the card agrees. Demote/relabel only.
+            card.update(reconcile_card(card))
 
     # Reuse the exact scan snapshot already read for Recommendations.
     # Reading it a second time here previously reparsed hundreds of rows.
