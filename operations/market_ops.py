@@ -90,6 +90,13 @@ _LANE_IDLE_S = {
 _DEFAULT_IDLE_S = 0.5
 
 
+# Owner directive 25 Dec 2026: new F&O entries stay BLOCKED (forensics: 22 closed trades -Rs 160,695, no direction
+# skill, rule set REJECTED). Fail-closed: only QT_FNO_NEW_ENTRIES=1 re-enables them. Open positions are still
+# managed and exited every cycle (stops, targets, max-hold, expiry) — only NEW option risk is refused.
+def fno_new_entries_enabled() -> bool:
+    return str(os.environ.get("QT_FNO_NEW_ENTRIES", "")).strip() == "1"
+
+
 class OperationBlocked(RuntimeError):
     def __init__(self, message: str, *, code: str = "BLOCKED", result: dict | None = None):
         super().__init__(message)
@@ -1112,6 +1119,7 @@ class MarketOperationsWorker:
                 manage_window = session_day and (9 * 60 + 15) <= minute <= (15 * 60 + 40)
                 allow_new_entries = bool(
                     manage_window and SCH.entries_allowed_by_clock(now_ist, holidays)
+                    and fno_new_entries_enabled()
                 )
                 if manage_window:
                     cost_model, cost_model_name = zerodha_nse_option_cost_model_from_env()
