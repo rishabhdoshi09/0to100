@@ -291,6 +291,10 @@ ORDINARY_SERIES = ("EQ", "BE", "BZ")   # same contract as research.panel.fullpan
 #: symbol -> series of its latest official bar. History keeps BE/BZ sessions for
 #: continuity; eligibility for new normal-market entries stays EQ only.
 _SERIES_LAST: dict[str, str] = {}
+#: {session iso: sha256 of the vendor CSV merged into THIS process's store} (25 Dec 2026, review N-M1). Staleness and
+#: settlement confirmation are judged against what this store holds, never against eod_failover's shared applied.json,
+#: which another process may have advanced while this store still holds provisional rows. Saved in the pickle.
+_VENDOR_MERGED: dict[str, str] = {}
 
 
 def _latest_series(allday: pd.DataFrame) -> dict[str, str]:
@@ -317,7 +321,12 @@ def _vendor_candidates(candidates: list[date]) -> tuple[list[date], list[date]]:
     if not EF.vendor_enabled():
         return [], []
     days = EF.vendor_days(_BHAV_DIR.parent, candidates)
-    return days, EF.stale_applied_days(_BHAV_DIR.parent, days)
+    stale = []
+    for d in days:                                   # judged against THIS store's record (review N-M1), not applied.json
+        p = EF.vendor_day_file(_BHAV_DIR.parent, d)
+        if p is not None and _VENDOR_MERGED.get(d.isoformat()) != EF._csv_sha(p):
+            stale.append(d)
+    return days, sorted(stale)
 
 
 def _read_day(d: date, *, ordinary: bool = True) -> Optional[pd.DataFrame]:
@@ -421,7 +430,7 @@ def _save_pkl() -> None:
                 # or swap a frame half-way through serialisation.
                 data = {"store": dict(_store), "last_day": _store_last_day,
                         "sessions": _store_sessions, "pending": dict(_pending),
-                        "series_last": dict(_SERIES_LAST)}
+                        "series_last": dict(_SERIES_LAST), "vendor_merged": dict(_VENDOR_MERGED)}
             tmp = _PKL.with_suffix(".pkl.tmp")
             with open(tmp, "wb") as f:
                 pickle.dump(data, f, protocol=pickle.HIGHEST_PROTOCOL)
@@ -464,6 +473,8 @@ def _load_pkl(*, remove_invalid: bool = True) -> bool:
             _pending = pending
             _SERIES_LAST.clear()
             _SERIES_LAST.update(dict(data.get("series_last") or {}))   # legacy EQ-only pickle: empty
+            _VENDOR_MERGED.clear()
+            _VENDOR_MERGED.update(dict(data.get("vendor_merged") or {}))   # legacy pickle: empty -> vendor days re-merge
             _bump_revision_locked()
         if resorted:
             log.warning("bhav_store_resorted_on_load", frames=resorted)
@@ -535,6 +546,12 @@ def _full_build(available: list[date]) -> int:
             new_store[sym] = frame
         else:
             new_pending[sym] = frame
+    merged = {}
+    for d in parsed_days:                           # vendor sessions this rebuild read (official files win)
+        vp = _vendor_day_path(d)
+        if vp is not None and not _day_path(d).exists():
+            from data import eod_failover as _EF
+            merged[d.isoformat()] = _EF._csv_sha(vp) or ""
     with _lock:
         _store = new_store
         _pending = new_pending
@@ -542,6 +559,8 @@ def _full_build(available: list[date]) -> int:
         _store_sessions = len(frames)
         _SERIES_LAST.clear()
         _SERIES_LAST.update(new_series)
+        _VENDOR_MERGED.clear()
+        _VENDOR_MERGED.update(merged)
         _bump_revision_locked()
     log.info("bhav_store_built", symbols=len(new_store), sessions=len(frames),
              latest=str(max(parsed_days)))
@@ -608,6 +627,13 @@ def _incremental_append(new_days: list[date]) -> None:
         _store_last_day = newest if _store_last_day is None else max(_store_last_day, newest)
         # a re-append of a session already held (a vendor day finalized) replaces its rows, never adds a session
         _store_sessions += sum(1 for d, _ in parsed if pd.Timestamp(d).value not in held_before)
+        for d, _ in parsed:                         # what THIS store now holds for each appended session
+            vp = _vendor_day_path(d)
+            if vp is not None and not _day_path(d).exists():
+                from data import eod_failover as _EF
+                _VENDOR_MERGED[d.isoformat()] = _EF._csv_sha(vp) or ""
+            else:
+                _VENDOR_MERGED.pop(d.isoformat(), None)
         _bump_revision_locked()
     if dropped:
         log.warning("bhav_store_overlay_rows_dropped", rows=dropped,
@@ -620,6 +646,13 @@ def _incremental_append(new_days: list[date]) -> None:
             EF.record_applied(_BHAV_DIR.parent, [d for d, _ in parsed])
     except Exception as exc:                       # never fails the append; the next build re-checks
         log.warning("bhav_vendor_applied_record_failed", error=str(exc)[:200])
+
+
+def vendor_merged_sha(d) -> str | None:
+    """sha256 of the vendor CSV this process's store merged for session ``d`` (None if official or not merged)."""
+    key = d.isoformat() if hasattr(d, "isoformat") else str(d)[:10]
+    with _lock:
+        return _VENDOR_MERGED.get(key)
 
 
 def _store_dates() -> set:

@@ -101,16 +101,29 @@ def test_archives_starting_years_before_the_verified_year_do_not_empty_the_calen
 
 
 def test_recent_unconfirmed_session_waits_for_repair_instead_of_being_withheld():
-    """Review M2: one late name keeps a session provisional; within the repair horizon the calendar waits."""
-    official = sessions("2026-11-02", "2026-12-18")
-    lv = {"2026-12-21": "VENDOR_PROVISIONAL", "2026-12-22": "VENDOR_FINAL", "2026-12-23": "VENDOR_FINAL"}
-    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 23),
+    """Review M2/N-M3: within the vendor repair window (+1) the calendar waits; beyond it the session is withheld."""
+    from product.adaptive.service import REPAIR_HORIZON
+    official = sessions("2026-10-01", "2026-11-19")
+    later = sessions("2026-11-23", "2026-12-24")
+    lv = {"2026-11-20": "VENDOR_PROVISIONAL", **{d: "VENDOR_FINAL" for d in later[:REPAIR_HORIZON - 1]}}
+    cal, unconfirmed, diag = settlement_calendar(Store(official), today=date(2026, 12, 24),
                                                  level=lambda d: lv.get(d.isoformat(), "MISSING"))
-    assert cal[-1] == "2026-12-18" and "2026-12-21" not in unconfirmed and diag["awaiting_repair"] == ["2026-12-21"]
-    later = dict(lv, **{"2026-12-24": "VENDOR_FINAL", "2026-12-28": "VENDOR_FINAL", "2026-12-29": "VENDOR_FINAL"})
-    cal2, unconfirmed2, _ = settlement_calendar(Store(official), today=date(2026, 12, 29),
-                                                level=lambda d: later.get(d.isoformat(), "MISSING"))
-    assert "2026-12-21" in unconfirmed2 and cal2[-1] == "2026-12-29"    # past the horizon: a permanent gap, withheld
+    assert cal[-1] == "2026-11-19" and not unconfirmed and diag["awaiting_repair"] == ["2026-11-20"]
+    lv2 = {"2026-11-20": "VENDOR_PROVISIONAL", **{d: "VENDOR_FINAL" for d in later[:REPAIR_HORIZON + 2]}}
+    cal2, unconfirmed2, _ = settlement_calendar(Store(official), today=date(2026, 12, 24),
+                                                level=lambda d: lv2.get(d.isoformat(), "MISSING"))
+    assert "2026-11-20" in unconfirmed2 and cal2[-1] == later[REPAIR_HORIZON + 1]   # past the window: withheld
+    assert REPAIR_HORIZON >= 11                                      # matches eod_failover's 10-session repair window
+
+
+def test_calendar_never_ends_on_a_withheld_session():
+    official = sessions("2026-10-01", "2026-11-19")
+    later = sessions("2026-11-20", "2026-12-24")
+    lv = {d: "VENDOR_FINAL" for d in later[:5]}
+    lv[later[5]] = "VENDOR_PROVISIONAL"                              # one old unconfirmed, then a long outage
+    cal, unconfirmed, _ = settlement_calendar(Store(official), today=date(2026, 12, 24),
+                                              level=lambda d: lv.get(d.isoformat(), "MISSING"))
+    assert cal[-1] == later[4]
 
 
 def test_vendor_final_counts_only_when_failover_is_on_and_the_store_merged_that_file(monkeypatch, tmp_path):
@@ -144,10 +157,62 @@ def test_on_close_wiring_persists_why_cohorts_wait(monkeypatch, tmp_path):
             return None
     monkeypatch.setattr(SV, "_store", lambda: S(official))
     monkeypatch.setattr(SV, "root", lambda: tmp_path)
-    monkeypatch.setattr(SV, "_confirmed_vendor_level", lambda logs=None: (lambda d: "MISSING"))
+    monkeypatch.setattr(SV, "_confirmed_vendor_level", lambda logs=None, store=None: (lambda d: "MISSING"))
     import core.market_clock as MC
     monkeypatch.setattr(MC, "today_ist", lambda: date(2027, 1, 6))
     out = SV.on_close()
     assert out["calendar"]["first_uncovered_year"] == 2027
     st = SV.settlement_status(tmp_path)
     assert st and any("2027" in w for w in st["why_pending"])
+
+
+def test_settlement_trusts_this_stores_merge_record_not_the_shared_one(monkeypatch, tmp_path):
+    """Review N-M1: another process may have advanced applied.json; only what THIS store merged counts."""
+    from product.adaptive import service as SV
+    from data import eod_failover as EF
+    d = date(2026, 12, 22)
+    f = tmp_path / "f.csv"
+    f.write_text("x")
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.setattr(EF, "session_level", lambda lg, day: "VENDOR_FINAL")
+    monkeypatch.setattr(EF, "vendor_day_file", lambda lg, day: f)
+    monkeypatch.setattr(EF, "_csv_sha", lambda p: "FINAL_SHA")
+    monkeypatch.setattr(EF, "applied", lambda lg: {d.isoformat(): {"level": "VENDOR_FINAL", "sha256": "FINAL_SHA"}})
+
+    class Stale:
+        def vendor_merged_sha(self, day):
+            return "PROVISIONAL_SHA"
+    class Fresh:
+        def vendor_merged_sha(self, day):
+            return "FINAL_SHA"
+    assert SV._confirmed_vendor_level(tmp_path, store=Stale())(d) == "UNCONFIRMED"
+    assert SV._confirmed_vendor_level(tmp_path, store=Fresh())(d) == "VENDOR_FINAL"
+
+
+def test_a_stale_store_re_merges_even_if_applied_json_says_current(monkeypatch, tmp_path):
+    import data.bhavcopy_store as BS
+    from data import eod_failover as EF
+    d = date(2026, 12, 22)
+    f = tmp_path / "f.csv"
+    f.write_text("x")
+    monkeypatch.setenv("QT_EOD_VENDOR_FAILOVER", "1")
+    monkeypatch.setattr(EF, "vendor_days", lambda logs, cands: [d])
+    monkeypatch.setattr(EF, "vendor_day_file", lambda logs, day: f)
+    monkeypatch.setattr(EF, "_csv_sha", lambda p: "FINAL_SHA")
+    monkeypatch.setattr(EF, "stale_applied_days", lambda logs, days: [])          # shared record: "current"
+    monkeypatch.setattr(BS, "_VENDOR_MERGED", {d.isoformat(): "PROVISIONAL_SHA"})
+    days, stale = BS._vendor_candidates([d])
+    assert days == [d] and stale == [d]
+    monkeypatch.setattr(BS, "_VENDOR_MERGED", {d.isoformat(): "FINAL_SHA"})
+    assert BS._vendor_candidates([d])[1] == []
+
+
+def test_an_empty_calendar_is_never_silent(monkeypatch, tmp_path):
+    """Review N-M2."""
+    from product.adaptive import service as SV
+    monkeypatch.setattr(SV, "_store", lambda: Store([]))
+    monkeypatch.setattr(SV, "root", lambda: tmp_path)
+    out = SV.on_close()
+    assert out["settled"] == 0
+    st = SV.settlement_status(tmp_path)
+    assert st and any(w.startswith("SETTLEMENT STALLED") for w in st["why_pending"])

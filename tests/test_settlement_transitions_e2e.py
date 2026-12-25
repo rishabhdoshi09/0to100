@@ -79,15 +79,19 @@ def test_pending_then_confirmed_settles_exactly_once_and_survives_restart(tmp_pa
     assert len(rows) == 1 and rows[0]["window"] == [WINDOW[0], WINDOW[-1]]
 
 
-def test_missing_session_inside_horizon_teaches_nothing_and_is_not_stretched(tmp_path):
+def test_missing_session_inside_horizon_waits_then_teaches_nothing_and_is_not_stretched(tmp_path):
     gap = WINDOW[4]
     frames = _frames(drop=(gap,))                                    # every name lost one session
     assert SV.Service(tmp_path).freeze(_scan(frames, SESSION), history=frames.get).get("frozen")
     before = SV.Service(tmp_path).load().ranker.cohorts
-    official = [d for d in DAYS[: 211] if d != gap]                  # no official archive, never confirmed
+    # phase 1: the gap is inside the vendor repair window -> the calendar waits before it (it may still be finalised)
+    official = [d for d in DAYS[: 211] if d != gap]
     out, diag = _settle(tmp_path, frames, official, lambda d: "MISSING", date.fromisoformat(WINDOW[-1]))
-    assert gap in diag["unconfirmed_interior"]
-    assert out["settled"] == 1                                       # the decision closes ...
+    assert out["settled"] == 0 and gap in diag["awaiting_repair"]
+    # phase 2: past the repair window the gap is permanent -> withheld; the decision closes on the EXACT window
+    official = [d for d in DAYS[: 211 + SV.REPAIR_HORIZON + 1] if d != gap]
+    out, diag = _settle(tmp_path, frames, official, lambda d: "MISSING", date.fromisoformat(official[-1]))
+    assert gap in diag["unconfirmed_interior"] and out["settled"] == 1
     row = [r for r in (SV.Service(tmp_path).forward().get("last") or []) if r.get("session") == SESSION][0]
-    assert row["admissible"] is False and row["window"] == [WINDOW[0], WINDOW[-1]]   # ... on the exact window
-    assert SV.Service(tmp_path).load().ranker.cohorts == before      # ... and teaches nothing
+    assert row["admissible"] is False and row["window"] == [WINDOW[0], WINDOW[-1]]
+    assert SV.Service(tmp_path).load().ranker.cohorts == before      # teaches nothing
