@@ -366,6 +366,11 @@ def _download_day(d: date, retries: int = 1) -> bool:
         return False          # a fixture runtime never mixes in real archives
     import requests
     url = _URL.format(d=d.strftime("%d%m%Y"))
+    from data.source_permissions import SourcePermissionBlocked, require
+    try:
+        require(url)                  # defence in depth: refuse here even without the egress guard
+    except SourcePermissionBlocked:
+        return False
     for attempt in range(retries + 1):
         try:
             resp = requests.get(url, headers=_HEADERS, timeout=12)

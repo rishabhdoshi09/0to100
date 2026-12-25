@@ -50,6 +50,11 @@ def fetch_live_snapshot() -> dict[str, dict]:
         return dict(_last_snapshot)
 
     import requests
+    from data.source_permissions import SourcePermissionBlocked, require
+    try:
+        require("https://www.nseindia.com/api/equity-stockIndices")   # defence in depth
+    except SourcePermissionBlocked:
+        return {}
     s = requests.Session()
     try:
         s.headers.update(_HEADERS)

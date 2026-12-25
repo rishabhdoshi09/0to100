@@ -236,8 +236,18 @@ def decision(url: str, *, allow: frozenset[str] | None = None) -> tuple[bool, st
 
 
 def require(url: str, *, allow: frozenset[str] | None = None) -> SourceProfile:
+    """Raise SourcePermissionBlocked unless ``url`` may be fetched automatically; never fetches.
+
+    Also the defence-in-depth check fetchers call before their own request (25 Dec 2026), so a refused source fails
+    even if the process-wide egress guard is absent; refusals feed the guard's counter (status / health)."""
     ok, sid, status, reason = decision(url, allow=allow)
     if not ok:
+        try:
+            from data import egress_guard as _G
+            with _G._LOCK:
+                _G.BLOCKED[sid] = _G.BLOCKED.get(sid, 0) + 1
+        except Exception:
+            pass
         raise SourcePermissionBlocked(url, sid, status, reason)
     return profile_for(url)  # type: ignore[return-value]
 
