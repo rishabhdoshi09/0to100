@@ -10,7 +10,7 @@ reassigned):
     {"sources": [{"id": "V6-M1", "predictions": "/…/shadow-research-v6/predictions",
                   "lane": "M1_nse_momentum_score_long", "direction": "LONG", "isin_map": "/…/NSE.json.gz"}]}
 
-A source of type "conditions" (research/daily_discovery.py leads.json) carries validated SELECT conditions instead of a
+A source of type "conditions" (the research daily-discovery leads.json) carries validated SELECT conditions instead of a
 book: a desk card is tagged when it meets every condition, computed point in time from its own price history and from
 today's candidate pool (terciles within the pool, market trend/volatility of the pool). A condition the desk cannot
 compute (an unknown attribute) means the lead is not applied: it fails closed.
@@ -103,7 +103,7 @@ def tag_condition_cards(cards: list[dict], leads: list[dict], history, *, sessio
     Returns how many cards were tagged."""
     import numpy as np
     import pandas as pd
-    from research.daily_discovery import candidate_features
+    from product.discovery_features import candidate_features
     select = [l for l in leads if str(l.get("direction")) == "SELECT" and l.get("conditions")]
     if not select or not cards:
         return 0
