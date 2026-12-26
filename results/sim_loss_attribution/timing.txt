@@ -1,0 +1,2 @@
+run exit=0 wall=270s workers=3
+analyse exit=0 wall=14s
