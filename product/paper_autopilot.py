@@ -10,6 +10,7 @@ Every skip has a machine-readable reason_code. Live money stays locked.
 """
 from __future__ import annotations
 
+import contextvars
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
@@ -25,6 +26,9 @@ PAPER_TRADING_DISABLED = "PAPER_TRADING_DISABLED"
 MARKET_NOT_READY = "MARKET_NOT_READY"
 OUTSIDE_ENTRY_WINDOW = "OUTSIDE_ENTRY_WINDOW"
 STALE_RECOMMENDATION = "STALE_RECOMMENDATION"
+#: Participation governor (opt-in, QT_PARTICIPATION_GOVERNOR=1; PR-2026-12-26-PARTICIPATION-GOVERNOR) does not
+#: authorise new entries today. Never set while the flag is off.
+PARTICIPATION_ABSTAIN = "PARTICIPATION_ABSTAIN"
 #: dual-stage EOD (owner directive 20 Dec 2026): provisional evening prices rank, confirmed closes trade
 PREVIOUS_CLOSE_UNCONFIRMED = "PREVIOUS_CLOSE_UNCONFIRMED"
 PRELIMINARY_RANKING = "PRELIMINARY_RANKING"
@@ -507,13 +511,33 @@ def _rollback_open(book, pos) -> bool:
     return False
 
 
+#: Exposure multiplier of the participation governor for the cycle in progress. 1.0 (the default, and always while
+#: QT_PARTICIPATION_GOVERNOR is off) leaves every requested risk exactly as before; below 1.0 it can only shrink it.
+_PARTICIPATION_MULTIPLIER: contextvars.ContextVar[float] = contextvars.ContextVar("qt_participation_multiplier", default=1.0)
+
+
 def _risk_pct_for(card: Mapping[str, Any] | None) -> float:
-    """Requested risk for this card; an exploration card may only ask for less."""
+    """Requested risk for this card; an exploration card may only ask for less (and the participation governor,
+    when enabled, may only scale it down)."""
     try:
         value = float((card or {}).get("exploration_risk_pct") or 0.0)
     except (TypeError, ValueError):
         value = 0.0
-    return value if 0.0 < value < DEFAULT_RISK_PCT else DEFAULT_RISK_PCT
+    base = value if 0.0 < value < DEFAULT_RISK_PCT else DEFAULT_RISK_PCT
+    mult = _PARTICIPATION_MULTIPLIER.get()
+    return base if mult >= 1.0 else base * max(0.0, mult)
+
+
+def _participation_multiplier(day: str) -> float:
+    """1.0 while the governor flag is off (production unchanged). Never raises; a failure with the flag ON is not
+    permission for full exposure, so it falls back to the governor's fresh-state exposure."""
+    try:
+        from product import participation
+        if not participation.enabled():
+            return 1.0
+        return float(participation.risk_multiplier(day))
+    except Exception:
+        return 0.5
 
 
 def _f(value: Any) -> float | None:
@@ -1425,8 +1449,14 @@ def run_reco_paper_cycle(*args, **kwargs):
     identical, and the batch is discarded when the cycle ends so the next cycle sees new evidence.
     """
     from product.evidence_intelligence import evidence_read_batch
-    with evidence_read_batch():
-        return _run_reco_paper_cycle(*args, **kwargs)
+    now = kwargs.get("now")
+    day = str(kwargs.get("as_of") or (now or datetime.now(timezone.utc)).date().isoformat())
+    token = _PARTICIPATION_MULTIPLIER.set(_participation_multiplier(day))
+    try:
+        with evidence_read_batch():
+            return _run_reco_paper_cycle(*args, **kwargs)
+    finally:
+        _PARTICIPATION_MULTIPLIER.reset(token)
 
 
 def previous_close_gate(payload: Mapping[str, Any] | None = None) -> dict[str, Any]:
@@ -1558,6 +1588,9 @@ def _run_reco_paper_cycle(
     if entries_allowed and not close_gate["entries_allowed"]:
         # New entries wait for confirmed closes; open positions keep their monitoring and exits unchanged.
         entries_allowed, entry_block_reason = False, close_gate["reason"]
+    if entries_allowed and _PARTICIPATION_MULTIPLIER.get() <= 0.0:
+        # Opt-in participation governor: the absolute evidence does not authorise new entries (exits unchanged).
+        entries_allowed, entry_block_reason = False, PARTICIPATION_ABSTAIN
     if not entries_allowed:
         cycle_reasons.append(str(entry_block_reason or OUTSIDE_ENTRY_WINDOW))
     if payload and reco_is_stale(payload, now=clock):

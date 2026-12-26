@@ -646,6 +646,12 @@ def on_scan(scan: Mapping[str, Any] | None, *, notifier: Any = None) -> dict[str
         out["adaptive"] = adaptive_service.on_scan(scan)            # ranks the cohort once; a failure leaves the fixed rule in control
     except Exception as exc:
         out["adaptive"] = {"frozen": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
+    try:            # opt-in participation governor (QT_PARTICIPATION_GOVERNOR=1); a no-op while the flag is off
+        from product import participation
+        if participation.enabled():
+            out["participation"] = participation.on_scan(scan)
+    except Exception as exc:
+        out["participation"] = {"observed": False, "error": f"{type(exc).__name__}: {exc}"[:200]}
     try:
         from product import selection_scorecard
         desk = collect(scan=scan)
