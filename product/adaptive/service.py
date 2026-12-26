@@ -126,8 +126,13 @@ def _append(path: Path, row: dict) -> None:
         os.fsync(fh.fileno())
 
 
-def _forward_sessions(path: Path):
-    """One settled cohort per signal session. Never skip a damaged checkpoint."""
+def _forward_sessions(path: Path, contract_id: str | None = None, *, legacy_ok: bool = True):
+    """One settled cohort per signal session. Never skip a damaged checkpoint.
+
+    ``contract_id`` (26 Dec 2026): the trade contract whose labels this ledger may hold. A row of another contract
+    refuses the whole ledger (FOREIGN_CONTRACT_ROW): labels of different contracts never form one population. A row
+    without a contract_id predates the tag and was produced by the incumbent rulebook labels; it is accepted only when
+    ``legacy_ok`` (the incumbent service)."""
     seen = {}
     try:
         text = path.read_text(encoding="utf-8")
@@ -150,10 +155,23 @@ def _forward_sessions(path: Path):
                 raise ValueError
         except (ValueError, TypeError, KeyError, OverflowError):
             return [], "INVALID_FORWARD_ROW"
+        if contract_id is not None and not _same_contract(row.get("contract_id"), contract_id, legacy_ok):
+            return [], "FOREIGN_CONTRACT_ROW"
         if session in seen and seen[session] != row:
             return [], "CONFLICTING_SESSION"
         seen[session] = row
     return list(seen.values()), None
+
+
+class ContractMismatch(RuntimeError):
+    """Persisted learning state of one trade contract was offered to a service of another (never pooled)."""
+
+
+def _same_contract(row_id, want: str, legacy_ok: bool) -> bool:
+    """Does a stored row belong to the population of contract ``want``? An untagged (pre-26 Dec) row is the incumbent's."""
+    if row_id is None:
+        return bool(legacy_ok)
+    return str(row_id) == str(want)
 
 
 def eff_r(fill: float, exit_px: float, stop: float, cost_pct: float) -> float:
@@ -218,6 +236,42 @@ def label_contract_id(stop_mult: float = 1.0, breakeven: bool = True) -> str:
     return C.derive(name="RULEBOOK_COUNTERFACTUAL_10D_VARIANT",
                     breakeven_trigger_pct=C.breakeven_trigger_pct if breakeven else None,
                     note=f"stop_mult={float(stop_mult)}").contract_id
+
+
+def settle_contract(contract, plan: Sequence[float], bars: Mapping[str, Sequence[float]] | None, *,
+                    status: str | None = None) -> dict:
+    """One candidate under an explicit trade contract (opt-in challenger labels; ``settle_plan`` is unchanged).
+
+    ``status`` is the window status from :func:`bars_window` over ``contract.required_sessions`` sessions. Anything but
+    COMPLETE, or a contract outcome that is not a label (MISSING_DATA / INVALID_DATA / INVALID_PLAN), is an UNKNOWN
+    outcome (y NaN). A valid no-fill (NOT_TRIGGERED, EXPIRED, GAPPED_*) is a real 0 and a label."""
+    from product import trade_contract as TC
+    close = bars.get("close") if isinstance(bars, Mapping) else None
+    n = len(close) if close is not None else 0
+    if status is not None and status != "COMPLETE":
+        return {"filled": False, "y": float("nan"), "bars": n, "status": status, "contract_status": status}
+    out = TC.settle(contract, plan, bars)
+    if out.status in TC.FILLED_STATUSES:
+        cls = VALID_FILL
+    elif out.status in TC.NO_FILL_STATUSES:
+        cls = VALID_NO_FILL
+    elif out.status == TC.MISSING_DATA:
+        cls = MISSING_DATA
+    else:
+        cls = INVALID_DATA
+    y = float(out.y) if out.is_label else float("nan")
+    res = {"filled": bool(out.filled), "y": y, "bars": n, "status": cls, "contract_status": out.status}
+    if out.filled:
+        res.update(outcome=out.status, r=float(out.r))
+    return res
+
+
+def _widen(plan: Sequence[float], stop_mult: float) -> tuple:
+    try:
+        entry, stop, target = (float(x) for x in plan)
+    except (TypeError, ValueError):
+        return tuple(plan) if isinstance(plan, (list, tuple)) else (plan,)
+    return entry, entry - stop_mult * (entry - stop), target
 
 
 def window_sessions(calendar: Sequence[str], session: str, n: int = HORIZON) -> list[str] | None:
@@ -298,11 +352,33 @@ def market_regime(frames: Sequence[Any], session: str) -> tuple[str, dict]:
 
 
 class Service:
-    def __init__(self, base: Path | None = None):
-        self.base = Path(base) if base else root()
+    def __init__(self, base: Path | None = None, *, contract=None, warm_start: bool = True):
+        """``contract`` (opt-in, 26 Dec 2026): a ``product.trade_contract.TradeContract`` whose settlement labels the
+        cohorts (e.g. PAPER_PRODUCTION_EOD for the contract challenger). None = the incumbent: ``settle_plan`` over the
+        ten sessions after the signal, exactly as before. A contract service keeps its own state root, waits for
+        ``contract.required_sessions`` confirmed sessions, never warm-starts from the incumbent's seed and refuses any
+        persisted row of another contract. ``warm_start=False`` cold-starts the incumbent too (laboratory pairing)."""
+        self.contract = contract
+        self.contract_id = contract.contract_id if contract is not None else label_contract_id()
+        self.horizon = int(contract.required_sessions) if contract is not None else HORIZON
+        self.warm_start = bool(warm_start) and contract is None
+        if base:
+            self.base = Path(base)
+        elif contract is not None:
+            self.base = root().parent / f"adaptive_{contract.name.lower()}"
+        else:
+            self.base = root()
         self.ranker: AdaptiveRanker | None = None
         self.monitor: StrategyMonitor | None = None
         self.meta: dict = {}
+
+    def _owns(self, row_id) -> bool:
+        return _same_contract(row_id, self.contract_id, self.contract is None)
+
+    def _check_state(self, raw: Mapping[str, Any] | None, name: str) -> None:
+        if raw and raw.get("ranker") and not self._owns(raw.get("contract_id")):
+            raise ContractMismatch(f"{name} holds labels of contract {raw.get('contract_id') or 'untagged (incumbent)'}; "
+                                   f"this service learns {self.contract_id}; populations are never pooled")
 
     # ------------------------------------------------------------------ state --
     def _cohort_path(self, session: str) -> Path:
@@ -310,8 +386,10 @@ class Service:
 
     def load(self) -> "Service":
         raw = _read(self.base / "state.json")
+        self._check_state(raw, "state.json")
         if not (raw and raw.get("ranker")):
             raw = _read(self.base / "state.bak.json")                 # the save before last: a torn or missing file loses one session, not the learning
+            self._check_state(raw, "state.bak.json")
             if raw and raw.get("ranker"):
                 raw.setdefault("meta", {})["recovered_from_backup_utc"] = datetime.now(timezone.utc).isoformat()
         if raw and raw.get("ranker"):
@@ -319,7 +397,7 @@ class Service:
             self.monitor = StrategyMonitor.from_state(raw["monitor"])
             self.meta = dict(raw.get("meta") or {})
             return self
-        seed = _read(SEED)
+        seed = _read(SEED) if self.warm_start else None              # the seed holds incumbent labels only
         if seed and seed.get("ranker") and list(seed["ranker"].get("features") or []) == list(FX.LIVE_FEATURES):
             self.ranker = AdaptiveRanker.from_state(seed["ranker"])
             self.ranker.pending.clear()
@@ -334,8 +412,11 @@ class Service:
                              f"({(seed.get('window') or ['?', '?'])[0]} to {(seed.get('window') or ['?', '?'])[1]}, historical simulation); "
                              "the comparison with the benchmark restarts on forward sessions")
         else:
-            self.ranker = AdaptiveRanker(list(FX.LIVE_FEATURES), Config(horizon=HORIZON))
+            self.ranker = AdaptiveRanker(list(FX.LIVE_FEATURES), Config(horizon=self.horizon))
             self.meta = {"warm_start": None, "started_utc": datetime.now(timezone.utc).isoformat()}
+            if self.contract is not None:
+                self.meta["warm_start_refused"] = ("the seed was learned on incumbent rulebook labels; a "
+                                                   f"{self.contract.name} learner starts cold")
         self.monitor = StrategyMonitor()                                # suspensions are earned on forward evidence only
         return self
 
@@ -343,7 +424,7 @@ class Service:
         cur = self.base / "state.json"
         if _read(cur):
             os.replace(cur, self.base / "state.bak.json")
-        _write(cur, {"schema": "adaptive-service/1", "saved_utc": datetime.now(timezone.utc).isoformat(),
+        _write(cur, {"schema": "adaptive-service/1", "contract_id": self.contract_id, "saved_utc": datetime.now(timezone.utc).isoformat(),
                                           "meta": self.meta, "ranker": self.ranker.to_state(), "monitor": self.monitor.to_state()})
 
     # ----------------------------------------------------------------- freeze --
@@ -389,8 +470,8 @@ class Service:
                        for i in order if self.monitor.blocked(co["setups"][i])}
             lane = [i for i in order if co["symbols"][i] not in blocked][:TOP] if lane_ok else []
             mom = [(-(m if m is not None else -1e9), co["symbols"][i], i) for i, m in enumerate(co["mom_12_1"]) if m is not None]
-            fill_p = fill_probability(co["X"])
-            snap = {"schema": "adaptive-cohort/1", "session": session, "decided_utc": datetime.now(timezone.utc).isoformat(),
+            fill_p = fill_probability(co["X"]) if self.contract is None else None   # its target is the 10-session resting fill
+            snap = {"schema": "adaptive-cohort/1", "contract_id": self.contract_id, "session": session, "decided_utc": datetime.now(timezone.utc).isoformat(),
                     "symbols": co["symbols"], "plans": co["plans"], "setups": co["setups"], "bench": co["bench"], "final": out["final"],
                     "order": order, "regime": regime, "state": out["state"], "influence": out["influence"], "champion": out["champion"],
                     "missing_share": co["missing_share"], "crowding": out["crowding"], "abnormal": out["abnormal"],
@@ -416,22 +497,30 @@ class Service:
         done, recovered = [], []
         with _lock:
             files = sorted((self.base / "cohorts").glob("*.json")) if (self.base / "cohorts").exists() else []
-            due, pending = [], 0
+            due, pending, refused = [], 0, []
             for p in files:
                 snap = _read(p)
                 if not snap or snap.get("settled"):
                     continue
-                win = window_sessions(days, snap["session"], HORIZON)
+                if not self._owns(snap.get("contract_id")):
+                    refused.append({"session": snap.get("session"), "contract_id": snap.get("contract_id"),
+                                    "reason": "FOREIGN_CONTRACT_COHORT"})
+                    continue
+                win = window_sessions(days, snap["session"], self.horizon)
                 if win is None:
                     pending += 1                                       # PENDING_SETTLEMENT: its ten sessions have not all happened
                     continue
                 due.append((p, snap, win))
             if not due:
-                return {"settled": 0, "pending": pending}
+                return {"settled": 0, "pending": pending, **({"refused": refused} if refused else {})}
             self.load()
             log = self.meta.setdefault("settle_log", {})
             for p, snap, win in due:
                 session = snap["session"]
+                if session in log and not self._owns(log[session].get("contract_id")):
+                    refused.append({"session": session, "contract_id": log[session].get("contract_id"),
+                                    "reason": "FOREIGN_CONTRACT_SETTLE_LOG"})
+                    continue
                 if session in log:                                     # learning already committed: finish the interrupted steps only
                     row = log[session]
                     self._append_forward(row)
@@ -464,7 +553,10 @@ class Service:
                 self._append_forward(row)
                 self._mark_settled(p, snap, row)
                 done.append(session)
-        return {"settled": len(done), "sessions": done, "recovered": recovered, "pending": pending}
+        out = {"settled": len(done), "sessions": done, "recovered": recovered, "pending": pending}
+        if refused:
+            out["refused"] = refused
+        return out
 
     def _outcomes(self, snap: Mapping[str, Any], win: Sequence[str], history: Callable[[str], Any]) -> tuple[dict, np.ndarray, list[str]]:
         session, now = snap["session"], win[-1]
@@ -474,9 +566,15 @@ class Service:
                 bars, status = bars_window(history(sym), session, win)
             except Exception:
                 bars, status = None, MISSING_DATA
-            res.append(settle_plan(snap["plans"][i], bars, status=status))
+            if self.contract is None:
+                res.append(settle_plan(snap["plans"][i], bars, status=status))
+                if i in snap["picks"]["lead"]:
+                    wide[i] = settle_plan(snap["plans"][i], bars, stop_mult=1.5, breakeven=False, status=status)
+                continue
+            res.append(settle_contract(self.contract, snap["plans"][i], bars, status=status))
             if i in snap["picks"]["lead"]:
-                wide[i] = settle_plan(snap["plans"][i], bars, stop_mult=1.5, breakeven=False, status=status)
+                wide[i] = settle_contract(self.contract.derive(breakeven_trigger_pct=None), _widen(snap["plans"][i], 1.5),
+                                          bars, status=status)
         statuses = [r["status"] for r in res]
         y = np.asarray([r["y"] for r in res], dtype=float)
         known = np.isfinite(y)
@@ -502,7 +600,7 @@ class Service:
                "fill_rate": float(filled[known].mean()) if known.any() else None, "arms": arms,
                "state": snap["state"], "influence": snap["influence"], "regime": snap["regime"],
                "without_bars": int(statuses.count(MISSING_DATA)), "unknown": unknown, "outcomes": counts,
-               "admissible": admissible, "evidence": FORWARD, "_filled": filled.tolist()}
+               "admissible": admissible, "evidence": FORWARD, "contract_id": self.contract_id, "_filled": filled.tolist()}
         if snap.get("fill_p") and admissible:
             p_fill = np.asarray(snap["fill_p"], dtype=float)[known]
             base = float((_read(FILL_MODEL) or {}).get("base_rate") or 0.64)
@@ -513,7 +611,7 @@ class Service:
     def _append_forward(self, row: Mapping[str, Any]) -> None:
         """Append one settled row unless that exact row is already committed (idempotent recovery)."""
         path = self.base / "forward.jsonl"
-        rows, _ = _forward_sessions(path)
+        rows, _ = _forward_sessions(path)                     # idempotency check only; readers enforce the contract
         clean = {k: v for k, v in row.items() if k not in _LOCAL_KEYS}
         if any(r.get("session") == clean["session"] for r in rows):
             return
@@ -539,7 +637,7 @@ class Service:
                 "candidates": len(sym)}
 
     def forward(self) -> dict:
-        rows, error = _forward_sessions(self.base / "forward.jsonl")
+        rows, error = _forward_sessions(self.base / "forward.jsonl", self.contract_id, legacy_ok=self.contract is None)
         if error:
             return {"evidence": FORWARD, "sessions_settled": 0, "available": False, "error": error,
                     "text": "Forward evidence needs reconciliation. Statistics withheld."}
@@ -549,9 +647,9 @@ class Service:
             return out
         def series(a, b=None):
             return [r["arms"][a] - (r["arms"][b] if b else 0.0) for r in rows if r["arms"].get(a) is not None and (b is None or r["arms"].get(b) is not None)]
-        out["r_per_slot"] = {a: evidence(series(a), HORIZON) for a in ("benchmark", "adaptive", "lane", "equal_weight")}
-        out["adaptive_minus_benchmark"] = evidence(series("adaptive", "benchmark"), HORIZON)
-        out["lane_minus_equal_weight"] = evidence(series("lane", "equal_weight"), HORIZON)
+        out["r_per_slot"] = {a: evidence(series(a), self.horizon) for a in ("benchmark", "adaptive", "lane", "equal_weight")}
+        out["adaptive_minus_benchmark"] = evidence(series("adaptive", "benchmark"), self.horizon)
+        out["lane_minus_equal_weight"] = evidence(series("lane", "equal_weight"), self.horizon)
         fb = [r["fill_brier"] for r in rows if r.get("fill_brier")]
         if fb:
             m, b = float(np.mean([x["model"] for x in fb])), float(np.mean([x["base_rate"] for x in fb]))
@@ -563,18 +661,18 @@ class Service:
         spec = _read(LEAD)
         if not spec:
             return {"registered": False}
-        rows, error = _forward_sessions(self.base / "forward.jsonl")
+        rows, error = _forward_sessions(self.base / "forward.jsonl", self.contract_id, legacy_ok=self.contract is None)
         if error:
             return {"registered": True, "id": spec["id"], "lane": "SHADOW", "verdict": "BLOCKED",
                     "error": error, "evidence": FORWARD, "sessions_settled": 0}
         x = [r["arms"]["lead"] for r in rows if r["arms"].get("lead") is not None]
-        ev = evidence(x, HORIZON)
+        ev = evidence(x, self.horizon)
         t = ev["mean"] / ev["se"] if ev.get("se") else None
         out = {"registered": True, "id": spec["id"], "name": spec["name"], "lane": "SHADOW", "sha256": spec.get("sha256"),
                "sessions_settled": len(x), "checkpoints": spec["test"]["checkpoints"], "verdict": "PENDING", "evidence": FORWARD}
         for cp in spec["test"]["checkpoints"]:
             if len(x) >= cp["sessions"]:
-                e = evidence(x[: cp["sessions"]], HORIZON)
+                e = evidence(x[: cp["sessions"]], self.horizon)
                 tt = e["mean"] / e["se"] if e.get("se") else 0.0
                 out.setdefault("reached", []).append({"sessions": cp["sessions"], "t": tt, "mean_r_per_slot": e["mean"], "bar": cp["t_min"],
                                                       "passed": bool(tt >= cp["t_min"])})
