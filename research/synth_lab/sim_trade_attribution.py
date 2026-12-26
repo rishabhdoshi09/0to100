@@ -119,10 +119,9 @@ def run_name(scenario_name: str, seed: int, faulty: bool) -> str:
 
 
 def _write_json(path: Path, obj) -> None:
+    from core.atomic_io import atomic_write_text
     path.parent.mkdir(parents=True, exist_ok=True)
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(obj, default=str))
-    os.replace(tmp, path)
+    atomic_write_text(path, json.dumps(obj, default=str))
 
 
 def _one(job):
