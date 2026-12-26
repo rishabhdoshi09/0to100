@@ -1,0 +1,172 @@
+{
+ "reg_id": "PR-2026-12-26-PARTICIPATION-ACCEPTANCE",
+ "evidence_class": "SYNTHETIC LABORATORY \u00b7 NOT MARKET EVIDENCE",
+ "challenger": "without_outcomes",
+ "status": "REJECT",
+ "failed_rules": [
+  "R-a",
+  "R-b",
+  "R-c",
+  "R-d",
+  "R-g"
+ ],
+ "self_checks": {
+  "always_normal_equals_baseline": {
+   "runs": 65,
+   "identical": 65,
+   "ok": true
+  },
+  "never_trade_fails_participation": {
+   "runs": 65,
+   "rule_c_pass": false,
+   "ok": true
+  }
+ },
+ "seeds": [
+  52600,
+  52601,
+  52602,
+  52603,
+  52604
+ ],
+ "sessions_overridden": [],
+ "rules": {
+  "R-a": {
+   "pass": false,
+   "families": {
+    "predictable": {
+     "baseline_mean": -4.50507084593913,
+     "mean_d": 2.966742955042747,
+     "delta": 0.25,
+     "pass": true
+    },
+    "predictable_bull": {
+     "baseline_mean": 3.3138474156029303,
+     "mean_d": -2.4907458462022314,
+     "delta": 0.6627694831205861,
+     "pass": false
+    }
+   },
+   "pooled_delta": 0.25,
+   "pooled_lb95": -1.258419354189615,
+   "pooled_mean_d": 0.23799855442025794
+  },
+  "R-b": {
+   "pass": false,
+   "groups": {
+    "NO_EDGE": {
+     "assessable": true,
+     "baseline_mean_L": -4.295852850851095,
+     "mean_d_L": 2.809717072677247,
+     "p": 0.0625,
+     "effect_ok": true,
+     "mean_d_whole_return": 2.8097170726772434,
+     "whole_ok": true,
+     "p_holm": 0.1875,
+     "pass": false
+    },
+    "EDGE_LOSS": {
+     "assessable": true,
+     "baseline_mean_L": -3.512479364412406,
+     "mean_d_L": 0.7219626300338409,
+     "p": 0.1875,
+     "effect_ok": false,
+     "mean_d_whole_return": 0.8212781125701387,
+     "whole_ok": true,
+     "p_holm": 0.375,
+     "pass": false
+    },
+    "REVERSAL": {
+     "assessable": true,
+     "baseline_mean_L": -0.21446272196968635,
+     "mean_d_L": 0.46155265080645247,
+     "p": 0.3125,
+     "effect_ok": true,
+     "mean_d_whole_return": 0.7500015242006896,
+     "whole_ok": true,
+     "p_holm": 0.375,
+     "pass": false
+    }
+   },
+   "assessable": 3
+  },
+  "R-c": {
+   "pass": false,
+   "entry_ratio": 1.0398050365556457,
+   "mean_exposure_edge": 0.48216666666666674,
+   "family_entry_ratio": {
+    "predictable": 1.0512820512820513,
+    "predictable_bull": 1.0344827586206897
+   }
+  },
+  "R-d": {
+   "pass": false,
+   "mean_sharpe": -0.051300954893577035,
+   "p_vs_cash": 1.0,
+   "mean_return_pct": -0.3576131607478416,
+   "mean_sharpe_minus_random": -0.026023015564973127,
+   "p_vs_random": 1.0
+  },
+  "R-e": {
+   "pass": true,
+   "violations": 0,
+   "examples": [],
+   "runs": 65
+  },
+  "R-g": {
+   "pass": false,
+   "i_leave_one_family_out": {
+    "pass": false,
+    "families": {
+     "disappearing_signal": {
+      "mean_d_L": 1.8704513039289288,
+      "p": 0.0625
+     },
+     "false_breakouts": {
+      "mean_d_L": 1.0960264294801465,
+      "p": 0.0625
+     },
+     "prolonged_sideways": {
+      "mean_d_L": 1.5682863875061828,
+      "p": 0.0625
+     },
+     "random_walk": {
+      "mean_d_L": 1.6943884292144145,
+      "p": 0.03125
+     },
+     "regime_sequence": {
+      "mean_d_L": 1.713504201389465,
+      "p": 0.0625
+     },
+     "sudden_reversal": {
+      "mean_d_L": 2.131562398159349,
+      "p": 0.03125
+     }
+    }
+   },
+   "ii_family_share": {
+    "pass": true,
+    "share": {
+     "disappearing_signal": 0.06774022948211805,
+     "false_breakouts": 0.4310534851097814,
+     "prolonged_sideways": 0.20949771060660796,
+     "random_walk": 0.15033826877317932,
+     "regime_sequence": 0.14137030602831321,
+     "sudden_reversal": 0.0
+    }
+   },
+   "iii_timing": {
+    "pass": true,
+    "lower_half_mean_d_L": 0.6651174258777948,
+    "upper_half_mean_d_L": 0.47051501144077335
+   },
+   "iv_stress": {
+    "pass": true,
+    "mean_d_return": 2.4738795586077797,
+    "tolerance": 0.8794610008465515,
+    "mean_d_max_dd": -3.4608478619976224
+   }
+  }
+ }
+}
+verdict without_outcomes exit=0

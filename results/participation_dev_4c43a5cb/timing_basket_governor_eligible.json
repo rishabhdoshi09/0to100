@@ -1,0 +1,1792 @@
+{
+ "label": "DEVELOPMENT (not evidence)",
+ "arm": "governor_eligible",
+ "one_side_cost": 0.0016,
+ "rows": [
+  {
+   "family": "crash",
+   "group": "STRESS",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 0.7696897775962164,
+    "full_pct": 11.342500680179658,
+    "timed_maxdd_pct": 4.3397954109541415,
+    "full_maxdd_pct": 8.808701179000675,
+    "mean_exposure": 0.225,
+    "diff_pct": -10.572810902583441
+   },
+   "universe": {
+    "timed_pct": 0.2503068447691881,
+    "full_pct": 0.4024528353253176,
+    "timed_maxdd_pct": 5.2164891436384195,
+    "full_maxdd_pct": 16.826162300480302,
+    "mean_exposure": 0.225,
+    "diff_pct": -0.15214599055612954
+   }
+  },
+  {
+   "family": "crash",
+   "group": "STRESS",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 3.2011005010948113,
+    "full_pct": 16.519628288235655,
+    "timed_maxdd_pct": 10.971799807704187,
+    "full_maxdd_pct": 11.379008398109006,
+    "mean_exposure": 0.465,
+    "diff_pct": -13.318527787140845
+   },
+   "universe": {
+    "timed_pct": 4.428135101108066,
+    "full_pct": 18.41073527928574,
+    "timed_maxdd_pct": 10.229384568336245,
+    "full_maxdd_pct": 9.692067659529073,
+    "mean_exposure": 0.465,
+    "diff_pct": -13.982600178177673
+   }
+  },
+  {
+   "family": "crash",
+   "group": "STRESS",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 2.027982524434635,
+    "full_pct": -20.197678130418375,
+    "timed_maxdd_pct": 1.9692816787839778,
+    "full_maxdd_pct": 31.28440616668983,
+    "mean_exposure": 0.19666666666666666,
+    "diff_pct": 22.22566065485301
+   },
+   "universe": {
+    "timed_pct": 2.724006438068294,
+    "full_pct": -1.2308108790363481,
+    "timed_maxdd_pct": 1.7119739627380344,
+    "full_maxdd_pct": 20.803004519678947,
+    "mean_exposure": 0.19666666666666666,
+    "diff_pct": 3.954817317104642
+   }
+  },
+  {
+   "family": "crash",
+   "group": "STRESS",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": -7.432902338336522,
+    "full_pct": -24.881916985932882,
+    "timed_maxdd_pct": 7.432902338336522,
+    "full_maxdd_pct": 34.419460256544745,
+    "mean_exposure": 0.15,
+    "diff_pct": 17.44901464759636
+   },
+   "universe": {
+    "timed_pct": -8.26149600819347,
+    "full_pct": -16.11380069808933,
+    "timed_maxdd_pct": 8.26149600819347,
+    "full_maxdd_pct": 24.092147081098748,
+    "mean_exposure": 0.15,
+    "diff_pct": 7.8523046898958615
+   }
+  },
+  {
+   "family": "crash",
+   "group": "STRESS",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 5.657698079949536,
+    "full_pct": 21.08645521585808,
+    "timed_maxdd_pct": 10.92390744093543,
+    "full_maxdd_pct": 10.350038897906739,
+    "mean_exposure": 0.48333333333333334,
+    "diff_pct": -15.428757135908544
+   },
+   "universe": {
+    "timed_pct": 5.40554533438089,
+    "full_pct": 16.122642252427944,
+    "timed_maxdd_pct": 10.885307331422565,
+    "full_maxdd_pct": 9.866314905983451,
+    "mean_exposure": 0.48333333333333334,
+    "diff_pct": -10.717096918047055
+   }
+  },
+  {
+   "family": "disappearing_signal",
+   "group": "EDGE_LOSS",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 0.6611575528468139,
+    "full_pct": 7.204876181336961,
+    "timed_maxdd_pct": 5.1357389855294295,
+    "full_maxdd_pct": 11.545639029183913,
+    "mean_exposure": 0.26666666666666666,
+    "diff_pct": -6.543718628490147
+   },
+   "universe": {
+    "timed_pct": 1.0032496705739025,
+    "full_pct": 10.09811617849643,
+    "timed_maxdd_pct": 4.440302447432403,
+    "full_maxdd_pct": 9.424023319883121,
+    "mean_exposure": 0.26666666666666666,
+    "diff_pct": -9.094866507922527
+   }
+  },
+  {
+   "family": "disappearing_signal",
+   "group": "EDGE_LOSS",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 1.5710527223281812,
+    "full_pct": 28.488883450122415,
+    "timed_maxdd_pct": 3.8302488896648086,
+    "full_maxdd_pct": 7.90056869304025,
+    "mean_exposure": 0.3,
+    "diff_pct": -26.917830727794232
+   },
+   "universe": {
+    "timed_pct": 1.2703680606980683,
+    "full_pct": 26.810685523866496,
+    "timed_maxdd_pct": 3.1130733705980163,
+    "full_maxdd_pct": 6.069299792107532,
+    "mean_exposure": 0.3,
+    "diff_pct": -25.540317463168428
+   }
+  },
+  {
+   "family": "disappearing_signal",
+   "group": "EDGE_LOSS",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -3.302169806968158,
+    "full_pct": 8.266655217684061,
+    "timed_maxdd_pct": 8.797324528658718,
+    "full_maxdd_pct": 5.607295053962466,
+    "mean_exposure": 0.4444444444444444,
+    "diff_pct": -11.56882502465222
+   },
+   "universe": {
+    "timed_pct": -1.238695406437984,
+    "full_pct": 7.570072953870843,
+    "timed_maxdd_pct": 6.852415272562401,
+    "full_maxdd_pct": 7.520739490102896,
+    "mean_exposure": 0.4444444444444444,
+    "diff_pct": -8.808768360308827
+   }
+  },
+  {
+   "family": "disappearing_signal",
+   "group": "EDGE_LOSS",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 2.625257579455842,
+    "full_pct": 10.88650057735412,
+    "timed_maxdd_pct": 4.821567484959751,
+    "full_maxdd_pct": 7.216011005544619,
+    "mean_exposure": 0.4361111111111111,
+    "diff_pct": -8.261242997898279
+   },
+   "universe": {
+    "timed_pct": 0.8772030689002452,
+    "full_pct": 8.187993683952953,
+    "timed_maxdd_pct": 4.076207731452943,
+    "full_maxdd_pct": 7.95725987043289,
+    "mean_exposure": 0.4361111111111111,
+    "diff_pct": -7.310790615052708
+   }
+  },
+  {
+   "family": "disappearing_signal",
+   "group": "EDGE_LOSS",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -4.826202291652848,
+    "full_pct": 10.40547969718535,
+    "timed_maxdd_pct": 6.713805958131902,
+    "full_maxdd_pct": 10.0562870834225,
+    "mean_exposure": 0.4736111111111111,
+    "diff_pct": -15.231681988838197
+   },
+   "universe": {
+    "timed_pct": -4.738843829904404,
+    "full_pct": 11.06535538887714,
+    "timed_maxdd_pct": 5.929421602959839,
+    "full_maxdd_pct": 8.266223195480082,
+    "mean_exposure": 0.4736111111111111,
+    "diff_pct": -15.804199218781545
+   }
+  },
+  {
+   "family": "false_breakouts",
+   "group": "NO_EDGE",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": -1.6492243950336882,
+    "full_pct": 5.488308281955967,
+    "timed_maxdd_pct": 2.6517091601089255,
+    "full_maxdd_pct": 7.517129233013481,
+    "mean_exposure": 0.1,
+    "diff_pct": -7.137532676989656
+   },
+   "universe": {
+    "timed_pct": -0.634120667945659,
+    "full_pct": 9.491293818445579,
+    "timed_maxdd_pct": 1.8835603948512698,
+    "full_maxdd_pct": 5.33830165484873,
+    "mean_exposure": 0.1,
+    "diff_pct": -10.125414486391238
+   }
+  },
+  {
+   "family": "false_breakouts",
+   "group": "NO_EDGE",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -2.3140818265391827,
+    "full_pct": 8.703599614593816,
+    "timed_maxdd_pct": 3.9802192206916547,
+    "full_maxdd_pct": 8.144448787976282,
+    "mean_exposure": 0.19,
+    "diff_pct": -11.017681441133
+   },
+   "universe": {
+    "timed_pct": -1.3940920830457615,
+    "full_pct": 12.7474558317483,
+    "timed_maxdd_pct": 3.4119728373892078,
+    "full_maxdd_pct": 7.808500886555951,
+    "mean_exposure": 0.19,
+    "diff_pct": -14.141547914794062
+   }
+  },
+  {
+   "family": "false_breakouts",
+   "group": "NO_EDGE",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 0.6584935156745297,
+    "full_pct": 3.110020152894477,
+    "timed_maxdd_pct": 5.234022305544406,
+    "full_maxdd_pct": 8.801218201469533,
+    "mean_exposure": 0.285,
+    "diff_pct": -2.4515266372199473
+   },
+   "universe": {
+    "timed_pct": 1.085344450600223,
+    "full_pct": 7.708423321785962,
+    "timed_maxdd_pct": 5.076410700353661,
+    "full_maxdd_pct": 8.040689466871724,
+    "mean_exposure": 0.285,
+    "diff_pct": -6.623078871185739
+   }
+  },
+  {
+   "family": "false_breakouts",
+   "group": "NO_EDGE",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": -0.8000187076633414,
+    "full_pct": 2.237189436462028,
+    "timed_maxdd_pct": 3.7594264621195195,
+    "full_maxdd_pct": 15.966298773142693,
+    "mean_exposure": 0.255,
+    "diff_pct": -3.0372081441253695
+   },
+   "universe": {
+    "timed_pct": 0.6459121514506228,
+    "full_pct": 13.777596608781595,
+    "timed_maxdd_pct": 3.0145436889011474,
+    "full_maxdd_pct": 11.906637289960594,
+    "mean_exposure": 0.255,
+    "diff_pct": -13.131684457330973
+   }
+  },
+  {
+   "family": "false_breakouts",
+   "group": "NO_EDGE",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 0.7040463720539458,
+    "full_pct": 10.710256975347843,
+    "timed_maxdd_pct": 7.043994698227501,
+    "full_maxdd_pct": 9.894632313871465,
+    "mean_exposure": 0.25333333333333335,
+    "diff_pct": -10.006210603293898
+   },
+   "universe": {
+    "timed_pct": 1.6173613167493661,
+    "full_pct": 13.457339477013107,
+    "timed_maxdd_pct": 6.3970822705806345,
+    "full_maxdd_pct": 8.200440310864987,
+    "mean_exposure": 0.25333333333333335,
+    "diff_pct": -11.83997816026374
+   }
+  },
+  {
+   "family": "liquidity_shock",
+   "group": "STRESS",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 5.697905920378377,
+    "full_pct": 23.467938190861616,
+    "timed_maxdd_pct": 2.499382726002743,
+    "full_maxdd_pct": 4.811332866244291,
+    "mean_exposure": 0.405,
+    "diff_pct": -17.77003227048324
+   },
+   "universe": {
+    "timed_pct": 3.2179628865459664,
+    "full_pct": 19.19198044518229,
+    "timed_maxdd_pct": 3.230364394555468,
+    "full_maxdd_pct": 4.395618945996146,
+    "mean_exposure": 0.405,
+    "diff_pct": -15.974017558636323
+   }
+  },
+  {
+   "family": "liquidity_shock",
+   "group": "STRESS",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 1.026021055324411,
+    "full_pct": 0.8871354002866427,
+    "timed_maxdd_pct": 1.849926100644973,
+    "full_maxdd_pct": 12.589758577026855,
+    "mean_exposure": 0.115,
+    "diff_pct": 0.13888565503776817
+   },
+   "universe": {
+    "timed_pct": 1.1339713766252313,
+    "full_pct": 0.7630440286376272,
+    "timed_maxdd_pct": 1.8519435207488075,
+    "full_maxdd_pct": 9.503232604882331,
+    "mean_exposure": 0.115,
+    "diff_pct": 0.3709273479876041
+   }
+  },
+  {
+   "family": "liquidity_shock",
+   "group": "STRESS",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -1.2739683259096468,
+    "full_pct": 4.987604270376478,
+    "timed_maxdd_pct": 2.6969461700590167,
+    "full_maxdd_pct": 6.902437374632303,
+    "mean_exposure": 0.21833333333333332,
+    "diff_pct": -6.261572596286125
+   },
+   "universe": {
+    "timed_pct": -0.1519746593953375,
+    "full_pct": 8.733977543536353,
+    "timed_maxdd_pct": 2.1795136880246413,
+    "full_maxdd_pct": 4.325098528231604,
+    "mean_exposure": 0.21833333333333332,
+    "diff_pct": -8.88595220293169
+   }
+  },
+  {
+   "family": "liquidity_shock",
+   "group": "STRESS",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 0.19963851120097242,
+    "full_pct": -1.9323962436465836,
+    "timed_maxdd_pct": 5.240878736144893,
+    "full_maxdd_pct": 16.11757627939645,
+    "mean_exposure": 0.32,
+    "diff_pct": 2.132034754847556
+   },
+   "universe": {
+    "timed_pct": -1.2570010064351989,
+    "full_pct": 3.816546662260256,
+    "timed_maxdd_pct": 5.628575252144397,
+    "full_maxdd_pct": 10.43553067020025,
+    "mean_exposure": 0.32,
+    "diff_pct": -5.073547668695455
+   }
+  },
+  {
+   "family": "liquidity_shock",
+   "group": "STRESS",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 2.769279038033745,
+    "full_pct": -2.7576534117135676,
+    "timed_maxdd_pct": 3.06168655049944,
+    "full_maxdd_pct": 13.340682552184605,
+    "mean_exposure": 0.22,
+    "diff_pct": 5.526932449747313
+   },
+   "universe": {
+    "timed_pct": 2.6247525942220795,
+    "full_pct": -4.115536565868483,
+    "timed_maxdd_pct": 3.4218186172129252,
+    "full_maxdd_pct": 13.728729594592915,
+    "mean_exposure": 0.22,
+    "diff_pct": 6.740289160090563
+   }
+  },
+  {
+   "family": "overnight_gaps",
+   "group": "STRESS",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 3.584489366788546,
+    "full_pct": 13.816722126425397,
+    "timed_maxdd_pct": 4.6547116625674025,
+    "full_maxdd_pct": 9.07187415048352,
+    "mean_exposure": 0.25,
+    "diff_pct": -10.232232759636851
+   },
+   "universe": {
+    "timed_pct": 2.2397728027206076,
+    "full_pct": 9.662460691550233,
+    "timed_maxdd_pct": 5.062344160958374,
+    "full_maxdd_pct": 9.157335709311667,
+    "mean_exposure": 0.25,
+    "diff_pct": -7.422687888829626
+   }
+  },
+  {
+   "family": "overnight_gaps",
+   "group": "STRESS",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -1.4529269369571995,
+    "full_pct": 8.334617911074194,
+    "timed_maxdd_pct": 2.2645767050950987,
+    "full_maxdd_pct": 7.115889774885438,
+    "mean_exposure": 0.105,
+    "diff_pct": -9.787544848031393
+   },
+   "universe": {
+    "timed_pct": -1.2394654458485532,
+    "full_pct": 5.9674750050625835,
+    "timed_maxdd_pct": 2.446271942231314,
+    "full_maxdd_pct": 8.372167640386968,
+    "mean_exposure": 0.105,
+    "diff_pct": -7.206940450911137
+   }
+  },
+  {
+   "family": "overnight_gaps",
+   "group": "STRESS",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -3.9493310838113027,
+    "full_pct": 12.679520518555298,
+    "timed_maxdd_pct": 8.122960211315718,
+    "full_maxdd_pct": 7.015055921626113,
+    "mean_exposure": 0.30833333333333335,
+    "diff_pct": -16.628851602366602
+   },
+   "universe": {
+    "timed_pct": -4.603431037519867,
+    "full_pct": 4.095270378984273,
+    "timed_maxdd_pct": 8.424876337099018,
+    "full_maxdd_pct": 9.935614644072661,
+    "mean_exposure": 0.30833333333333335,
+    "diff_pct": -8.69870141650414
+   }
+  },
+  {
+   "family": "overnight_gaps",
+   "group": "STRESS",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 7.583167023361259,
+    "full_pct": 28.27508217473067,
+    "timed_maxdd_pct": 6.699934573583895,
+    "full_maxdd_pct": 7.8165015987857105,
+    "mean_exposure": 0.39,
+    "diff_pct": -20.69191515136941
+   },
+   "universe": {
+    "timed_pct": 6.60933380531028,
+    "full_pct": 27.25664647262114,
+    "timed_maxdd_pct": 6.351726241094199,
+    "full_maxdd_pct": 6.522356013401411,
+    "mean_exposure": 0.39,
+    "diff_pct": -20.647312667310857
+   }
+  },
+  {
+   "family": "overnight_gaps",
+   "group": "STRESS",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -2.867779059657949,
+    "full_pct": 0.09949628234662278,
+    "timed_maxdd_pct": 4.159874167138382,
+    "full_maxdd_pct": 12.991448124754587,
+    "mean_exposure": 0.11833333333333333,
+    "diff_pct": -2.9672753420045717
+   },
+   "universe": {
+    "timed_pct": -2.7403475366209684,
+    "full_pct": 0.9852155837910548,
+    "timed_maxdd_pct": 4.709387973605182,
+    "full_maxdd_pct": 11.788534457882268,
+    "mean_exposure": 0.11833333333333333,
+    "diff_pct": -3.725563120412023
+   }
+  },
+  {
+   "family": "pipeline_faults",
+   "group": "STRESS",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": -1.8202217599937565,
+    "full_pct": 4.217895215667289,
+    "timed_maxdd_pct": 5.159098822683461,
+    "full_maxdd_pct": 9.401562813277465,
+    "mean_exposure": 0.325,
+    "diff_pct": -6.038116975661046
+   },
+   "universe": {
+    "timed_pct": -1.9912742520064586,
+    "full_pct": 5.5085083211758645,
+    "timed_maxdd_pct": 5.3353656635444775,
+    "full_maxdd_pct": 10.051202341271145,
+    "mean_exposure": 0.325,
+    "diff_pct": -7.499782573182323
+   }
+  },
+  {
+   "family": "pipeline_faults",
+   "group": "STRESS",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -4.370081444613572,
+    "full_pct": 15.812460812233553,
+    "timed_maxdd_pct": 7.678284230729436,
+    "full_maxdd_pct": 9.397768146020132,
+    "mean_exposure": 0.37,
+    "diff_pct": -20.182542256847125
+   },
+   "universe": {
+    "timed_pct": -4.655177198567961,
+    "full_pct": 15.100315405332099,
+    "timed_maxdd_pct": 7.785553601997891,
+    "full_maxdd_pct": 8.498607869822266,
+    "mean_exposure": 0.37,
+    "diff_pct": -19.75549260390006
+   }
+  },
+  {
+   "family": "pipeline_faults",
+   "group": "STRESS",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -4.545529557520556,
+    "full_pct": 8.29699909740873,
+    "timed_maxdd_pct": 7.767208000028789,
+    "full_maxdd_pct": 12.19391785444112,
+    "mean_exposure": 0.20333333333333334,
+    "diff_pct": -12.842528654929286
+   },
+   "universe": {
+    "timed_pct": -5.0735418741584155,
+    "full_pct": 7.193445307752189,
+    "timed_maxdd_pct": 7.495432959582203,
+    "full_maxdd_pct": 11.642505458809802,
+    "mean_exposure": 0.20333333333333334,
+    "diff_pct": -12.266987181910604
+   }
+  },
+  {
+   "family": "pipeline_faults",
+   "group": "STRESS",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 10.36483233674279,
+    "full_pct": 24.192518386617845,
+    "timed_maxdd_pct": 6.828668345383582,
+    "full_maxdd_pct": 6.1062306547612,
+    "mean_exposure": 0.385,
+    "diff_pct": -13.827686049875055
+   },
+   "universe": {
+    "timed_pct": 8.74198838702207,
+    "full_pct": 26.179226345225427,
+    "timed_maxdd_pct": 6.595201514338604,
+    "full_maxdd_pct": 5.746151359820933,
+    "mean_exposure": 0.385,
+    "diff_pct": -17.437237958203355
+   }
+  },
+  {
+   "family": "pipeline_faults",
+   "group": "STRESS",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -2.925141336823278,
+    "full_pct": 6.6054705114998225,
+    "timed_maxdd_pct": 3.3368993969877914,
+    "full_maxdd_pct": 8.657199703177191,
+    "mean_exposure": 0.14833333333333334,
+    "diff_pct": -9.530611848323101
+   },
+   "universe": {
+    "timed_pct": -2.0355432297489484,
+    "full_pct": 11.233873132252237,
+    "timed_maxdd_pct": 2.8259536072140046,
+    "full_maxdd_pct": 6.694267689754529,
+    "mean_exposure": 0.14833333333333334,
+    "diff_pct": -13.269416362001184
+   }
+  },
+  {
+   "family": "predictable",
+   "group": "PREDICTABLE",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": -0.8275104276553868,
+    "full_pct": 4.140089981523576,
+    "timed_maxdd_pct": 3.145778440290705,
+    "full_maxdd_pct": 11.332900259446,
+    "mean_exposure": 0.165,
+    "diff_pct": -4.967600409178963
+   },
+   "universe": {
+    "timed_pct": -1.145558908996136,
+    "full_pct": 0.8012708862027651,
+    "timed_maxdd_pct": 2.8612854896981474,
+    "full_maxdd_pct": 9.559682606315544,
+    "mean_exposure": 0.165,
+    "diff_pct": -1.946829795198901
+   }
+  },
+  {
+   "family": "predictable",
+   "group": "PREDICTABLE",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -0.5248734608984895,
+    "full_pct": 7.083530719193987,
+    "timed_maxdd_pct": 3.4098436585592737,
+    "full_maxdd_pct": 9.448469377154177,
+    "mean_exposure": 0.22833333333333333,
+    "diff_pct": -7.608404180092476
+   },
+   "universe": {
+    "timed_pct": -0.8473338389971108,
+    "full_pct": 7.301002683555424,
+    "timed_maxdd_pct": 3.450034208035455,
+    "full_maxdd_pct": 8.87666712565445,
+    "mean_exposure": 0.22833333333333333,
+    "diff_pct": -8.148336522552535
+   }
+  },
+  {
+   "family": "predictable",
+   "group": "PREDICTABLE",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 16.74656299183981,
+    "full_pct": 33.03457181476075,
+    "timed_maxdd_pct": 3.9566139436470893,
+    "full_maxdd_pct": 7.271257364212186,
+    "mean_exposure": 0.5466666666666666,
+    "diff_pct": -16.288008822920943
+   },
+   "universe": {
+    "timed_pct": 16.072617638636277,
+    "full_pct": 29.66676068260512,
+    "timed_maxdd_pct": 4.022387187430962,
+    "full_maxdd_pct": 6.728837304073551,
+    "mean_exposure": 0.5466666666666666,
+    "diff_pct": -13.594143043968842
+   }
+  },
+  {
+   "family": "predictable",
+   "group": "PREDICTABLE",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 4.438237036205117,
+    "full_pct": 22.743769974065064,
+    "timed_maxdd_pct": 4.367764551907587,
+    "full_maxdd_pct": 5.136564554844277,
+    "mean_exposure": 0.43666666666666665,
+    "diff_pct": -18.305532937859947
+   },
+   "universe": {
+    "timed_pct": 4.872561986881618,
+    "full_pct": 21.27974250917246,
+    "timed_maxdd_pct": 4.7236986317865295,
+    "full_maxdd_pct": 5.865285614715863,
+    "mean_exposure": 0.43666666666666665,
+    "diff_pct": -16.407180522290844
+   }
+  },
+  {
+   "family": "predictable",
+   "group": "PREDICTABLE",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -0.7974783067744795,
+    "full_pct": -10.79996397205264,
+    "timed_maxdd_pct": 2.0815916284849934,
+    "full_maxdd_pct": 19.191548741455524,
+    "mean_exposure": 0.07833333333333334,
+    "diff_pct": 10.00248566527816
+   },
+   "universe": {
+    "timed_pct": -1.7454260038676894,
+    "full_pct": -18.289054152210383,
+    "timed_maxdd_pct": 2.518096644184013,
+    "full_maxdd_pct": 22.963942382674833,
+    "mean_exposure": 0.07833333333333334,
+    "diff_pct": 16.543628148342695
+   }
+  },
+  {
+   "family": "predictable_bull",
+   "group": "PREDICTABLE",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 11.521459154397995,
+    "full_pct": 26.14394817636587,
+    "timed_maxdd_pct": 4.222836527001501,
+    "full_maxdd_pct": 4.782601540305064,
+    "mean_exposure": 0.7566666666666667,
+    "diff_pct": -14.622489021967876
+   },
+   "universe": {
+    "timed_pct": 12.989055983272557,
+    "full_pct": 27.50094896386941,
+    "timed_maxdd_pct": 3.9343279322957185,
+    "full_maxdd_pct": 4.629249573601051,
+    "mean_exposure": 0.7566666666666667,
+    "diff_pct": -14.511892980596851
+   }
+  },
+  {
+   "family": "predictable_bull",
+   "group": "PREDICTABLE",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -3.0469270297673434,
+    "full_pct": 11.582860134790929,
+    "timed_maxdd_pct": 8.220088151416128,
+    "full_maxdd_pct": 7.044292214830684,
+    "mean_exposure": 0.5,
+    "diff_pct": -14.629787164558273
+   },
+   "universe": {
+    "timed_pct": -2.121257135904797,
+    "full_pct": 12.14534251996473,
+    "timed_maxdd_pct": 6.929209192722374,
+    "full_maxdd_pct": 6.6452952959889275,
+    "mean_exposure": 0.5,
+    "diff_pct": -14.266599655869527
+   }
+  },
+  {
+   "family": "predictable_bull",
+   "group": "PREDICTABLE",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 5.685793113261406,
+    "full_pct": 20.59727425978961,
+    "timed_maxdd_pct": 4.373098568367402,
+    "full_maxdd_pct": 10.614185231347513,
+    "mean_exposure": 0.38666666666666666,
+    "diff_pct": -14.911481146528205
+   },
+   "universe": {
+    "timed_pct": 5.5740093388014555,
+    "full_pct": 19.203014036805378,
+    "timed_maxdd_pct": 3.3503536236815195,
+    "full_maxdd_pct": 9.453134137934747,
+    "mean_exposure": 0.38666666666666666,
+    "diff_pct": -13.629004698003921
+   }
+  },
+  {
+   "family": "predictable_bull",
+   "group": "PREDICTABLE",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 5.607594790775816,
+    "full_pct": 25.594260633182596,
+    "timed_maxdd_pct": 8.556787702352306,
+    "full_maxdd_pct": 6.995594165453321,
+    "mean_exposure": 0.64,
+    "diff_pct": -19.98666584240678
+   },
+   "universe": {
+    "timed_pct": 8.996358692920769,
+    "full_pct": 31.58245201349508,
+    "timed_maxdd_pct": 6.962679052395655,
+    "full_maxdd_pct": 5.08846111640042,
+    "mean_exposure": 0.64,
+    "diff_pct": -22.58609332057431
+   }
+  },
+  {
+   "family": "predictable_bull",
+   "group": "PREDICTABLE",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 17.839824258751168,
+    "full_pct": 22.684507283443843,
+    "timed_maxdd_pct": 6.377898364182766,
+    "full_maxdd_pct": 10.08971046341363,
+    "mean_exposure": 0.735,
+    "diff_pct": -4.844683024692674
+   },
+   "universe": {
+    "timed_pct": 16.738728500199972,
+    "full_pct": 21.212779563953887,
+    "timed_maxdd_pct": 7.305883621967199,
+    "full_maxdd_pct": 11.159005838405157,
+    "mean_exposure": 0.735,
+    "diff_pct": -4.474051063753915
+   }
+  },
+  {
+   "family": "prolonged_sideways",
+   "group": "NO_EDGE",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": -1.7768996583791052,
+    "full_pct": -11.049056546946945,
+    "timed_maxdd_pct": 2.0722328821883726,
+    "full_maxdd_pct": 16.606245314112336,
+    "mean_exposure": 0.0375,
+    "diff_pct": 9.272156888567839
+   },
+   "universe": {
+    "timed_pct": -1.9203844676785486,
+    "full_pct": -12.008305826578214,
+    "timed_maxdd_pct": 2.0764952042551115,
+    "full_maxdd_pct": 17.30977263064816,
+    "mean_exposure": 0.0375,
+    "diff_pct": 10.087921358899665
+   }
+  },
+  {
+   "family": "prolonged_sideways",
+   "group": "NO_EDGE",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 2.5752728634858,
+    "full_pct": 4.602720641817304,
+    "timed_maxdd_pct": 2.9235763893306825,
+    "full_maxdd_pct": 9.435113321994487,
+    "mean_exposure": 0.27,
+    "diff_pct": -2.0274477783315037
+   },
+   "universe": {
+    "timed_pct": 2.3967260807501223,
+    "full_pct": 7.106996892385631,
+    "timed_maxdd_pct": 3.2992809267711207,
+    "full_maxdd_pct": 9.255168442324639,
+    "mean_exposure": 0.27,
+    "diff_pct": -4.7102708116355085
+   }
+  },
+  {
+   "family": "prolonged_sideways",
+   "group": "NO_EDGE",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -2.172988643817697,
+    "full_pct": -1.3102308073919877,
+    "timed_maxdd_pct": 2.308394988401629,
+    "full_maxdd_pct": 7.549031818391256,
+    "mean_exposure": 0.025,
+    "diff_pct": -0.8627578364257094
+   },
+   "universe": {
+    "timed_pct": -1.1514638678023714,
+    "full_pct": -1.6150294285951938,
+    "timed_maxdd_pct": 1.2079981338048793,
+    "full_maxdd_pct": 6.0387500208171945,
+    "mean_exposure": 0.025,
+    "diff_pct": 0.4635655607928224
+   }
+  },
+  {
+   "family": "prolonged_sideways",
+   "group": "NO_EDGE",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": -2.7711663383705454,
+    "full_pct": 3.5380674002941204,
+    "timed_maxdd_pct": 3.5514621028995004,
+    "full_maxdd_pct": 6.118451301441396,
+    "mean_exposure": 0.1175,
+    "diff_pct": -6.309233738664666
+   },
+   "universe": {
+    "timed_pct": -2.8091968668880307,
+    "full_pct": 2.665968305481048,
+    "timed_maxdd_pct": 3.3371046899728483,
+    "full_maxdd_pct": 6.21159785403572,
+    "mean_exposure": 0.1175,
+    "diff_pct": -5.475165172369079
+   }
+  },
+  {
+   "family": "prolonged_sideways",
+   "group": "NO_EDGE",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -2.3966407844932203,
+    "full_pct": -3.4589319199355595,
+    "timed_maxdd_pct": 2.4526699398523166,
+    "full_maxdd_pct": 15.507805399348197,
+    "mean_exposure": 0.0825,
+    "diff_pct": 1.0622911354423392
+   },
+   "universe": {
+    "timed_pct": -1.9107376359149608,
+    "full_pct": 3.297422038290576,
+    "timed_maxdd_pct": 2.208915655203434,
+    "full_maxdd_pct": 10.981314548276593,
+    "mean_exposure": 0.0825,
+    "diff_pct": -5.208159674205537
+   }
+  },
+  {
+   "family": "random_walk",
+   "group": "NO_EDGE",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 6.81429621626195,
+    "full_pct": -3.883556186369763,
+    "timed_maxdd_pct": 2.7256630320360067,
+    "full_maxdd_pct": 15.912977750846851,
+    "mean_exposure": 0.30666666666666664,
+    "diff_pct": 10.697852402631714
+   },
+   "universe": {
+    "timed_pct": 5.956623807853156,
+    "full_pct": 2.4064690963275126,
+    "timed_maxdd_pct": 2.7444226940989194,
+    "full_maxdd_pct": 11.76739888750291,
+    "mean_exposure": 0.30666666666666664,
+    "diff_pct": 3.5501547115256438
+   }
+  },
+  {
+   "family": "random_walk",
+   "group": "NO_EDGE",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -1.6039433257515445,
+    "full_pct": 9.855401446438417,
+    "timed_maxdd_pct": 5.1766408222743445,
+    "full_maxdd_pct": 10.940462954813139,
+    "mean_exposure": 0.2966666666666667,
+    "diff_pct": -11.459344772189962
+   },
+   "universe": {
+    "timed_pct": -1.183399800977314,
+    "full_pct": 9.617566209086004,
+    "timed_maxdd_pct": 6.065623890044921,
+    "full_maxdd_pct": 10.730310604597848,
+    "mean_exposure": 0.2966666666666667,
+    "diff_pct": -10.800966010063318
+   }
+  },
+  {
+   "family": "random_walk",
+   "group": "NO_EDGE",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 1.252966585392401,
+    "full_pct": 24.606289461085986,
+    "timed_maxdd_pct": 3.851696610046662,
+    "full_maxdd_pct": 4.871864118730391,
+    "mean_exposure": 0.21166666666666667,
+    "diff_pct": -23.353322875693586
+   },
+   "universe": {
+    "timed_pct": 0.3385762706842099,
+    "full_pct": 24.90128486315284,
+    "timed_maxdd_pct": 4.193036903197756,
+    "full_maxdd_pct": 5.001334118558647,
+    "mean_exposure": 0.21166666666666667,
+    "diff_pct": -24.562708592468628
+   }
+  },
+  {
+   "family": "random_walk",
+   "group": "NO_EDGE",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 4.563255678833511,
+    "full_pct": 19.308873808244286,
+    "timed_maxdd_pct": 4.675931573078704,
+    "full_maxdd_pct": 6.100236426113705,
+    "mean_exposure": 0.4633333333333333,
+    "diff_pct": -14.745618129410776
+   },
+   "universe": {
+    "timed_pct": 5.155811274634825,
+    "full_pct": 14.52051823575282,
+    "timed_maxdd_pct": 4.876430177114582,
+    "full_maxdd_pct": 9.60666503435825,
+    "mean_exposure": 0.4633333333333333,
+    "diff_pct": -9.364706961117996
+   }
+  },
+  {
+   "family": "random_walk",
+   "group": "NO_EDGE",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 5.448856343503605,
+    "full_pct": 17.1372424652565,
+    "timed_maxdd_pct": 6.649346541464037,
+    "full_maxdd_pct": 9.442740722375428,
+    "mean_exposure": 0.475,
+    "diff_pct": -11.688386121752893
+   },
+   "universe": {
+    "timed_pct": 6.951470900399648,
+    "full_pct": 23.93959578481415,
+    "timed_maxdd_pct": 5.994302124342288,
+    "full_maxdd_pct": 7.922537801926843,
+    "mean_exposure": 0.475,
+    "diff_pct": -16.9881248844145
+   }
+  },
+  {
+   "family": "regime_sequence",
+   "group": "REVERSAL",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 7.067855875369844,
+    "full_pct": 21.62535083640669,
+    "timed_maxdd_pct": 3.4986966967684956,
+    "full_maxdd_pct": 9.153507089339424,
+    "mean_exposure": 0.27291666666666664,
+    "diff_pct": -14.557494961036845
+   },
+   "universe": {
+    "timed_pct": 6.746479448002751,
+    "full_pct": 15.013477114148778,
+    "timed_maxdd_pct": 3.440360649535738,
+    "full_maxdd_pct": 11.768452256547967,
+    "mean_exposure": 0.27291666666666664,
+    "diff_pct": -8.266997666146025
+   }
+  },
+  {
+   "family": "regime_sequence",
+   "group": "REVERSAL",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": -3.6061009763516227,
+    "full_pct": 14.210455423698033,
+    "timed_maxdd_pct": 6.105405540679021,
+    "full_maxdd_pct": 6.553128569927052,
+    "mean_exposure": 0.353125,
+    "diff_pct": -17.816556400049656
+   },
+   "universe": {
+    "timed_pct": -5.779918298074138,
+    "full_pct": 14.053149373832818,
+    "timed_maxdd_pct": 6.59231361519338,
+    "full_maxdd_pct": 6.691101146620156,
+    "mean_exposure": 0.353125,
+    "diff_pct": -19.833067671906957
+   }
+  },
+  {
+   "family": "regime_sequence",
+   "group": "REVERSAL",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 12.849295858363718,
+    "full_pct": 45.14830695353371,
+    "timed_maxdd_pct": 8.309834117361262,
+    "full_maxdd_pct": 6.315469841102192,
+    "mean_exposure": 0.6510416666666666,
+    "diff_pct": -32.299011095169995
+   },
+   "universe": {
+    "timed_pct": 14.085498113759432,
+    "full_pct": 45.127827735560544,
+    "timed_maxdd_pct": 5.84862578851574,
+    "full_maxdd_pct": 6.406272532722915,
+    "mean_exposure": 0.6510416666666666,
+    "diff_pct": -31.042329621801112
+   }
+  },
+  {
+   "family": "regime_sequence",
+   "group": "REVERSAL",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 1.5098365650072276,
+    "full_pct": 8.74046182573709,
+    "timed_maxdd_pct": 3.7825481652221304,
+    "full_maxdd_pct": 14.478773923310726,
+    "mean_exposure": 0.20104166666666667,
+    "diff_pct": -7.230625260729862
+   },
+   "universe": {
+    "timed_pct": 1.098345970067216,
+    "full_pct": 10.86934034347955,
+    "timed_maxdd_pct": 3.8698833878260017,
+    "full_maxdd_pct": 13.608285482456681,
+    "mean_exposure": 0.20104166666666667,
+    "diff_pct": -9.770994373412334
+   }
+  },
+  {
+   "family": "regime_sequence",
+   "group": "REVERSAL",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": 13.299245842499907,
+    "full_pct": 23.920643315390144,
+    "timed_maxdd_pct": 4.295392997935423,
+    "full_maxdd_pct": 9.721821477053483,
+    "mean_exposure": 0.278125,
+    "diff_pct": -10.621397472890237
+   },
+   "universe": {
+    "timed_pct": 9.712298379308336,
+    "full_pct": 13.437343640828603,
+    "timed_maxdd_pct": 4.939985699847294,
+    "full_maxdd_pct": 9.707467747374833,
+    "mean_exposure": 0.278125,
+    "diff_pct": -3.7250452615202665
+   }
+  },
+  {
+   "family": "sudden_reversal",
+   "group": "REVERSAL",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": 7.981822332839528,
+    "full_pct": 25.57357379778289,
+    "timed_maxdd_pct": 4.714170426204754,
+    "full_maxdd_pct": 7.55530413014876,
+    "mean_exposure": 0.2722222222222222,
+    "diff_pct": -17.59175146494336
+   },
+   "universe": {
+    "timed_pct": 8.213450927852218,
+    "full_pct": 21.887301859056763,
+    "timed_maxdd_pct": 4.597852641735174,
+    "full_maxdd_pct": 7.531338679510613,
+    "mean_exposure": 0.2722222222222222,
+    "diff_pct": -13.673850931204544
+   }
+  },
+  {
+   "family": "sudden_reversal",
+   "group": "REVERSAL",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 7.306202451949151,
+    "full_pct": 28.04820061549014,
+    "timed_maxdd_pct": 3.791377803797847,
+    "full_maxdd_pct": 5.793434210554698,
+    "mean_exposure": 0.2375,
+    "diff_pct": -20.741998163540988
+   },
+   "universe": {
+    "timed_pct": 6.8113756106520595,
+    "full_pct": 25.14179771466385,
+    "timed_maxdd_pct": 3.4521000237770028,
+    "full_maxdd_pct": 5.147223021235923,
+    "mean_exposure": 0.2375,
+    "diff_pct": -18.330422104011788
+   }
+  },
+  {
+   "family": "sudden_reversal",
+   "group": "REVERSAL",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": 12.567753948243476,
+    "full_pct": 48.49591512769877,
+    "timed_maxdd_pct": 3.2347193704440653,
+    "full_maxdd_pct": 7.6079209785014745,
+    "mean_exposure": 0.5875,
+    "diff_pct": -35.928161179455294
+   },
+   "universe": {
+    "timed_pct": 11.246937770766262,
+    "full_pct": 44.64208279287079,
+    "timed_maxdd_pct": 3.454745569166906,
+    "full_maxdd_pct": 8.196505755480839,
+    "mean_exposure": 0.5875,
+    "diff_pct": -33.39514502210453
+   }
+  },
+  {
+   "family": "sudden_reversal",
+   "group": "REVERSAL",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 0.9373411134493637,
+    "full_pct": 5.182872042935016,
+    "timed_maxdd_pct": 2.2510034446172464,
+    "full_maxdd_pct": 11.605618808960006,
+    "mean_exposure": 0.059722222222222225,
+    "diff_pct": -4.2455309294856525
+   },
+   "universe": {
+    "timed_pct": 1.085016859097343,
+    "full_pct": 3.8931212450981967,
+    "timed_maxdd_pct": 2.4743654168310023,
+    "full_maxdd_pct": 12.469584575743818,
+    "mean_exposure": 0.059722222222222225,
+    "diff_pct": -2.8081043860008537
+   }
+  },
+  {
+   "family": "sudden_reversal",
+   "group": "REVERSAL",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -3.2300653525855982,
+    "full_pct": 16.497428751414045,
+    "timed_maxdd_pct": 5.555533997532177,
+    "full_maxdd_pct": 6.5559261584507516,
+    "mean_exposure": 0.2513888888888889,
+    "diff_pct": -19.727494103999643
+   },
+   "universe": {
+    "timed_pct": -3.4963964355219423,
+    "full_pct": 13.892908369996304,
+    "timed_maxdd_pct": 6.142026673099874,
+    "full_maxdd_pct": 6.795460841049785,
+    "mean_exposure": 0.2513888888888889,
+    "diff_pct": -17.389304805518247
+   }
+  },
+  {
+   "family": "weak_signal",
+   "group": "WEAK",
+   "seed": 52600,
+   "eligible": {
+    "timed_pct": -1.0765044541844904,
+    "full_pct": -8.362417564745716,
+    "timed_maxdd_pct": 9.106737308052946,
+    "full_maxdd_pct": 18.153994581567147,
+    "mean_exposure": 0.17833333333333334,
+    "diff_pct": 7.285913110561225
+   },
+   "universe": {
+    "timed_pct": -0.8050739266140639,
+    "full_pct": -3.2018527253672158,
+    "timed_maxdd_pct": 8.226591953163602,
+    "full_maxdd_pct": 15.620048706131112,
+    "mean_exposure": 0.17833333333333334,
+    "diff_pct": 2.396778798753152
+   }
+  },
+  {
+   "family": "weak_signal",
+   "group": "WEAK",
+   "seed": 52601,
+   "eligible": {
+    "timed_pct": 6.4000752160003005,
+    "full_pct": 20.181255361103556,
+    "timed_maxdd_pct": 4.0986372879576445,
+    "full_maxdd_pct": 5.797417299416204,
+    "mean_exposure": 0.485,
+    "diff_pct": -13.781180145103257
+   },
+   "universe": {
+    "timed_pct": 3.826234125655259,
+    "full_pct": 13.764092525232474,
+    "timed_maxdd_pct": 3.9014986774958516,
+    "full_maxdd_pct": 6.688269555092592,
+    "mean_exposure": 0.485,
+    "diff_pct": -9.937858399577216
+   }
+  },
+  {
+   "family": "weak_signal",
+   "group": "WEAK",
+   "seed": 52602,
+   "eligible": {
+    "timed_pct": -0.9926949360626436,
+    "full_pct": -6.9036232326731835,
+    "timed_maxdd_pct": 3.6588189786649266,
+    "full_maxdd_pct": 19.871410529315238,
+    "mean_exposure": 0.1,
+    "diff_pct": 5.91092829661054
+   },
+   "universe": {
+    "timed_pct": -0.6758588559179657,
+    "full_pct": 4.5659763244064955,
+    "timed_maxdd_pct": 3.775924344589046,
+    "full_maxdd_pct": 13.304930025967915,
+    "mean_exposure": 0.1,
+    "diff_pct": -5.241835180324461
+   }
+  },
+  {
+   "family": "weak_signal",
+   "group": "WEAK",
+   "seed": 52603,
+   "eligible": {
+    "timed_pct": 8.226424756552063,
+    "full_pct": 22.37610513839663,
+    "timed_maxdd_pct": 3.493335842161404,
+    "full_maxdd_pct": 5.391778354851031,
+    "mean_exposure": 0.5233333333333333,
+    "diff_pct": -14.149680381844565
+   },
+   "universe": {
+    "timed_pct": 8.073007819559198,
+    "full_pct": 21.623110054801288,
+    "timed_maxdd_pct": 3.332821843231773,
+    "full_maxdd_pct": 5.138508988683139,
+    "mean_exposure": 0.5233333333333333,
+    "diff_pct": -13.55010223524209
+   }
+  },
+  {
+   "family": "weak_signal",
+   "group": "WEAK",
+   "seed": 52604,
+   "eligible": {
+    "timed_pct": -3.134492272736733,
+    "full_pct": -20.122287084383128,
+    "timed_maxdd_pct": 3.134492272736733,
+    "full_maxdd_pct": 21.451552026148114,
+    "mean_exposure": 0.023333333333333334,
+    "diff_pct": 16.987794811646395
+   },
+   "universe": {
+    "timed_pct": -3.2964985602123353,
+    "full_pct": -16.95765406657389,
+    "timed_maxdd_pct": 3.2964985602123353,
+    "full_maxdd_pct": 19.567717757857338,
+    "mean_exposure": 0.023333333333333334,
+    "diff_pct": 13.661155506361556
+   }
+  }
+ ],
+ "summary": {
+  "family:crash": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 0.7737978135844272,
+    "timed_mean_pct": 0.8447137089477353,
+    "diff_mean_pct": 0.07091589536330786,
+    "diff_se_pct": 8.141366648030036,
+    "full_maxdd_pct": 19.2483229796502,
+    "timed_maxdd_pct": 7.127537335342852,
+    "mean_exposure": 0.304
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 3.518243757982664,
+    "timed_mean_pct": 0.9092995420265936,
+    "diff_mean_pct": -2.608944215956071,
+    "diff_se_pct": 4.205108451876172,
+    "full_maxdd_pct": 16.255939293354107,
+    "timed_maxdd_pct": 7.2609302028657465,
+    "mean_exposure": 0.304
+   }
+  },
+  "family:disappearing_signal": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 13.05047902473658,
+    "timed_mean_pct": -0.6541808487980338,
+    "diff_mean_pct": -13.704659873534615,
+    "diff_se_pct": 3.622094268949415,
+    "full_maxdd_pct": 8.46516017303075,
+    "timed_maxdd_pct": 5.8597371693889215,
+    "mean_exposure": 0.38416666666666666
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 12.746444745812772,
+    "timed_mean_pct": -0.5653436872340344,
+    "diff_mean_pct": -13.311788433046805,
+    "diff_se_pct": 3.389842392169723,
+    "full_maxdd_pct": 7.847509133601304,
+    "timed_maxdd_pct": 4.88228408500112,
+    "mean_exposure": 0.38416666666666666
+   }
+  },
+  "family:false_breakouts": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 6.049874892250826,
+    "timed_mean_pct": -0.6801570083015474,
+    "diff_mean_pct": -6.730031900552374,
+    "diff_se_pct": 1.7496556367229854,
+    "full_maxdd_pct": 10.064745461894692,
+    "timed_maxdd_pct": 4.533874369338402,
+    "mean_exposure": 0.21666666666666665
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 11.43642181155491,
+    "timed_mean_pct": 0.26408103356175827,
+    "diff_mean_pct": -11.172340777993151,
+    "diff_se_pct": 1.3208481537628012,
+    "full_maxdd_pct": 8.258913921820398,
+    "timed_maxdd_pct": 3.956713978415184,
+    "mean_exposure": 0.21666666666666665
+   }
+  },
+  "family:liquidity_shock": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 4.930525641232917,
+    "timed_mean_pct": 1.6837752398055716,
+    "diff_mean_pct": -3.246750401427346,
+    "diff_se_pct": 4.107226808637776,
+    "full_maxdd_pct": 10.752357529896901,
+    "timed_maxdd_pct": 3.069764056670213,
+    "mean_exposure": 0.25566666666666665
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 5.678002422749609,
+    "timed_mean_pct": 1.1135422383125482,
+    "diff_mean_pct": -4.564460184437061,
+    "diff_se_pct": 3.881158787305002,
+    "full_maxdd_pct": 8.47764206878065,
+    "timed_maxdd_pct": 3.2624430945372476,
+    "mean_exposure": 0.25566666666666665
+   }
+  },
+  "family:overnight_gaps": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 12.641087802626435,
+    "timed_mean_pct": 0.5795238619446708,
+    "diff_mean_pct": -12.061563940681765,
+    "diff_se_pct": 3.0542329570950204,
+    "full_maxdd_pct": 8.802153914107073,
+    "timed_maxdd_pct": 5.180411463940099,
+    "mean_exposure": 0.23433333333333334
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 9.593413626401857,
+    "timed_mean_pct": 0.053172517608299864,
+    "diff_mean_pct": -9.540241108793555,
+    "diff_se_pct": 2.8966707732131494,
+    "full_maxdd_pct": 9.155201693010994,
+    "timed_maxdd_pct": 5.398921330997617,
+    "mean_exposure": 0.23433333333333334
+   }
+  },
+  "family:pipeline_faults": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 11.825068804685447,
+    "timed_mean_pct": -0.6592283524416745,
+    "diff_mean_pct": -12.484297157127122,
+    "diff_se_pct": 2.360863157553925,
+    "full_maxdd_pct": 9.151335834335422,
+    "timed_maxdd_pct": 6.154031759162612,
+    "mean_exposure": 0.2863333333333334
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 13.043073702347565,
+    "timed_mean_pct": -1.0027096334919425,
+    "diff_mean_pct": -14.045783335839506,
+    "diff_se_pct": 2.129785573729633,
+    "full_maxdd_pct": 8.526546943895735,
+    "timed_maxdd_pct": 6.007501469335436,
+    "mean_exposure": 0.2863333333333334
+   }
+  },
+  "family:predictable": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 11.240399703498147,
+    "timed_mean_pct": 3.806987566543314,
+    "diff_mean_pct": -7.433412136954834,
+    "diff_se_pct": 5.0335289561226695,
+    "full_maxdd_pct": 10.476148059422432,
+    "timed_maxdd_pct": 3.39231844457793,
+    "mean_exposure": 0.291
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 8.15194452186508,
+    "timed_mean_pct": 3.4413721747313923,
+    "diff_mean_pct": -4.710572347133685,
+    "diff_se_pct": 5.8605716668679095,
+    "full_maxdd_pct": 10.798883006686847,
+    "timed_maxdd_pct": 3.515100432227021,
+    "mean_exposure": 0.291
+   }
+  },
+  "family:predictable_bull": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 21.32057009751457,
+    "timed_mean_pct": 7.521548857483808,
+    "diff_mean_pct": -13.79902124003076,
+    "diff_se_pct": 2.4604161929720947,
+    "full_maxdd_pct": 7.905276723070043,
+    "timed_maxdd_pct": 6.35014186266402,
+    "mean_exposure": 0.6036666666666667
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 22.328907419617696,
+    "timed_mean_pct": 8.435379075857991,
+    "diff_mean_pct": -13.893528343759707,
+    "diff_se_pct": 2.871225939314626,
+    "full_maxdd_pct": 7.39502919246606,
+    "timed_maxdd_pct": 5.696490684612494,
+    "mean_exposure": 0.6036666666666667
+   }
+  },
+  "family:prolonged_sideways": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": -1.5354862464326136,
+    "timed_mean_pct": -1.3084845123149536,
+    "diff_mean_pct": 0.22700173411765973,
+    "diff_se_pct": 2.5642253492377876,
+    "full_maxdd_pct": 11.043329431057535,
+    "timed_maxdd_pct": 2.6616672605345,
+    "mean_exposure": 0.1065
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": -0.11058960380323057,
+    "timed_mean_pct": -1.0790113515067579,
+    "diff_mean_pct": -0.9684217477035272,
+    "diff_se_pct": 2.9713705502769336,
+    "full_maxdd_pct": 9.95932069922046,
+    "timed_maxdd_pct": 2.4259589220014783,
+    "mean_exposure": 0.1065
+   }
+  },
+  "family:random_walk": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 13.404850198931086,
+    "timed_mean_pct": 3.295086299647984,
+    "diff_mean_pct": -10.109763899283099,
+    "diff_se_pct": 5.630956009534073,
+    "full_maxdd_pct": 9.453656394575903,
+    "timed_maxdd_pct": 4.615855715779951,
+    "mean_exposure": 0.3506666666666667
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 15.077086837826664,
+    "timed_mean_pct": 3.4438164905189055,
+    "diff_mean_pct": -11.63327034730776,
+    "diff_se_pct": 4.648765144170912,
+    "full_maxdd_pct": 9.0056492893889,
+    "timed_maxdd_pct": 4.7747631577596925,
+    "mean_exposure": 0.3506666666666667
+   }
+  },
+  "family:regime_sequence": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 22.729043670953132,
+    "timed_mean_pct": 6.224026632977814,
+    "diff_mean_pct": -16.50501703797532,
+    "diff_se_pct": 4.333558284144935,
+    "full_maxdd_pct": 9.244540180146576,
+    "timed_maxdd_pct": 5.198375503593267,
+    "mean_exposure": 0.35124999999999995
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 19.70022764157006,
+    "timed_mean_pct": 5.172540722612719,
+    "diff_mean_pct": -14.527686918957338,
+    "diff_se_pct": 4.895916202348976,
+    "full_maxdd_pct": 9.636315833144511,
+    "timed_maxdd_pct": 4.93823382818363,
+    "mean_exposure": 0.35124999999999995
+   }
+  },
+  "family:sudden_reversal": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 24.759598067064175,
+    "timed_mean_pct": 5.112610898779184,
+    "diff_mean_pct": -19.646987168284987,
+    "diff_se_pct": 5.038407514782712,
+    "full_maxdd_pct": 7.823640857323137,
+    "timed_maxdd_pct": 3.9093610085192183,
+    "mean_exposure": 0.2816666666666667
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 21.891442396337183,
+    "timed_mean_pct": 4.772076946569189,
+    "diff_mean_pct": -17.11936544976799,
+    "diff_se_pct": 4.914897199819072,
+    "full_maxdd_pct": 8.028022574604197,
+    "timed_maxdd_pct": 4.024218064921992,
+    "mean_exposure": 0.2816666666666667
+   }
+  },
+  "family:weak_signal": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 1.4338065235396313,
+    "timed_mean_pct": 1.8845616619136998,
+    "diff_mean_pct": 0.4507551383740676,
+    "diff_se_pct": 6.187597497701395,
+    "full_maxdd_pct": 14.133230558259545,
+    "timed_maxdd_pct": 4.69840433791473,
+    "mean_exposure": 0.262
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 3.9587344224998295,
+    "timed_mean_pct": 1.4243621204940182,
+    "diff_mean_pct": -2.5343723020058113,
+    "diff_se_pct": 4.848193683045889,
+    "full_maxdd_pct": 12.063895006746417,
+    "timed_maxdd_pct": 4.506667075738521,
+    "mean_exposure": 0.262
+   }
+  },
+  "group:EDGE_LOSS": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 13.05047902473658,
+    "timed_mean_pct": -0.6541808487980338,
+    "diff_mean_pct": -13.704659873534615,
+    "diff_se_pct": 3.622094268949415,
+    "full_maxdd_pct": 8.46516017303075,
+    "timed_maxdd_pct": 5.8597371693889215,
+    "mean_exposure": 0.38416666666666666
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 12.746444745812772,
+    "timed_mean_pct": -0.5653436872340344,
+    "diff_mean_pct": -13.311788433046805,
+    "diff_se_pct": 3.389842392169723,
+    "full_maxdd_pct": 7.847509133601304,
+    "timed_maxdd_pct": 4.88228408500112,
+    "mean_exposure": 0.38416666666666666
+   }
+  },
+  "group:NO_EDGE": {
+   "eligible": {
+    "n": 15,
+    "full_mean_pct": 5.973079614916433,
+    "timed_mean_pct": 0.43548159301049455,
+    "diff_mean_pct": -5.537598021905938,
+    "diff_se_pct": 2.2935419582193712,
+    "full_maxdd_pct": 10.187243762509377,
+    "timed_maxdd_pct": 3.9371324485509502,
+    "mean_exposure": 0.22461111111111112
+   },
+   "universe": {
+    "n": 15,
+    "full_mean_pct": 8.800973015192783,
+    "timed_mean_pct": 0.8762953908579685,
+    "diff_mean_pct": -7.924677624334813,
+    "diff_se_pct": 2.1899623414772917,
+    "full_maxdd_pct": 9.07462797014325,
+    "timed_maxdd_pct": 3.7191453527254525,
+    "mean_exposure": 0.22461111111111112
+   }
+  },
+  "group:PREDICTABLE": {
+   "eligible": {
+    "n": 10,
+    "full_mean_pct": 16.28048490050636,
+    "timed_mean_pct": 5.66426821201356,
+    "diff_mean_pct": -10.616216688492797,
+    "diff_se_pct": 2.8462522727814106,
+    "full_maxdd_pct": 9.190712391246237,
+    "timed_maxdd_pct": 4.871230153620975,
+    "mean_exposure": 0.44733333333333336
+   },
+   "universe": {
+    "n": 10,
+    "full_mean_pct": 15.240425970741388,
+    "timed_mean_pct": 5.938375625294691,
+    "diff_mean_pct": -9.302050345446695,
+    "diff_se_pct": 3.436117762876014,
+    "full_maxdd_pct": 9.096956099576454,
+    "timed_maxdd_pct": 4.605795558419757,
+    "mean_exposure": 0.44733333333333336
+   }
+  },
+  "group:REVERSAL": {
+   "eligible": {
+    "n": 10,
+    "full_mean_pct": 23.744320869008654,
+    "timed_mean_pct": 5.668318765878499,
+    "diff_mean_pct": -18.076002103130154,
+    "diff_se_pct": 3.176275762047603,
+    "full_maxdd_pct": 8.534090518734855,
+    "timed_maxdd_pct": 4.5538682560562425,
+    "mean_exposure": 0.3164583333333333
+   },
+   "universe": {
+    "n": 10,
+    "full_mean_pct": 20.795835018953618,
+    "timed_mean_pct": 4.972308834590954,
+    "diff_mean_pct": -15.823526184362663,
+    "diff_se_pct": 3.2986801955427127,
+    "full_maxdd_pct": 8.832169203874354,
+    "timed_maxdd_pct": 4.4812259465528115,
+    "mean_exposure": 0.3164583333333333
+   }
+  },
+  "group:STRESS": {
+   "eligible": {
+    "n": 20,
+    "full_mean_pct": 7.542620015532307,
+    "timed_mean_pct": 0.6121961145640757,
+    "diff_mean_pct": -6.930423900968232,
+    "diff_se_pct": 2.5954794270852775,
+    "full_maxdd_pct": 11.988542564497397,
+    "timed_maxdd_pct": 5.382936153778944,
+    "mean_exposure": 0.27008333333333334
+   },
+   "universe": {
+    "n": 20,
+    "full_mean_pct": 7.958183377370422,
+    "timed_mean_pct": 0.26832616611387483,
+    "diff_mean_pct": -7.689857211256547,
+    "diff_se_pct": 1.8570547424177777,
+    "full_maxdd_pct": 10.60383249976037,
+    "timed_maxdd_pct": 5.482449024434012,
+    "mean_exposure": 0.27008333333333334
+   }
+  },
+  "group:WEAK": {
+   "eligible": {
+    "n": 5,
+    "full_mean_pct": 1.4338065235396313,
+    "timed_mean_pct": 1.8845616619136998,
+    "diff_mean_pct": 0.4507551383740676,
+    "diff_se_pct": 6.187597497701395,
+    "full_maxdd_pct": 14.133230558259545,
+    "timed_maxdd_pct": 4.69840433791473,
+    "mean_exposure": 0.262
+   },
+   "universe": {
+    "n": 5,
+    "full_mean_pct": 3.9587344224998295,
+    "timed_mean_pct": 1.4243621204940182,
+    "diff_mean_pct": -2.5343723020058113,
+    "diff_se_pct": 4.848193683045889,
+    "full_maxdd_pct": 12.063895006746417,
+    "timed_maxdd_pct": 4.506667075738521,
+    "mean_exposure": 0.262
+   }
+  }
+ }
+}
