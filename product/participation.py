@@ -116,7 +116,10 @@ class GovernorConfig:
     recovery_min_filled: int = 5              # filled shadow plans since the low state began
     recovery_min_sessions: int = 3            # ... over at least this many prediction sessions
     recovery_mean_r: float = 0.0              # their mean current net R must exceed this
-    initial_state: str = REDUCED              # a fresh governor has no evidence: unknown is not positive
+    initial_state: str = REDUCED              # before the first observation (no evidence: unknown is not positive)
+    unknown_gate_normal_score: int = 2        # gate INSUFFICIENT/INCONCLUSIVE: NORMAL only on market score >= this;
+                                              # the permission then comes from observed market evidence, never from
+                                              # the unknown gate (which stays not-positive and caps at REDUCED below)
     # -- change detection (h calibrated by ``calibrate``; see DETECTOR_CALIBRATION) ---------------------------------
     outcome_cusum_k: float = 0.25             # reference shift, in sd units (sd fixed at 1R per session cluster)
     outcome_cusum_h: float = 5.0
@@ -463,6 +466,15 @@ def market_votes(f: Mapping[str, Any], shadow_mtm: Mapping[str, Any], cfg: Gover
     return {k: (v[k] if c.on(k) else 0) for k in MARKET_FAMILIES}
 
 
+def gate_cap(verdict: str, score: int, cfg: GovernorConfig) -> str:
+    """The state the absolute gate allows. PASS -> NORMAL; WEAK -> DEFENSIVE; FAIL -> ABSTAIN. An unknown gate
+    (INSUFFICIENT/INCONCLUSIVE) is not positive: REDUCED, unless the observed market evidence is strong
+    (score >= unknown_gate_normal_score), which alone may then permit NORMAL."""
+    if verdict in (INSUFFICIENT, INCONCLUSIVE) and score >= cfg.unknown_gate_normal_score:
+        return NORMAL
+    return GATE_CAP[verdict]
+
+
 def market_cap(score: int, cfg: GovernorConfig) -> str:
     if score >= cfg.market_normal_at:
         return NORMAL
@@ -609,11 +621,19 @@ class Governor:
                                                                              "why": "outcomes family disabled"}
         det, det_cap = self._detect(newly, feats)
         # 4. targets
-        g_cap = GATE_CAP[gate["verdict"]]
+        g_cap = gate_cap(gate["verdict"], score, c)
         down_target = _min_state(g_cap, market_cap(score, c), det_cap)
-        up_target = _min_state(g_cap, market_cap(score - c.hysteresis_votes, c), det_cap)
+        up_target = _min_state(gate_cap(gate["verdict"], score - c.hysteresis_votes, c),
+                               market_cap(score - c.hysteresis_votes, c), det_cap)
         before = self.st["state"]
-        after, why = self._transition(before, down_target, up_target, gate, session)
+        if len(seen) == 1:
+            # R0 initialisation: the first observation sets the state from the evidence in hand (no dwell to serve).
+            self.st["state"], self.st["dwell"] = down_target, 0
+            if LEVEL[down_target] <= LEVEL[DEFENSIVE]:
+                self.st["low_since"] = session
+            after, why = down_target, f"R0 initialise {down_target}"
+        else:
+            after, why = self._transition(before, down_target, up_target, gate, session)
         decision = {
             "session": session, "state": after, "previous": before, "multiplier": EXPOSURE[after],
             "admit": EXPOSURE[after] > 0 and gate["verdict"] != FAIL, "why": why,

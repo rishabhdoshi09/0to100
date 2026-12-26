@@ -252,8 +252,14 @@ def test_fresh_governor_cannot_reach_normal_without_matured_evidence():
                  "target": float(cut[s]["high"].iloc[-1]) * 4} for s in list(cut)[:5]]
     g, out = drive(frames, days, 160, 40, plans=no_fill)
     assert all(d["gate"]["verdict"] == P.INSUFFICIENT for d in out)
-    assert all(P.LEVEL[d["state"]] <= P.LEVEL[P.REDUCED] for d in out)
-    assert max(d["market_score"] for d in out) >= 1                             # the market looked fine throughout
+    # NORMAL without gate evidence only where the OBSERVED market evidence alone is strong; otherwise at most REDUCED
+    for d in out:
+        if d["state"] == P.NORMAL:
+            assert d["market_score"] >= g.cfg.unknown_gate_normal_score
+    neutral = replace(P.GovernorConfig(), unknown_gate_normal_score=99)          # market evidence never enough
+    _g, out2 = drive(frames, days, 160, 40, cfg=neutral, plans=no_fill)
+    assert all(P.LEVEL[d["state"]] <= P.LEVEL[P.REDUCED] for d in out2)
+    assert P.gate_cap(P.INSUFFICIENT, 1, P.GovernorConfig()) == P.REDUCED
 
 
 def test_broken_history_is_not_permission():
@@ -410,3 +416,39 @@ def test_ablation_config_and_identity():
         P.GovernorConfig(disabled=("vibes",))
     v = P.market_votes({"breadth_above50": 0.9, "trend_z": 3.0}, {}, c.ablate("breadth"))
     assert v["breadth"] == 0 and v["trend"] == 1
+
+
+# -- acceptance-harness adapter ----------------------------------------------------------------------------------------
+def _obs(frames, days, i, prev=None):
+    from types import MappingProxyType
+    from research.synth_lab.participation_eval import Observation, OrderView
+    cut = {s: f.iloc[max(0, i - 299): i + 1] for s, f in frames.items()}
+    bars = MappingProxyType({s: f[["open", "high", "low", "close", "volume"]].to_numpy() for s, f in cut.items()})
+    orders = tuple(OrderView(p["symbol"], p["entry"], p["stop"], p["target"]) for p in plans_for(cut))
+    recs = tuple({"symbol": p.symbol, "entry": p.entry, "stop": p.stop, "target": p.target} for p in orders)
+    return Observation(session_index=i, session=days[i], symbols=tuple(sorted(cut)),
+                       columns=("open", "high", "low", "close", "volume"), dates=tuple(days[max(0, i - 299): i + 1]),
+                       bars=bars, scan_records=recs, proposed_orders=orders, learner_state="TRUST", own_trades=(),
+                       shadow_outcomes=(), equity=(), open_positions=0, open_risk_pct=0.0, previous=prev)
+
+
+@pytest.mark.parametrize("cls", ["GovernorPolicy", "GovernorEligible", "Without_outcomes"])
+def test_harness_adapter_valid_deterministic_idempotent_and_audited(cls):
+    from research.synth_lab import participation_governor_policy as GP
+    from research.synth_lab.participation_eval import RunInfo, audit_policy_source, validate
+    rng = np.random.default_rng(8)
+    frames, days = make_frames(0.0005 + 0.008 * rng.standard_normal(200))
+    runs = []
+    for _ in range(2):
+        pol = getattr(GP, cls)()
+        pol.reset(RunInfo(tuple(sorted(frames)), 1e7, 0.5, 8, "PAPER_PRODUCTION_EOD"))
+        ds = []
+        for i in range(175, 190):
+            o = _obs(frames, days, i)
+            d = pol.decide(o)
+            assert validate(d) == [] and d.probability is None
+            assert pol.decide(o) == d                                       # repeated observation: same answer
+            ds.append(d)
+        runs.append(ds)
+    assert runs[0] == runs[1]
+    assert audit_policy_source(f"research.synth_lab.participation_governor_policy:{cls}") == []
