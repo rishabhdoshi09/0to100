@@ -38,6 +38,13 @@ HOLD = 10                       # pipeline opens with max_holding_days=10
 BOOT_SEED = 20261226
 COMPONENTS = ("market", "selection", "regime_change", "idiosyncratic", "entry_premium", "exit_shortfall",
               "slippage", "costs")
+# Exploratory view (added after the reconstruction was first read, NOT pre-registered): a buy-stop only fills on a
+# session that rose to the trigger, so the fill session's own return is conditioned on the fill and the registered
+# ENTRY_PREMIUM is offset by inflated fill-session market/idiosyncratic terms. This view starts the latent sums on the
+# session AFTER the fill and keeps the fill session as one term: log(C_f / fill) = what the fill session did after
+# the trigger (entry timing net of the selection-by-trigger bias).
+COMPONENTS_POSTFILL = ("market", "selection", "regime_change", "idiosyncratic", "fill_session_after_trigger",
+                       "exit_shortfall", "slippage", "costs")
 
 
 # ----------------------------------------------------------------------------------------------- ground truth --
@@ -264,7 +271,17 @@ def decompose(trade: dict, opened: dict, lat: dict, idx: dict, close: dict) -> d
     comp["slippage"] = -((entry_eff - raw_fill) + (exit_raw - exit_net)) / r_unit
     comp["costs"] = -cost / (qty * r_unit)
     total = sum(comp.values())
-    return {"components": comp, "identity_residual": total - float(trade["realized_R"]), "log_gap": sum(terms.values()) - g}
+    sp = slice(f + 1, x + 1)
+    post = {"market": float(lat["market_part"][sp, j].sum()),
+            "selection": float(lat["k"] * lat["score"][j] * lat["strength"][f] * (x - f)),
+            "regime_change": float(lat["k"] * lat["score"][j] * (lat["strength"][sp] - lat["strength"][f]).sum()),
+            "idiosyncratic": float(lat["idio_part"][sp, j].sum()),
+            "fill_session_after_trigger": math.log(C[f] / raw_fill),
+            "exit_shortfall": terms["exit_shortfall"]}
+    comp2 = {k: v * scale for k, v in post.items()}
+    comp2["slippage"], comp2["costs"] = comp["slippage"], comp["costs"]
+    return {"components": comp, "identity_residual": total - float(trade["realized_R"]), "log_gap": sum(terms.values()) - g,
+            "components_postfill": comp2, "postfill_residual": sum(comp2.values()) - float(trade["realized_R"])}
 
 
 def loss_label(comp: dict) -> str:
@@ -320,6 +337,8 @@ def analyse_run(res: dict, scenario, *, n_random: int = 20) -> dict:
             "candidates": len(cands), "latent_rank_in_universe": univ_rank[t["symbol"]],
             "strength_at_entry": float(lat["strength"][f]), "strength_mean_hold": float(lat["strength"][f: x + 1].mean()),
             "components": d["components"], "identity_residual": d["identity_residual"],
+            "components_postfill": d["components_postfill"], "postfill_residual": d["postfill_residual"],
+            "label_postfill": loss_label(d["components_postfill"]) if t["realized_R"] < 0 else "WIN" if t["realized_R"] > 0 else "ZERO",
             "label": loss_label(d["components"]) if t["realized_R"] < 0 else "WIN" if t["realized_R"] > 0 else "ZERO"})
 
     open_end = [{"symbol": p["symbol"], "fill_session": p["entry_date"], "mark_pct": 100.0 * (p["mark_close"] - p["entry_price"]) * p["qty"] / CAPITAL}
@@ -484,11 +503,29 @@ def regime_report(per_run: list[dict], scenario: str) -> dict:
               for s in seeds if any(t["seed"] == s for t in trades)}
         comp[c] = {**cluster_stats(by), "pooled_mean": float(np.mean([t["components"][c] for t in trades])) if n else None}
     out["components_R_per_trade"] = comp
+    out["components_postfill_R_per_trade"] = {
+        c: {**cluster_stats({s: float(np.mean([t["components_postfill"][c] for t in trades if t["seed"] == s]))
+                             for s in seeds if any(t["seed"] == s for t in trades)}),
+            "pooled_mean": float(np.mean([t["components_postfill"][c] for t in trades])) if n else None}
+        for c in COMPONENTS_POSTFILL}
+    losers = [t for t in trades if t["R"] < 0]
+    out["losers_components_R"] = {c: float(np.mean([t["components"][c] for t in losers])) if losers else None for c in COMPONENTS}
+    out["losers_components_postfill_R"] = {c: float(np.mean([t["components_postfill"][c] for t in losers])) if losers else None
+                                           for c in COMPONENTS_POSTFILL}
+    out["loss_labels_postfill"] = {}
+    for t in losers:
+        out["loss_labels_postfill"][t["label_postfill"]] = out["loss_labels_postfill"].get(t["label_postfill"], 0) + 1
+    out["max_postfill_residual"] = max((abs(t["postfill_residual"]) for t in trades), default=0.0)
+    out["loss_size"] = {"full_stop_R_le_-0.9": sum(1 for t in losers if t["R"] <= -0.9),
+                        "partial_-0.9_to_-0.1": sum(1 for t in losers if -0.9 < t["R"] <= -0.1),
+                        "scratch_-0.1_to_0": sum(1 for t in losers if t["R"] > -0.1),
+                        "loss_R_sum": float(sum(t["R"] for t in losers)),
+                        "full_stop_R_sum": float(sum(t["R"] for t in losers if t["R"] <= -0.9)),
+                        "scratch_R_sum": float(sum(t["R"] for t in losers if t["R"] > -0.1))}
     for k in ("mae_r", "mfe_r", "latent_rank_in_candidates", "strength_at_entry", "strength_mean_hold", "holding_sessions",
               "market_move_hold", "costs_R"):
         xs = [t[k] for t in trades if t.get(k) is not None and math.isfinite(float(t[k]))]
         out[f"mean_{k}"] = float(np.mean(xs)) if xs else None
-    losers = [t for t in trades if t["R"] < 0]
     out["losers_mean_mfe_r"] = float(np.mean([t["mfe_r"] for t in losers if math.isfinite(t["mfe_r"])])) if losers else None
     out["losers_reaching_1R_mfe"] = sum(1 for t in losers if math.isfinite(t["mfe_r"]) and t["mfe_r"] >= 1.0)
     out["open_at_end_positions"] = sum(len(a["open_at_end"]) for a in runs)

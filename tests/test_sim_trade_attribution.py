@@ -83,7 +83,8 @@ def test_engine_baseline_equals_paperbook_and_identity_is_exact():
                 assert f"d{eng['exit_i']:04d}" == trade.exit_date and eng["status"] == trade.exit_reason
                 assert abs(eng["R"] - trade.realized_R) < 1e-9 and abs(eng["pnl"] - trade.pnl) < 1e-6
                 d = A.decompose(trade.as_dict(), op, lat, idx, close)
-                assert abs(d["identity_residual"]) < 1e-9
+                assert abs(d["identity_residual"]) < 1e-9 and abs(d["postfill_residual"]) < 1e-9
+                assert set(d["components_postfill"]) == set(A.COMPONENTS_POSTFILL)
                 assert set(d["components"]) == set(A.COMPONENTS)
     assert compared >= 30
 
