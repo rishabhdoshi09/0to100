@@ -58,6 +58,10 @@ def _scan(store: dict):
 def run_one(args: tuple) -> dict:
     scenario, seed, with_faults, sessions = args[:4]
     schedule = args[4] if len(args) > 4 and args[4] else FAULTS        # sim_month passes a compressed schedule
+    # Opt-in, read-only instrumentation (PR-2026-12-26-SIM-LOSS-ATTRIBUTION): args[5] = {"trade_log": True} adds one key,
+    # "trade_log", to the result and changes nothing else (tests/test_sim_trade_attribution.py proves it).
+    opts = args[5] if len(args) > 5 and args[5] else {}
+    tlog = {"orders": [], "lanes": [], "opened": []} if opts.get("trade_log") else None
     scenario_name = getattr(scenario, "name", scenario)
     import logging
     logging.disable(logging.WARNING)
@@ -99,6 +103,10 @@ def run_one(args: tuple) -> dict:
         opened_today = 0
         for o in orders:
             op, hi, lo, cl = bars[o["symbol"]]
+            if tlog is not None:
+                fate = ("DAILY_CAP" if opened_today >= DAILY_CAP else "NOT_TRIGGERED" if hi < o["entry"]
+                        else "OUTSIDE_STOP_TARGET" if not (o["stop"] < max(op, o["entry"]) < o["target"]) else "PENDING")
+                tlog["orders"].append({**o, "fill_session": session, "fate": fate})
             if opened_today >= DAILY_CAP or hi < o["entry"]:
                 continue
             fill = max(op, o["entry"])
@@ -107,22 +115,33 @@ def run_one(args: tuple) -> dict:
             risk_cap = book.risk_capital()
             qty = int(min(risk_cap * RISK_PCT / 100.0 / (fill - o["stop"]), risk_cap * 0.10 / fill))
             if qty < 1:
+                if tlog is not None:
+                    tlog["orders"][-1]["fate"] = "QTY_ZERO"
                 continue
             card = {"symbol": o["symbol"], "sector": sector[o["symbol"]], "approved_quantity": qty, "entry": fill,
                     "approved_risk_pct": qty * (fill - o["stop"]) / risk_cap * 100.0}
             gate = BR.concentration_gate(card, list(book.open.values()), capital=risk_cap)
             if not gate["ok"]:
+                if tlog is not None:
+                    tlog["orders"][-1]["fate"] = "GATE:" + str(gate["reason_code"])
                 refused += 1
                 why[gate["reason_code"]] = why.get(gate["reason_code"], 0) + 1
                 continue
             pos = book.open_position("EXPLORATION", o["symbol"], fill, o["stop"], o["target"], session, 10,
                                      risk_pct_of_capital=RISK_PCT)
             if pos is None:
+                if tlog is not None:
+                    tlog["orders"][-1]["fate"] = "BOOK:" + (str(book.refusals[-1][1]) if book.refusals else "?")
                 refused += 1
                 why[str(book.refusals[-1][1]) if book.refusals else "?"] = why.get(str(book.refusals[-1][1]) if book.refusals else "?", 0) + 1
                 continue
             pos.sector = sector[o["symbol"]]
             opened_today += 1
+            if tlog is not None:
+                tlog["orders"][-1]["fate"] = "FILLED"
+                tlog["opened"].append({"symbol": o["symbol"], "signal_session": o.get("signal_session"), "fill_session": session,
+                                       "plan": [o["entry"], o["stop"], o["target"]], "raw_fill": fill, "qty": pos.qty,
+                                       "entry_price": pos.entry_price})
         entries_total += opened_today
         check(opened_today <= DAILY_CAP, f"{session}: {opened_today} entries exceed the daily cap")
 
@@ -231,6 +250,16 @@ def run_one(args: tuple) -> dict:
                 r = plans.get(s) or {}
                 if r.get("entry") and r.get("stop") and r.get("target"):
                     orders.append({"symbol": s, "entry": float(r["entry"]), "stop": float(r["stop"]), "target": float(r["target"])})
+            if tlog is not None:
+                for o in orders:
+                    o["signal_session"] = session
+                cands = {}
+                for s in lane.get("order") or []:
+                    r = plans.get(s) or {}
+                    if r.get("entry") and r.get("stop") and r.get("target"):
+                        cands[s] = [float(r["entry"]), float(r["stop"]), float(r["target"])]
+                tlog["lanes"].append({"session": session, "e": e, "state": lane.get("state"), "picks": picks,
+                                      "benchmark": list(lane.get("benchmark") or []), "candidates": cands})
         prev_scan = scan
 
     check(len(frozen_sessions) == len(set(frozen_sessions)), "a session was frozen twice")
@@ -252,6 +281,12 @@ def run_one(args: tuple) -> dict:
         marks[p.symbol] = (cl - p.entry_price) * p.qty if math.isfinite(cl) else float("nan")
     unrealized = float(sum(v for v in marks.values() if math.isfinite(v)))
     costs = float(sum((t.exit_price - t.entry_price) * t.qty - t.pnl for t in closed))   # gross minus net
+    extra = {}
+    if tlog is not None:
+        tlog["closed"] = [t.as_dict() for t in closed]
+        tlog["open_at_end"] = [{**p.as_dict(), "mark_close": bars.get(p.symbol, (float("nan"),) * 4)[3]} for p in book.open.values()]
+        tlog["last_session"] = str(mk.days[mk.first_eval + sessions - 1].date())
+        extra = {"trade_log": tlog}
     return {"scenario": scenario_name, "seed": seed,
             "unrealized_pnl_pct": round(100.0 * unrealized / CAPITAL, 3), "costs_pct": round(100.0 * costs / CAPITAL, 4),
             "closed_r": [round(float(t.realized_R), 4) for t in closed],
@@ -261,7 +296,7 @@ def run_one(args: tuple) -> dict:
             "paper_pnl_pct": round(100.0 * float(book.realized_pnl) / CAPITAL, 3), "max_drawdown_pct": round(100.0 * dd, 3),
             "r_per_slot": {k: arm(k) for k in ("benchmark", "adaptive", "lane", "equal_weight")},
             "final_state": state.get("state"), "stopped_working": len(state.get("stopped_working") or []),
-            "faults": faults, "violations": violations, "_pnl": pnl}
+            "faults": faults, "violations": violations, "_pnl": pnl, **extra}
 
 
 def main() -> int:
