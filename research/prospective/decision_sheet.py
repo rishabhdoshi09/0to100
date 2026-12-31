@@ -15,12 +15,16 @@ always shown. The downside is a statistic of trailing volatility, labelled as su
 """
 from __future__ import annotations
 
+import hashlib
 import json
-from datetime import date
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
+
+from research.prospective import company_review, shadow
+from core.atomic_io import atomic_write_text
 
 SCHEMA = "shadow-decision-sheet/1"
 LABEL = "RESEARCH-ONLY SHADOW: not a recommendation, not a BUY, no order may be placed from this sheet"
@@ -61,9 +65,26 @@ def _expected_top_z(n: int, k: int) -> float:
     return float(np.mean([norm.ppf(1 - (j - 0.375) / (n + 0.25)) for j in range(1, k + 1)]))
 
 
+def _ordered(model, eligible, k):
+    """Keep recorded membership across ties, including ranks rounded on export."""
+    rows = model["rows"]
+    ids = {r["isin"] for r in rows}
+    book = set(model["book"])
+    if (len(ids) != len(rows) or not ids <= eligible or not book <= ids
+            or len(book) != len(model["book"]) or len(book) != min(k, len(ids))
+            or any(not np.isfinite(r["rank"]) or r["in_book"] != (r["isin"] in book) for r in rows)):
+        raise ValueError("invalid frozen portfolio")
+    ordered = sorted(rows, key=lambda r: (not r["in_book"], -r["rank"], r["isin"]))
+    if len(rows) > k and ordered[k-1]["rank"] < ordered[k]["rank"]:
+        raise ValueError("frozen book contradicts ranking")
+    return ordered
+
+
 def build(freeze: dict, prediction: dict, spec: dict, *, diagnostics: dict | None = None,
-          ineligible_detail: bool = True) -> dict:
+          ineligible_detail: bool = True, fundamentals_root=None) -> dict:
     rows = {r["isin"]: r for r in freeze["rows"]}
+    if len(rows) != len(freeze["rows"]) or prediction["freeze_session"] != freeze["session"]:
+        raise ValueError("duplicate identity or session mismatch")
     eligible = [r for r in freeze["rows"] if r.get("eligible")]
     feats = pd.DataFrame({r["isin"]: r["features"] for r in eligible}).T.apply(pd.to_numeric, errors="coerce")
     k = int(spec["top_k"])
@@ -88,7 +109,7 @@ def build(freeze: dict, prediction: dict, spec: dict, *, diagnostics: dict | Non
                                "coverage gate); no prediction, nothing imputed")
             out["candidates"][cid] = entry
             continue
-        ranked = sorted(m["rows"], key=lambda r: -r["rank"])
+        ranked = _ordered(m, {r["isin"] for r in eligible}, k)
         n = len(ranked)
         cal = _calibrated(diagnostics, cid, h)
         sigma = disp.get(h) if h in disp else (disp.get(60) if h >= 60 else disp.get(20))
@@ -123,6 +144,18 @@ def build(freeze: dict, prediction: dict, spec: dict, *, diagnostics: dict | Non
             entry["not_selected_next"].append({"stock": rows[r["isin"]].get("symbol"), "rank_position": pos,
                                                "reason": f"below the top {k}"})
         out["candidates"][cid] = entry
+    names = {x["isin"] for c in out["candidates"].values() for x in c["selected"]}
+    as_of = prediction["features_as_of"]
+    if fundamentals_root is not None:
+        t = company_review.clock(as_of)
+        if (not freeze.get("committed_at") or t != company_review.clock(freeze["committed_at"])
+                or t > company_review.clock(prediction["computed_at"])
+                or t.date().isoformat() != freeze["session"]):
+            raise ValueError("unverified financial cutoff")
+    out["review_schema"] = company_review.SCHEMA
+    out["features_as_of"] = as_of
+    out["company_reviews"] = company_review.reviews(
+        {i: rows[i]["features"] for i in names}, as_of, fundamentals_root)
     return out
 
 
@@ -153,21 +186,96 @@ def to_markdown(sheet: dict) -> str:
             lines += ["", "Not selected: " + ", ".join(f"{x['stock']} (rank {x['rank_position']}, {x['reason']})"
                                                        for x in c["not_selected_next"])]
         lines.append("")
+    if sheet.get("company_reviews"):
+        lines += ["## Company evidence", "", f"Observed through {sheet['features_as_of']}. "
+                  "These checks do not change the frozen selections or forecast returns.", ""]
+        for isin, review in sheet["company_reviews"].items():
+            name = next(x["stock"] for c in sheet["candidates"].values() for x in c["selected"] if x["isin"] == isin)
+            lines += [f"### {name} ({isin}) · {review['state']}", ""]
+            for key, label in (("support", "Support"), ("concerns", "Concern"),
+                               ("next_checks", "Check"), ("gaps", "Missing")):
+                lines.extend(f"- **{label}** — {v}" for v in review[key])
+            lines.append("")
     return "\n".join(lines)
 
 
-def write(collector_root, ledger_root, out_root, session: str, *, diagnostics_path=None) -> Path:
-    """Write ``<out_root>/<session>.json`` and ``.md``. The out root is PRIVATE (names and derived values of
-    licensed data are never committed or sent)."""
+def _inputs(croot, lroot, session):
+    if date.fromisoformat(session).isoformat() != session:
+        raise ValueError("invalid session")
+    raw = (croot / "freezes" / f"{session}.json").read_bytes()
+    pf = lroot / "predictions" / f"{session}.json"
+    payload = pf.read_bytes()
+    freeze, pred = json.loads(raw), json.loads(payload)
+    reg = json.loads((lroot / "SPEC.json").read_text())
+    spec_hash = hashlib.sha256(json.dumps(reg["spec"], sort_keys=True).encode()).hexdigest()
+    published = shadow._published_at(lroot, pf)
+    if (freeze["session"] != session or pred["freeze_session"] != session
+            or pred["freeze_sha256"] != hashlib.sha256(raw).hexdigest()
+            or pred["spec_sha256"] != spec_hash or reg["spec_sha256"] != spec_hash
+            or pred["code_sha256"] != reg["code_sha256"] or published is None
+            or pf.read_bytes() != payload):
+        raise ValueError("unverified shadow inputs")
+    return freeze, pred, reg["spec"], hashlib.sha256(payload).hexdigest(), published
+
+
+def verify_review(folder, session):
+    raw = (folder / f"{session}.json").read_bytes()
+    receipt = json.loads((folder / "receipts" / f"{session}.json").read_bytes())
+    if receipt["review_sha256"] != hashlib.sha256(raw).hexdigest():
+        raise ValueError("review digest mismatch")
+    return json.loads(raw), company_review.clock(receipt["published_at"])
+
+
+def write(collector_root, ledger_root, out_root, session: str, *, diagnostics_path=None, intel_root=None) -> Path:
+    """Save private derived reports. Optional company observations are sealed once per session."""
     croot, lroot, oroot = Path(collector_root), Path(ledger_root), Path(out_root)
-    freeze = json.loads((croot / "freezes" / f"{session}.json").read_bytes())
-    pred = json.loads((lroot / "predictions" / f"{session}.json").read_text())
-    spec = json.loads((lroot / "SPEC.json").read_text())["spec"]
+    if any(shadow._inside(oroot, p) for p in (croot, lroot)):
+        raise ValueError("choose a separate output directory")
+    freeze, pred, spec, digest, published = _inputs(croot, lroot, session)
     diag = json.loads(Path(diagnostics_path).read_text()) if diagnostics_path else None
-    sheet = build(freeze, pred, spec, diagnostics=diag)
-    oroot.mkdir(parents=True, exist_ok=True)
-    (oroot / f"{session}.json").write_text(json.dumps(sheet, indent=1, default=str))
-    (oroot / f"{session}.md").write_text(to_markdown(sheet))
+    root = None
+    if intel_root is not None:
+        from research.sources.upstox_history import inside_checkout
+        if inside_checkout(oroot):
+            raise ValueError("company reports must remain outside git")
+        root = Path(intel_root) / "fundamentals"
+        if not (root / "observations.jsonl").is_file():
+            raise ValueError("fundamentals store missing")
+    sheet = build(freeze, pred, spec, diagnostics=diag, fundamentals_root=root)
+    sheet["prediction_sha256"] = digest
+    oroot.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if root is not None:
+        record = {k: sheet[k] for k in ("review_schema", "session", "features_as_of", "prediction_sha256",
+                                        "company_reviews")}
+        folder = oroot / "reviews"
+        folder.mkdir(exist_ok=True, mode=0o700)
+        if folder.is_symlink():
+            raise ValueError("review directory is a symlink")
+        target = folder / f"{session}.json"
+        now = datetime.now(timezone.utc)
+        if published > now:
+            raise ValueError("future prediction")
+        try:
+            shadow._write_once(folder, target.name, json.dumps(
+                dict(record, recorded_at=now.isoformat()), sort_keys=True, allow_nan=False))
+        except FileExistsError:
+            previous = json.loads(target.read_bytes())
+            previous.pop("recorded_at")
+            if previous != record:
+                raise ValueError("review changed since first recording")
+        else:
+            receipts = folder / "receipts"
+            receipts.mkdir(exist_ok=True, mode=0o700)
+            if receipts.is_symlink():
+                raise ValueError("review receipts directory is a symlink")
+            shadow._write_once(receipts, target.name, json.dumps({
+                "review_sha256": hashlib.sha256(target.read_bytes()).hexdigest(),
+                "published_at": datetime.now(timezone.utc).isoformat()}))
+        verify_review(folder, session)
+    elif (oroot / "reviews" / f"{session}.json").exists():
+        raise ValueError("use the original intel root for this session")
+    atomic_write_text(oroot / f"{session}.json", json.dumps(sheet, indent=1, default=str))
+    atomic_write_text(oroot / f"{session}.md", to_markdown(sheet))
     return oroot / f"{session}.md"
 
 
@@ -178,9 +286,10 @@ def main(argv=None) -> int:
     ap.add_argument("--ledger-root", required=True)
     ap.add_argument("--out-root", required=True)
     ap.add_argument("--session", default=str(date.today()))
+    ap.add_argument("--intel-root", help="Private collector intelligence root containing fundamentals/")
     ap.add_argument("--diagnostics", default=None, help="a look-NNN.json from the diagnostics look ledger")
     a = ap.parse_args(argv)
-    print(write(a.collector_root, a.ledger_root, a.out_root, a.session, diagnostics_path=a.diagnostics))
+    print(write(a.collector_root, a.ledger_root, a.out_root, a.session, diagnostics_path=a.diagnostics, intel_root=a.intel_root))
     return 0
 
 
